@@ -11,6 +11,7 @@ final class HistoryStore {
     private(set) var records: [CaptureRecord] = []
     private let storageDir: URL
     private let manifestURL: URL
+    private var thumbnailCache: [String: NSImage] = [:]
 
     private init() {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -93,32 +94,49 @@ final class HistoryStore {
         return urlForRecord(record)
     }
 
-    func thumbnail(for record: CaptureRecord, maxSize: CGFloat = 120) -> NSImage? {
-        let url = displayURLForRecord(record)
+    /// Decodes off the main actor and memoises the result. Decoding inline blocks
+    /// the main thread long enough to stall the history HUD's open/close animation
+    /// and swallow a hotkey press while a screenful of thumbnails is loading.
+    func thumbnail(for record: CaptureRecord, maxSize: CGFloat = 120) async -> NSImage? {
+        let key = Self.cacheKey(record.id, maxSize)
+        if let cached = thumbnailCache[key] { return cached }
 
-        if record.kind == .recording {
-            return videoThumbnail(url: url, maxSize: maxSize)
+        let url = displayURLForRecord(record)
+        let kind = record.kind
+        let decoded = await Task.detached(priority: .userInitiated) {
+            Self.decodeThumbnail(url: url, kind: kind, maxSize: maxSize)
+        }.value
+
+        guard let decoded else { return nil }
+        let image = NSImage(cgImage: decoded, size: NSSize(width: decoded.width, height: decoded.height))
+        thumbnailCache[key] = image
+        return image
+    }
+
+    nonisolated static func decodeThumbnail(url: URL, kind: CaptureKind, maxSize: CGFloat) -> CGImage? {
+        if kind == .recording {
+            let asset = AVURLAsset(url: url)
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: maxSize, height: maxSize)
+            return try? generator.copyCGImage(at: .zero, actualTime: nil)
         }
 
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-
         let options: [CFString: Any] = [
             kCGImageSourceThumbnailMaxPixelSize: maxSize,
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
         ]
-
-        guard let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        return NSImage(cgImage: thumb, size: NSSize(width: thumb.width, height: thumb.height))
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
-    nonisolated func videoThumbnail(url: URL, maxSize: CGFloat = 120) -> NSImage? {
-        let asset = AVURLAsset(url: url)
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: maxSize, height: maxSize)
-        guard let cgImage = try? generator.copyCGImage(at: .zero, actualTime: nil) else { return nil }
-        return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+    private static func cacheKey(_ id: UUID, _ maxSize: CGFloat) -> String {
+        "\(id.uuidString)-\(Int(maxSize))"
+    }
+
+    private func dropCachedThumbnails(for id: UUID) {
+        thumbnailCache = thumbnailCache.filter { !$0.key.hasPrefix(id.uuidString) }
     }
 
     // MARK: - Delete
@@ -133,6 +151,7 @@ final class HistoryStore {
             try? FileManager.default.removeItem(at: baseURL)
         }
         records.removeAll { $0.id == record.id }
+        dropCachedThumbnails(for: record.id)
         saveRecords()
     }
 
@@ -148,6 +167,7 @@ final class HistoryStore {
             }
         }
         records.removeAll()
+        thumbnailCache.removeAll()
         saveRecords()
     }
 

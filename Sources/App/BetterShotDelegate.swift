@@ -10,6 +10,7 @@ final class BetterShotDelegate: NSObject, NSApplicationDelegate {
 
         MenuBarPopoverController.shared.setup()
 
+
         Task {
             await AppUpdater.shared.checkForUpdatesQuietly()
         }

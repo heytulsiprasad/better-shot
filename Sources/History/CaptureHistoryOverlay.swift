@@ -15,8 +15,7 @@ final class CaptureHistoryOverlay {
     private var globalKeyMonitor: Any?
     private var clickMonitor: Any?
 
-    private static let panelHeight: CGFloat = 268
-    private static let maxPanelWidth: CGFloat = 940
+    private static let panelHeight: CGFloat = 208
 
     private init() {}
 
@@ -29,9 +28,9 @@ final class CaptureHistoryOverlay {
 
         guard let screen = screen ?? NSScreen.underCursor ?? NSScreen.main ?? NSScreen.screens.first else { return }
 
-        let width = min(Self.maxPanelWidth, screen.frame.width - 80)
+        let width = screen.frame.width
         let height = Self.panelHeight
-        let x = screen.frame.midX - width / 2
+        let x = screen.frame.minX
         // visibleFrame.maxY sits below the menu bar, so the HUD tucks under it
         // rather than colliding with it.
         let restY = screen.visibleFrame.maxY - height
@@ -72,10 +71,28 @@ final class CaptureHistoryOverlay {
     }
 
     func dismiss() {
+        guard let panel else {
+            isVisible = false
+            return
+        }
         removeDismissMonitors()
-        panel?.orderOut(nil)
-        panel = nil
+
+        // Clear state up front so a second Cmd+Shift+H reopens immediately instead
+        // of waiting on the slide-out; the closing panel is retained by the
+        // completion handler until it finishes.
+        self.panel = nil
         isVisible = false
+
+        var offscreen = panel.frame
+        offscreen.origin.y = panel.frame.maxY
+
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.18
+            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            panel.animator().setFrame(offscreen, display: true)
+        } completionHandler: {
+            MainActor.assumeIsolated { panel.orderOut(nil) }
+        }
     }
 
     // MARK: - Actions
@@ -191,27 +208,38 @@ struct CaptureHistoryView: View {
                 Spacer()
                 Text(filter == .all ? "No captures yet" : "No \(filter.rawValue.lowercased()) yet")
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.white.opacity(0.55))
                 Spacer()
             } else {
-                ScrollView(.horizontal) {
-                    HStack(alignment: .top, spacing: 14) {
-                        ForEach(records) { record in
-                            CaptureHistoryCard(record: record, overlay: overlay)
+                GeometryReader { geo in
+                    ScrollView(.horizontal) {
+                        HStack(alignment: .top, spacing: 14) {
+                            ForEach(records) { record in
+                                CaptureHistoryCard(record: record, overlay: overlay)
+                            }
                         }
+                        .padding(.horizontal, 22)
+                        // Centres the row while the captures are too few to fill a
+                        // full-width HUD, and still scrolls once they overflow.
+                        .frame(minWidth: geo.size.width)
                     }
-                    .padding(.horizontal, 22)
-                    .padding(.bottom, 18)
+                    .scrollIndicators(.never)
                 }
-                .scrollIndicators(.never)
+                .padding(.bottom, 18)
             }
         }
         .padding(.top, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.regularMaterial)
-        .clipShape(.rect(bottomLeadingRadius: 14, bottomTrailingRadius: 14))
-        .overlay(alignment: .bottom) {
-            Divider().opacity(0.4)
+        .background {
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                Rectangle().fill(Color.black.opacity(0.55))
+            }
+        }
+        .clipShape(.rect(bottomLeadingRadius: 18, bottomTrailingRadius: 18))
+        .overlay {
+            UnevenRoundedRectangle(bottomLeadingRadius: 18, bottomTrailingRadius: 18)
+                .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
         }
     }
 
@@ -224,10 +252,10 @@ struct CaptureHistoryView: View {
                 } label: {
                     Text(option.rawValue)
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(selected ? Color.white : Color.secondary)
+                        .foregroundStyle(selected ? Color.white : Color.white.opacity(0.6))
                         .padding(.horizontal, 11)
                         .padding(.vertical, 4)
-                        .background(selected ? Color.accentColor : Color.clear, in: Capsule())
+                        .background(selected ? Color.accentColor : Color.white.opacity(0.08), in: Capsule())
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -250,7 +278,7 @@ private struct CaptureHistoryCard: View {
         VStack(spacing: 7) {
             ZStack {
                 RoundedRectangle(cornerRadius: 8)
-                    .fill(Color.black.opacity(0.18))
+                    .fill(Color.white.opacity(0.10))
 
                 if let thumbnail {
                     Image(nsImage: thumbnail)
@@ -276,7 +304,7 @@ private struct CaptureHistoryCard: View {
             .frame(width: Self.cardWidth, height: Self.cardHeight)
             .overlay {
                 RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(isHovered ? Color.accentColor : Color.primary.opacity(0.12),
+                    .strokeBorder(isHovered ? Color.accentColor : Color.white.opacity(0.14),
                                   lineWidth: isHovered ? 2 : 1)
             }
             .overlay(alignment: .topTrailing) {
@@ -285,7 +313,7 @@ private struct CaptureHistoryCard: View {
 
             Text(record.createdAt.formatted(.relative(presentation: .named)))
                 .font(.system(size: 10))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.white.opacity(0.55))
                 .lineLimit(1)
         }
         .contentShape(Rectangle())
@@ -300,7 +328,7 @@ private struct CaptureHistoryCard: View {
         }
         .task(id: record.id) {
             guard thumbnail == nil else { return }
-            thumbnail = HistoryStore.shared.thumbnail(for: record, maxSize: 360)
+            thumbnail = await HistoryStore.shared.thumbnail(for: record, maxSize: 360)
         }
         .help(record.filename)
     }
