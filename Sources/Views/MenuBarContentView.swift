@@ -144,14 +144,6 @@ struct MenuBarContentView: View {
 
     // MARK: - Utility Grid
 
-    private var recentScreenshots: [CaptureRecord] {
-        HistoryStore.shared.records.filter { $0.kind == .screenshot }
-    }
-
-    private var recentRecordings: [CaptureRecord] {
-        HistoryStore.shared.records.filter { $0.kind == .recording }
-    }
-
     private var utilityGrid: some View {
         let columns = [
             GridItem(.flexible(), spacing: 6),
@@ -163,7 +155,14 @@ struct MenuBarContentView: View {
                 dismissAndRun(.ocr)
             }
 
-            TrayGridMenu(title: "Recent", icon: "clock.arrow.circlepath", menuItems: recentMenuItems())
+            TrayGridButton(title: "History", icon: "clock.arrow.circlepath", shortcut: "\u{2318}\u{21E7}H") {
+                nonisolated(unsafe) let screen = originScreen
+                dismissPopover()
+                Task.detached {
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                    await CaptureHistoryOverlay.shared.show(on: screen)
+                }
+            }
         }
     }
 
@@ -216,54 +215,6 @@ struct MenuBarContentView: View {
             try? await Task.sleep(nanoseconds: 200_000_000)
             await CaptureOrchestrator.shared.performCapture(action, on: screen)
         }
-    }
-
-    private func recentMenuItems() -> [TrayMenuItem] {
-        var items: [TrayMenuItem] = []
-
-        var screenshotItems: [TrayMenuItem] = []
-        if recentScreenshots.isEmpty {
-            screenshotItems.append(TrayMenuItem(title: "No screenshots yet", icon: "photo", action: {}, isDisabled: true))
-        } else {
-            for record in recentScreenshots.prefix(8) {
-                screenshotItems.append(TrayMenuItem(title: record.filename, icon: "photo") { [record] in
-                    let screen = originScreen
-                    dismissPopover()
-                    let url = HistoryStore.shared.displayURLForRecord(record)
-                    PreviewOverlay.shared.show(url: url, on: screen)
-                })
-            }
-            screenshotItems.append(.separator())
-            screenshotItems.append(TrayMenuItem(title: "Clear Screenshots", icon: "trash", action: {
-                HistoryStore.shared.records
-                    .filter { $0.kind == .screenshot }
-                    .forEach { HistoryStore.shared.deleteRecord($0) }
-            }, isDestructive: true))
-        }
-        items.append(TrayMenuItem(title: "Screenshots", icon: "photo.on.rectangle", action: {}, submenu: screenshotItems))
-
-        var recordingItems: [TrayMenuItem] = []
-        if recentRecordings.isEmpty {
-            recordingItems.append(TrayMenuItem(title: "No recordings yet", icon: "video", action: {}, isDisabled: true))
-        } else {
-            for record in recentRecordings.prefix(8) {
-                recordingItems.append(TrayMenuItem(title: record.filename, icon: "video") { [record] in
-                    let screen = originScreen
-                    dismissPopover()
-                    let url = HistoryStore.shared.displayURLForRecord(record)
-                    PreviewOverlay.shared.show(url: url, on: screen)
-                })
-            }
-            recordingItems.append(.separator())
-            recordingItems.append(TrayMenuItem(title: "Clear Recordings", icon: "trash", action: {
-                HistoryStore.shared.records
-                    .filter { $0.kind == .recording }
-                    .forEach { HistoryStore.shared.deleteRecord($0) }
-            }, isDestructive: true))
-        }
-        items.append(TrayMenuItem(title: "Recordings", icon: "video.circle", action: {}, submenu: recordingItems))
-
-        return items
     }
 
     private func openSettings() {

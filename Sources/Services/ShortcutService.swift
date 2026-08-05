@@ -31,6 +31,7 @@ final class ShortcutService {
         static let defaultOCR = Shortcut(keyCode: UInt32(kVK_ANSI_O), modifiers: UInt32(cmdKey | shiftKey), enabled: true)
         static let defaultColorPicker = Shortcut(keyCode: UInt32(kVK_ANSI_C), modifiers: UInt32(cmdKey | shiftKey), enabled: true)
         static let defaultRecording = Shortcut(keyCode: UInt32(kVK_ANSI_2), modifiers: UInt32(cmdKey | shiftKey), enabled: true)
+        static let defaultHistory = Shortcut(keyCode: UInt32(kVK_ANSI_H), modifiers: UInt32(cmdKey | shiftKey), enabled: true)
     }
 
     enum Action: UInt32, CaseIterable {
@@ -40,6 +41,7 @@ final class ShortcutService {
         case ocr = 4
         case colorPicker = 5
         case recording = 6
+        case history = 7
     }
 
     // MARK: - Registration (CGEvent tap — intercepts system shortcuts)
@@ -84,6 +86,7 @@ final class ShortcutService {
             (.ocr, service.loadShortcut(for: .ocr) ?? .defaultOCR),
             (.colorPicker, service.loadShortcut(for: .colorPicker) ?? .defaultColorPicker),
             (.recording, service.loadShortcut(for: .recording) ?? .defaultRecording),
+            (.history, service.loadShortcut(for: .history) ?? .defaultHistory),
         ]
     }
 
@@ -156,7 +159,9 @@ final class ShortcutService {
             if keyCode == shortcut.keyCode && carbonMods == shortcut.modifiers {
                 let mouseScreen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
                 Task { @MainActor in
-                    if action == .recording {
+                    if action == .history {
+                        CaptureHistoryOverlay.shared.toggle(on: mouseScreen)
+                    } else if action == .recording {
                         if ScreenRecordingManager.shared.isRecording {
                             return
                         }

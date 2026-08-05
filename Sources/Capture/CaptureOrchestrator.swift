@@ -49,6 +49,8 @@ final class CaptureOrchestrator {
             await performColorPick()
         case .recording:
             break
+        case .history:
+            CaptureHistoryOverlay.shared.toggle(on: captureScreen)
         }
     }
 

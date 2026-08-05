@@ -613,6 +613,7 @@ struct CaptureSettingsTab: View {
                     ShortcutRow(label: "OCR Region", action: .ocr)
                     ShortcutRow(label: "Color Picker", action: .colorPicker)
                     ShortcutRow(label: "Record Screen", action: .recording)
+                    ShortcutRow(label: "Capture History", action: .history)
                 }
                 .id(shortcutResetID)
 
@@ -624,6 +625,7 @@ struct CaptureSettingsTab: View {
                         case .ocr: .defaultOCR
                         case .colorPicker: .defaultColorPicker
                         case .recording: .defaultRecording
+                        case .history: .defaultHistory
                         case .window: nil
                         }
                         if let def {
@@ -648,6 +650,7 @@ struct CaptureSettingsTab: View {
                         case .ocr: .defaultOCR
                         case .colorPicker: .defaultColorPicker
                         case .recording: .defaultRecording
+                        case .history: .defaultHistory
                         case .window: nil
                         }
                         if let def {
@@ -793,6 +796,7 @@ struct ShortcutRow: View {
         case .ocr: return .defaultOCR
         case .colorPicker: return .defaultColorPicker
         case .recording: return .defaultRecording
+        case .history: return .defaultHistory
         }
     }
 
