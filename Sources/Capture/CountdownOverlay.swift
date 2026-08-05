@@ -45,7 +45,7 @@ final class CountdownOverlay {
 
     /// Shows a countdown from `seconds` down to 1, then dismisses the overlay.
     /// Awaits the full countdown before returning so the caller can proceed with capture.
-    func showCountdown(seconds: Int) async {
+    func showCountdown(seconds: Int, on screen: NSScreen? = nil) async {
         guard seconds > 0 else { return }
 
         dismiss()
@@ -53,7 +53,7 @@ final class CountdownOverlay {
         let countdownModel = CountdownModel()
         self.model = countdownModel
 
-        createPanel(model: countdownModel)
+        createPanel(model: countdownModel, on: screen)
         panel?.orderFront(nil)
 
         for tick in stride(from: seconds, through: 1, by: -1) {
@@ -81,8 +81,8 @@ final class CountdownOverlay {
 
     // MARK: - Private
 
-    private func createPanel(model: CountdownModel) {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+    private func createPanel(model: CountdownModel, on screen: NSScreen?) {
+        guard let screen = screen ?? NSScreen.underCursor ?? NSScreen.main ?? NSScreen.screens.first else { return }
         let frame = screen.frame
 
         let newPanel = NSPanel(

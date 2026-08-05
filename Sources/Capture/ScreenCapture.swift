@@ -13,7 +13,10 @@ final class ScreenCapture {
 
     // MARK: - Fullscreen 
 
-    func captureFullscreen() async throws -> URL? {
+    /// Captures one whole display. Without an explicit `screen`, targets the display
+    /// under the cursor — `screencapture` defaults to the main display otherwise,
+    /// which is wrong on a multi-display setup.
+    func captureFullscreen(on screen: NSScreen? = nil) async throws -> URL? {
         guard !isCapturing else { return nil }
         isCapturing = true
         defer { isCapturing = false }
@@ -21,7 +24,13 @@ final class ScreenCapture {
         try? await Task.sleep(for: .milliseconds(200))
 
         let tempPath = makeTempPath()
-        let success = await runScreencapture(["-x", "-t", "png", tempPath])
+        var args = ["-x"]
+        if let target = screen ?? NSScreen.underCursor ?? NSScreen.main {
+            args += ["-D", String(target.screencaptureDisplayIndex)]
+        }
+        args += ["-t", "png", tempPath]
+
+        let success = await runScreencapture(args)
         guard success, FileManager.default.fileExists(atPath: tempPath) else { return nil }
         return URL(fileURLWithPath: tempPath)
     }
@@ -144,5 +153,32 @@ final class ScreenCapture {
                 }
             }
         }
+    }
+}
+
+// MARK: - Display targeting
+
+extension NSScreen {
+    /// The display the pointer is on — what "capture the screen I'm working on" means
+    /// when several are connected. Nil only if the pointer is between display bounds.
+    static var underCursor: NSScreen? {
+        let mouse = NSEvent.mouseLocation
+        return screens.first { $0.frame.contains(mouse) }
+    }
+
+    var displayID: CGDirectDisplayID {
+        deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+            ?? CGMainDisplayID()
+    }
+
+    /// 1-based index for `screencapture -D` (1 = main). That flag indexes
+    /// `CGGetActiveDisplayList`, whose order is not `NSScreen.screens` order, so
+    /// resolve through the display ID rather than assuming the two line up.
+    var screencaptureDisplayIndex: Int {
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return 1 }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return 1 }
+        return ids.firstIndex(of: displayID).map { $0 + 1 } ?? 1
     }
 }

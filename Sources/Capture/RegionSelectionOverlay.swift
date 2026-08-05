@@ -4,6 +4,7 @@ import ScreenCaptureKit
 struct RegionSelection {
     let pointsRect: CGRect  // In global display points (top-left origin, matching SCK coordinates)
     let scaleFactor: CGFloat
+    let displayID: CGDirectDisplayID  // The display the selection was drawn on
 }
 
 @MainActor
@@ -70,7 +71,8 @@ final class RegionSelectionOverlay {
 
         let selection = RegionSelection(
             pointsRect: pointsRect,
-            scaleFactor: screen.backingScaleFactor
+            scaleFactor: screen.backingScaleFactor,
+            displayID: screen.displayID
         )
 
         closeOverlays()

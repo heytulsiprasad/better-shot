@@ -33,17 +33,18 @@ final class ScreenRecordingManager: NSObject {
 
     // MARK: - Start
 
-    func startRecording() async throws -> Bool {
-        return try await startFullScreenRecording()
+    func startRecording(on screen: NSScreen? = nil) async throws -> Bool {
+        return try await startFullScreenRecording(on: screen)
     }
 
-    func startFullScreenRecording() async throws -> Bool {
+    func startFullScreenRecording(on screen: NSScreen? = nil) async throws -> Bool {
         guard state == .idle else { return false }
         state = .preparing
 
         let captureAudio = AppPreferences.recordingCaptureAudio
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let display = content.displays.first else {
+        let target = screen ?? NSScreen.underCursor
+        guard let display = Self.display(for: target?.displayID, in: content) else {
             state = .idle
             return false
         }
@@ -57,15 +58,26 @@ final class ScreenRecordingManager: NSObject {
             exceptingWindows: []
         )
 
-        let captureWidth = display.width * 2
-        let captureHeight = display.height * 2
+        // Record at the display's own backing scale. Hardcoding 2x upsamples 1x
+        // external monitors to double their native resolution for no added detail.
+        let scale = target?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
 
         return try await beginCapture(
             filter: filter,
-            width: captureWidth,
-            height: captureHeight,
+            width: Int(CGFloat(display.width) * scale),
+            height: Int(CGFloat(display.height) * scale),
             captureAudio: captureAudio
         )
+    }
+
+    /// Resolves the `SCDisplay` for a display ID, falling back to the first shareable
+    /// display when the ID is unknown or that display has been disconnected.
+    private static func display(for displayID: CGDirectDisplayID?, in content: SCShareableContent) -> SCDisplay? {
+        if let displayID,
+           let match = content.displays.first(where: { $0.displayID == displayID }) {
+            return match
+        }
+        return content.displays.first
     }
 
     func startAreaRecording() async throws -> Bool {
@@ -77,7 +89,7 @@ final class ScreenRecordingManager: NSObject {
         state = .preparing
         let captureAudio = AppPreferences.recordingCaptureAudio
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let display = content.displays.first else {
+        guard let display = Self.display(for: selection.displayID, in: content) else {
             state = .idle
             return false
         }
@@ -94,27 +106,33 @@ final class ScreenRecordingManager: NSObject {
         let contentRect = try await filter.contentRect
         let pointPixelScale = try await filter.pointPixelScale
 
-        let screenFrame = NSScreen.screens.first?.frame ?? NSRect(x: 0, y: 0, width: CGFloat(display.width), height: CGFloat(display.height))
+        // `selection.pointsRect` is in global CoreGraphics points (top-left origin).
+        // Rebase it onto the selected display using that display's CG bounds — the
+        // previous code mixed in AppKit screen frames, which only agreed with CG
+        // coordinates on the main display.
+        let displayBounds = CGDisplayBounds(display.displayID)
+        let local = selection.pointsRect
+            .offsetBy(dx: -displayBounds.minX, dy: -displayBounds.minY)
+            .intersection(CGRect(origin: .zero, size: displayBounds.size))
 
-        let selRect = selection.pointsRect
-        let clampedX = max(selRect.minX, screenFrame.minX)
-        let clampedY = max(selRect.minY, 0)
-        let clampedMaxX = min(selRect.maxX, screenFrame.maxX)
-        let clampedMaxY = min(selRect.maxY, screenFrame.height)
+        guard !local.isNull, local.width >= 1, local.height >= 1 else {
+            state = .idle
+            return false
+        }
 
-        let scaleX = contentRect.width / screenFrame.width
-        let scaleY = contentRect.height / screenFrame.height
+        let scaleX = contentRect.width / displayBounds.width
+        let scaleY = contentRect.height / displayBounds.height
 
-        let sourceX = contentRect.minX + (clampedX - screenFrame.minX) * scaleX
-        let sourceY = contentRect.minY + clampedY * scaleY
-        let sourceW = (clampedMaxX - clampedX) * scaleX
-        let sourceH = (clampedMaxY - clampedY) * scaleY
-
-        let mappedSourceRect = CGRect(x: sourceX, y: sourceY, width: sourceW, height: sourceH)
+        let mappedSourceRect = CGRect(
+            x: contentRect.minX + local.minX * scaleX,
+            y: contentRect.minY + local.minY * scaleY,
+            width: local.width * scaleX,
+            height: local.height * scaleY
+        )
 
         let scale = CGFloat(pointPixelScale)
-        let captureWidth = Int(sourceW * scale)
-        let captureHeight = Int(sourceH * scale)
+        let captureWidth = Int(mappedSourceRect.width * scale)
+        let captureHeight = Int(mappedSourceRect.height * scale)
 
         return try await beginCapture(
             filter: filter,

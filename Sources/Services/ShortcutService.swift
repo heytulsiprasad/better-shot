@@ -160,7 +160,7 @@ final class ShortcutService {
                         if ScreenRecordingManager.shared.isRecording {
                             return
                         }
-                        let started = try? await ScreenRecordingManager.shared.startRecording()
+                        let started = try? await ScreenRecordingManager.shared.startRecording(on: mouseScreen)
                         if started == true {
                             RecordingStatusBarController.shared.show(on: mouseScreen)
                         }

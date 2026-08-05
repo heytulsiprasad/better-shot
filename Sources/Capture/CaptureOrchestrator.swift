@@ -15,12 +15,15 @@ final class CaptureOrchestrator {
     private init() {}
 
     func performCapture(_ action: ShortcutService.Action, on screen: NSScreen? = nil) async {
+        // Resolve up front so the capture, countdown, toast and preview all land on
+        // the same display even when the caller didn't name one.
+        let target = screen ?? NSScreen.underCursor
         if captureInProgress {
-            pendingCaptures.append((action, screen))
+            pendingCaptures.append((action, target))
             return
         }
         captureInProgress = true
-        captureScreen = screen
+        captureScreen = target
         await executeCapture(action)
         while let (next, nextScreen) = pendingCaptures.first {
             pendingCaptures.removeFirst()
@@ -36,7 +39,8 @@ final class CaptureOrchestrator {
         case .region:
             await captureAndProcess { try await ScreenCapture.shared.captureRegion() }
         case .fullscreen:
-            await captureAndProcess { try await ScreenCapture.shared.captureFullscreen() }
+            let screen = captureScreen
+            await captureAndProcess { try await ScreenCapture.shared.captureFullscreen(on: screen) }
         case .window:
             await captureAndProcess { try await ScreenCapture.shared.captureWindow() }
         case .ocr:
@@ -53,7 +57,7 @@ final class CaptureOrchestrator {
     private func captureAndProcess(_ capture: () async throws -> URL?) async {
         let delay = AppPreferences.selfTimerDelay
         if delay != .off {
-            await CountdownOverlay.shared.showCountdown(seconds: delay.rawValue)
+            await CountdownOverlay.shared.showCountdown(seconds: delay.rawValue, on: captureScreen)
         }
 
         do {

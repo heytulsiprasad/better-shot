@@ -282,7 +282,7 @@ struct MenuBarContentView: View {
             let started: Bool
             switch mode {
             case .fullScreen:
-                started = try await ScreenRecordingManager.shared.startFullScreenRecording()
+                started = try await ScreenRecordingManager.shared.startFullScreenRecording(on: screen)
             case .area:
                 started = try await ScreenRecordingManager.shared.startAreaRecording()
             }
