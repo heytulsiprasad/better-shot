@@ -12,6 +12,7 @@
 //   ui ax tree <app name> [depth]             accessibility tree with roles, names, frames
 //   ui ax press <app name> <name>             presses the first element with that title, description, or help text
 //   ui ax center <app name> <name>            x y of that element, for click, drag, or move
+//   ui service <menu title> <file>            asks macOS to run a service of another app on a file
 import AppKit
 
 let args = CommandLine.arguments
@@ -151,6 +152,11 @@ case "wait", "gone":
         usleep(15_000)
     }
     print(Int(-start.timeIntervalSinceNow * 1_000))
+case "service":
+    let pasteboard = NSPasteboard.withUniqueName()
+    pasteboard.clearContents()
+    pasteboard.writeObjects([URL(fileURLWithPath: args[3]) as NSURL])
+    print(NSPerformService(args[2], pasteboard) ? "the service ran" : "macOS found no such service, or it reported an error")
 case "ax":
     let app = application(args[3])
     switch args[2] {
