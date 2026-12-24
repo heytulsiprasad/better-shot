@@ -87,6 +87,8 @@ extension ShortcutService {
             if panel.runModal() == .OK {
                 panel.urls.forEach { PreviewPanelPresenter.shared.openEditor(for: $0) }
             }
+        case .ocrFile:
+            await FileTextRecognition.chooseFiles(on: screen)
         case .togglePreviews:
             PreviewOverlay.shared.toggleVisibility()
         case .savePreviews:

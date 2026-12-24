@@ -102,7 +102,7 @@ final class CaptureOrchestrator {
         case .scrollCapture:
             await performScrollCapture()
         case .ocr, .ocrSingleLine:
-            await performOCR(singleLine: action == .ocrSingleLine)
+            await performOCR(request)
         case .colorPicker:
             await performColorPick()
         default:
@@ -142,11 +142,12 @@ final class CaptureOrchestrator {
         }
     }
 
-    private func performOCR(singleLine: Bool = false) async {
+    private func performOCR(_ request: CaptureRequest) async {
         var progress: Task<Void, Never>?
         defer { progress?.cancel() }
         do {
-            let text = try await ScreenCapture.shared.captureAndOCR {
+            let options = request.textRecognition ?? AppPreferences.textRecognition
+            let text = try await ScreenCapture.shared.captureAndOCR(in: request.area, options: options) {
                 progress = Task {
                     try? await Task.sleep(for: .milliseconds(400))
                     guard !Task.isCancelled else { return }
@@ -156,7 +157,7 @@ final class CaptureOrchestrator {
             }
             progress?.cancel()
             guard let text else { return }
-            completeTextCapture(text, action: singleLine ? .ocrSingleLine : .ocr)
+            completeTextCapture(text, action: request.action)
         } catch {
             ToastWindow.shared.show(isError: true, title: "Couldn’t recognize text", message: error.localizedDescription,
                 systemIcon: "doc.text.viewfinder", on: captureScreen)
@@ -164,19 +165,27 @@ final class CaptureOrchestrator {
     }
 
     /// Copy recognized text or a picked color without changing an empty clipboard result.
-    func completeTextCapture(_ text: String, action: ShortcutService.Action, pasteboard: NSPasteboard = .general) {
+    /// A link in the text or in a QR code is offered, never opened by itself.
+    func completeTextCapture(_ text: String, action: ShortcutService.Action, pasteboard: NSPasteboard = .general, on screen: NSScreen? = nil) {
+        let screen = screen ?? captureScreen
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             ToastWindow.shared.show(isError: true, title: "No text found", message: "Try selecting a clearer text area.",
-                systemIcon: "doc.text.viewfinder", on: captureScreen)
+                systemIcon: "doc.text.viewfinder", on: screen)
             return
         }
         let value = action == .ocrSingleLine ? text.split(whereSeparator: \.isNewline).joined(separator: " ") : text
         let isColor = action == .colorPicker
         let copied = Self.copyText(value, to: pasteboard)
+        let link = isColor ? nil : RecognizedText.link(in: text)
         ScreenCapture.shared.playShutterSound()
         ToastWindow.shared.show(isError: !copied, title: copied ? "Copied" : "Couldn’t copy",
             message: copied ? (isColor ? "\(value) copied to clipboard" : "Text copied to clipboard") : "Try Copy again.",
-            systemIcon: isColor ? "eyedropper" : "doc.text.viewfinder", on: captureScreen)
+            systemIcon: isColor ? "eyedropper" : "doc.text.viewfinder", duration: link == nil ? 2.5 : 10, on: screen,
+            action: link.flatMap { link in
+                RecognizedText.linkLabel(for: link).map { label in
+                    ToastAction(title: "Open Link", detail: label) { NSWorkspace.shared.open(link) }
+                }
+            })
     }
 
     @discardableResult

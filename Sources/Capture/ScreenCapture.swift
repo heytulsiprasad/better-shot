@@ -127,14 +127,20 @@ final class ScreenCapture {
 
     // MARK: - OCR Region
 
-    func captureAndOCR(onRecognizing: () -> Void = {}) async throws -> String? {
+    /// Reads the text in `area`, which is in global AppKit points, or else in an area that the user selects.
+    func captureAndOCR(in area: CGRect? = nil, options: ImageTextRecognizer.Options, onRecognizing: () -> Void = {}) async throws -> String? {
         guard !isCapturing else { return nil }
         isCapturing = true
         defer { isCapturing = false }
-        guard let url = try await interactiveShot(window: false, includeShadow: false) else { return nil }
+        let shot = if let area {
+            try await regionShot(RegionGeometry.pointsRect(global: area, primaryHeight: CGDisplayBounds(CGMainDisplayID()).height))
+        } else {
+            try await interactiveShot(window: false, includeShadow: false)
+        }
+        guard let url = shot else { return nil }
         defer { try? FileManager.default.removeItem(at: url) }
         onRecognizing()
-        return try await ImageTextRecognizer.recognizeContent(at: url)
+        return try await ImageTextRecognizer.recognizeContent(at: url, options: options)
     }
 
     // MARK: - Sound

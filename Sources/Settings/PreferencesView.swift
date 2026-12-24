@@ -993,12 +993,15 @@ struct CaptureSettingsTab: View {
                     .onChange(of: keepInDeckUntilSaved) { PreviewOverlay.shared.refreshSettings() }
             }
 
+            TextRecognitionSettingsGroup()
+
             SettingsResetRow(caption: "Keyboard shortcuts are not affected.") {
                 isConfirmingReset = true
             }
         }
         .alert("Restore Capture settings to their defaults?", isPresented: $isConfirmingReset) {
             Button("Restore Defaults", role: .destructive) {
+                AppPreferences.resetTextRecognition()
                 selfTimerRaw = 0
                 overlayFollowsMouse = true
                 overlayPinnedDisplayIDRaw = 0
