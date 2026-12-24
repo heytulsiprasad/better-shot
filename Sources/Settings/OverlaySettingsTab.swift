@@ -63,7 +63,7 @@ struct OverlaySettingsTab: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 16)
             } footer: {
-                Text("Move Pin, Copy, Save, Edit, Cloud Share, or Dismiss to any of the six positions. Choosing a tool already on the card swaps positions. Choose Empty to hide a tool. Dismiss always stays available.")
+                Text("Move Pin, Copy, Save, Edit, Cloud Share, Move to Trash, or Dismiss to any of the six positions. Choosing a tool already on the card swaps positions. Choose Empty to hide a tool. Dismiss always stays available: on a full card, it only changes places with another tool.")
             }
 
             SettingsGroup("Behavior") {
@@ -84,7 +84,9 @@ struct OverlaySettingsTab: View {
                 Text("Choose Never to keep previews visible. Unsaved captures, sharing progress, errors, and finished links stay available until you act on them. Changes apply immediately.")
             }
 
-            SettingsResetRow(caption: "Resets only the overlay. Your captures, cloud links, and other settings are kept.") {
+            CardSettings()
+
+            SettingsResetRow(caption: "Resets only the overlay and pins. Your captures, cloud links, and other settings are kept.") {
                 confirmingReset = true
             }
         }
@@ -95,11 +97,12 @@ struct OverlaySettingsTab: View {
         .alert("Restore overlay defaults?", isPresented: $confirmingReset) {
             Button("Restore Defaults", role: .destructive) {
                 AppPreferences.resetOverlaySettings()
+                AppPreferences.resetCardSettings()
                 PreviewOverlay.shared.refreshSettings()
             }
             Button("Cancel", role: .cancel) { }
         } message: {
-            Text("The standard tool layout, size, position, timing, and visibility will be restored.")
+            Text("The standard tool layout, size, position, timing, visibility, closing, and keys will be restored, and the look of pinned captures.")
         }
     }
 }
@@ -148,9 +151,10 @@ struct OverlayLayoutEditor: View {
                 )) {
                     ForEach(OverlayTool.allCases) { tool in
                         Label(tool.title, systemImage: tool.symbol).tag(Optional(tool))
+                            .disabled(!layout.accepts(tool, at: slot))
                     }
                     Text("Empty").tag(Optional<OverlayTool>.none)
-                        .disabled(layout.assignments[slot] == .dismiss)
+                        .disabled(!layout.accepts(nil, at: slot))
                 }
                 .pickerStyle(.radioGroup)
                 .labelsHidden()
