@@ -290,6 +290,12 @@ enum AppPreferences {
         set { UserDefaults.standard.set(newValue, forKey: historyRetentionKey) }
     }
 
+    /// Upstream builds read a missing limit as 100 and delete the rest, so store the default for anyone who goes back to one.
+    /// Run after `OnboardingState.prepareForLaunch`, which reads any stored preference as an earlier install.
+    static func storeHistoryLimit(defaults: UserDefaults = .standard) {
+        if defaults.object(forKey: historyRetentionKey) == nil { defaults.set(0, forKey: historyRetentionKey) }
+    }
+
     // MARK: - Default Beautifier Config
     static var defaultBeautifierConfig: BeautifierConfig {
         get {

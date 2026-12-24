@@ -10,12 +10,12 @@
 import AppKit
 
 // Mirrors ActiveDisplayResolver.screencaptureDisplayIndex(for:) in Sources/BetterShot/ActiveDisplayResolver.swift
-func screencaptureIndex(for displayID: CGDirectDisplayID) -> Int {
+func screencaptureIndex(for displayID: CGDirectDisplayID) -> Int? {
     var count: UInt32 = 0
-    guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return 1 }
+    guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return nil }
     var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
-    guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return 1 }
-    return ids.firstIndex(of: displayID).map { $0 + 1 } ?? 1
+    guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return nil }
+    return ids.firstIndex(of: displayID).map { $0 + 1 }
 }
 
 func capture(displayIndex: Int, to path: String) -> Bool {
@@ -36,10 +36,15 @@ func pixelSize(of path: String) -> (Int, Int)? {
 let screens = NSScreen.screens
 print("Verifying display targeting across \(screens.count) display(s)\n")
 
-var failures = 0
+var failures = screens.isEmpty ? 1 : 0
+var indices: Set<Int> = []
 for screen in screens {
     let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID ?? 0
-    let index = screencaptureIndex(for: id)
+    guard let index = screencaptureIndex(for: id), indices.insert(index).inserted else {
+        print("FAIL  \(screen.localizedName): no capture index of its own")
+        failures += 1
+        continue
+    }
     let scale = screen.backingScaleFactor
     let expected = (Int(screen.frame.width * scale), Int(screen.frame.height * scale))
 
