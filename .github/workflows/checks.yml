@@ -36,6 +36,14 @@ jobs:
           echo "090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP" && echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
       - run: make test-app
+      # Only while this branch is in work.
+      - name: Live checks
+        if: always()
+        run: |
+          status=0
+          BETTERSHOT_CHECK_SELECTOR=1 bash Tests/run-exports.sh || status=$?
+          BETTERSHOT_CHECK_SCROLL_CAPTURE=1 bash Tests/run-exports.sh || status=$?
+          exit $status
       # Rendered from generated test images only.
       - uses: actions/upload-artifact@v4
         if: always()
