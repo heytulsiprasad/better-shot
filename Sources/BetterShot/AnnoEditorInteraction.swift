@@ -17,6 +17,8 @@ extension AnnoEditor {
             beginSelectInteraction(pointer)
         case .freehand:
             beginDrawing(pointer)
+        case .highlighter:
+            beginHighlighting(pointer)
         case .text:
             // Clicking existing text edits it; clicking empty canvas starts a new one.
             if let shape = hitShape(at: pointer.pagePoint), shape.isText {
@@ -24,7 +26,7 @@ extension AnnoEditor {
             } else {
                 createText(at: pointer.pagePoint)
             }
-        case .rectangle, .filledRectangle, .ellipse, .highlight, .blur, .pixelate:
+        case .rectangle, .filledRectangle, .ellipse, .highlight, .blur, .pixelate, .blackout:
             beginBoxShape(pointer)
         case .numberedCircle:
             createNumberedCircle(at: pointer.pagePoint)
@@ -38,7 +40,7 @@ extension AnnoEditor {
         // A selection handle takes priority over the shapes under it.
         if let handle = handle(at: pointer.screenPoint), let bounds = selectionBounds {
             switch handle {
-            case .arrowStart, .arrowMiddle, .arrowEnd:
+            case .arrowStart, .arrowMiddle, .arrowEnd, .pointerTip:
                 guard let shape = selectedShapes.first else { return }
                 markUndo()
                 setInteraction(.draggingArrowHandle(id: shape.id, handle: handle))
@@ -115,7 +117,7 @@ extension AnnoEditor {
         props.strokeWidth = pageStrokeWidth(currentStrokeWidth)
         props.isPen = pointer.isPen
         props.points = [Vec(0, 0, pointer.isPen ? pointer.pressure : 0.5)]
-        let shape = AnnoShape(x: pointer.pagePoint.x, y: pointer.pagePoint.y, kind: .draw(props))
+        let shape = styled(AnnoShape(x: pointer.pagePoint.x, y: pointer.pagePoint.y, kind: .draw(props)))
         document.add(shape)
         setInteraction(.drawing(id: shape.id, origin: pointer.pagePoint))
     }
@@ -137,15 +139,10 @@ extension AnnoEditor {
         case .highlight:
             kind = .highlight(HighlightProps(w: 1, h: 1))
         default:
-            var props = RedactionProps()
-            props.kind = tool == .blur ? .blur : .pixelate
-            props.density = currentRedactionDensity
-            props.w = 1
-            props.h = 1
-            kind = .redaction(props)
+            kind = .redaction(newRedaction(tool, width: 1, height: 1))
         }
 
-        let shape = AnnoShape(x: pointer.pagePoint.x, y: pointer.pagePoint.y, kind: kind)
+        let shape = styled(AnnoShape(x: pointer.pagePoint.x, y: pointer.pagePoint.y, kind: kind))
         document.add(shape)
         setInteraction(.creatingGeo(id: shape.id, origin: pointer.pagePoint))
     }
@@ -155,11 +152,10 @@ extension AnnoEditor {
         var props = ArrowProps()
         props.swatch = currentSwatch
         props.strokeWidth = pageStrokeWidth(currentStrokeWidth)
-        props.arrowheadStart = tool == .line ? .none : currentArrowheadStart
-        props.arrowheadEnd = tool == .line ? .none : currentArrowheadEnd
         props.start = Vec(0, 0)
         props.end = Vec(0, 0)
-        let shape = AnnoShape(x: pointer.pagePoint.x, y: pointer.pagePoint.y, kind: .arrow(props))
+        props.look = tool == .line ? ArrowLook(end: .none, dash: options.arrow.dash) : options.arrow
+        let shape = styled(AnnoShape(x: pointer.pagePoint.x, y: pointer.pagePoint.y, kind: .arrow(props)))
         document.add(shape)
         // If the arrow starts on a shape, bind its start to that shape right away.
         bindTerminal(arrowId: shape.id, terminal: .start, at: pointer.pagePoint, precise: pointer.alt)
@@ -173,18 +169,23 @@ extension AnnoEditor {
         props.swatch = currentSwatch
         props.value = nextNumberedValue
         props.diameter = Swift.max(24, Double(Swift.max(viewport.imageSize.width, viewport.imageSize.height)) * 0.039)
-        let shape = AnnoShape(
-            x: pagePoint.x - props.diameter / 2,
-            y: pagePoint.y - props.diameter / 2,
+        props.style = options.counterStyle == .filled ? nil : options.counterStyle
+        props.usesLetters = options.counterUsesLetters ? true : nil
+        // A pointer points up where there is no room for the counter above the click.
+        if props.style == .pointer, pagePoint.y < props.diameter * 1.5 {
+            props.tail = Vec.neg(NumberedProps.defaultTail)
+        }
+        // The click is where the counter belongs: under its pointer, or else under its middle.
+        let anchor = props.tailTip ?? Vec(props.diameter / 2, props.diameter / 2)
+        let shape = styled(AnnoShape(
+            x: pagePoint.x - anchor.x,
+            y: pagePoint.y - anchor.y,
             kind: .numbered(props)
-        )
+        ))
         document.add(shape)
+        counterSeries.insert(shape.id)
         selectedIds = [shape.id]
         setInteraction(.idle)
-    }
-
-    var nextNumberedValue: Int {
-        (document.shapes.compactMap { $0.numberedProps?.value }.max() ?? 0) + 1
     }
 
     // MARK: - Move
@@ -195,6 +196,8 @@ extension AnnoEditor {
             return
         case let .drawing(id, origin):
             appendDrawPoint(id: id, origin: origin, pointer: pointer)
+        case let .highlighting(id, line, trail):
+            extendHighlight(id: id, line: line, trail: trail, pointer: pointer)
         case let .creatingGeo(id, origin):
             resizeBoxWhileCreating(id: id, origin: origin, pointer: pointer)
         case let .creatingArrow(id):
@@ -233,6 +236,9 @@ extension AnnoEditor {
             if let shape = document.shape(id), (shape.drawProps?.points.count ?? 0) < 2 {
                 document.delete([id])
             }
+
+        case let .highlighting(id, _, _):
+            endHighlighting(id: id)
 
         case let .creatingGeo(id, _):
             // A click without a drag gets a sensibly sized shape rather than a degenerate one.
@@ -365,16 +371,18 @@ extension AnnoEditor {
         if pointer.shift, let props = shape.arrowProps {
             local = axisSnapped(from: props.start, to: local)
         }
+        let isCurved = tool == .arrow && options.arrow.isCurved
         document.update(id) { shape in
             guard case var .arrow(props) = shape.kind else { return }
             props.end = local
+            if isCurved { props.bend = props.curvedBend }
             shape.kind = .arrow(props)
         }
         bindTerminal(arrowId: id, terminal: .end, at: pointer.pagePoint, precise: pointer.alt)
     }
 
     /// Snap to the nearest 15° from the anchor, the way holding shift on a line should behave.
-    private func axisSnapped(from anchor: Vec, to point: Vec) -> Vec {
+    func axisSnapped(from anchor: Vec, to point: Vec) -> Vec {
         let delta = Vec.sub(point, anchor)
         guard delta.len > 0 else { return point }
         let step = PI / 12
@@ -385,7 +393,7 @@ extension AnnoEditor {
     /// Bind an arrow terminal to whatever shape is under the pointer, or clear the binding.
     private func bindTerminal(arrowId: AnnoShapeID, terminal: ArrowTerminal, at pagePoint: Vec, precise: Bool) {
         // Arrows don't bind to arrows, to themselves, or to the tools that aren't really objects.
-        let target = document.shapes.reversed().first { shape in
+        let target = document.paintOrder.reversed().first { shape in
             guard shape.id != arrowId, !shape.isArrow, !shape.isHighlight, !shape.isRedaction else { return false }
             let local = document.pointInShapeSpace(shape, pagePoint)
             return document.geometry(shape).hitTestPoint(
@@ -534,6 +542,7 @@ extension AnnoEditor {
                 props.diameter = Swift.max(8, abs(props.diameter * (abs(sx) + abs(sy)) / 2))
                 shape.kind = .numbered(props)
             case var .draw(props):
+                if props.marker == true { props.strokeWidth *= props.markerScale(sx: sx, sy: sy) }
                 props.points = props.points.map { Vec($0.x * sx, $0.y * sy, $0.z) }
                 shape.kind = .draw(props)
             case var .arrow(props):
@@ -586,6 +595,8 @@ extension AnnoEditor {
         let local = document.pointInShapeSpace(shape, pointer.pagePoint)
 
         switch handle {
+        case .pointerTip:
+            dragPointerTip(id: id, to: pointer.pagePoint)
         case .arrowStart:
             document.update(id) { shape in
                 guard case var .arrow(p) = shape.kind else { return }
@@ -641,6 +652,7 @@ extension AnnoEditor {
         props.isItalic = currentTextIsItalic
         props.isUnderline = currentTextIsUnderline
         props.align = currentTextAlign
+        props.style = options.textStyle == .plain ? nil : options.textStyle
 
         let size = TextMeasure.measure(props)
         let x: Double
@@ -649,7 +661,7 @@ extension AnnoEditor {
         case .middle: x = pagePoint.x - Double(size.width) / 2
         case .end: x = pagePoint.x - Double(size.width)
         }
-        let shape = AnnoShape(x: x, y: pagePoint.y - Double(size.height) / 2, kind: .text(props))
+        let shape = styled(AnnoShape(x: x, y: pagePoint.y - Double(size.height) / 2, kind: .text(props)))
         document.add(shape)
         selectedIds = [shape.id]
         startEditingText(shape.id)
