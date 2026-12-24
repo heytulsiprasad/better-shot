@@ -17,7 +17,8 @@ final class ScreenCapture {
         var look: BeautifierConfig?
         var subject: ScreenshotFileNaming.Subject?
     }
-    private var windowDetails: WindowDetails?
+    /// Checks set it, because nobody clicks a window for them.
+    var windowDetails: WindowDetails?
 
     private init() {}
 
