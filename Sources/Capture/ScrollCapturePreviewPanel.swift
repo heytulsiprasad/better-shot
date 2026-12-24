@@ -95,7 +95,7 @@ final class ScrollCapturePreviewPanel: NSPanel {
         guard image.width > 0, image.height > 0 else { return nil }
         let room = visible.insetBy(dx: margin, dy: margin)
         let scale = min(1, previewHeight / image.height, room.width / image.width)
-        let size = CGSize(width: image.width * scale, height: image.height * scale)
+        let size = CGSize(width: (image.width * scale).rounded(.down), height: (image.height * scale).rounded(.down))
         let x = max(room.minX, min(area.minX, room.maxX - size.width))
         for neighbour in [area, controls] {
             for y in [neighbour.maxY + margin, neighbour.minY - margin - size.height] {
