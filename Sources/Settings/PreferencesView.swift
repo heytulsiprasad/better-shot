@@ -370,7 +370,9 @@ struct GeneralSettingsTab: View {
                 }
             }
 
-            SettingsResetRow(caption: "Restores this page and the default look. Your Recent Captures limit is kept.") {
+            LinkControlSettingsGroup()
+
+            SettingsResetRow(caption: "Restores this page and the default look. Your Recent Captures limits are kept.") {
                 isConfirmingReset = true
             }
         }
@@ -497,6 +499,7 @@ struct GeneralSettingsTab: View {
         refreshFileNamePreview()
         showCaptureBarAtLaunch = true
         editorFullScreen = false
+        UserDefaults.standard.removeObject(forKey: AppPreferences.allowsLinkControlKey)
         defaultConfig = .default
         AppPreferences.defaultBeautifierConfig = .default
     }

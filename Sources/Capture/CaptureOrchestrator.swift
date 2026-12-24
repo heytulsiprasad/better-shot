@@ -41,19 +41,27 @@ final class CaptureOrchestrator {
         await performCapture(CaptureRequest(action: .previousRegion, screen: screen, area: area))
     }
 
-    private func performScrollCapture() async {
-        let outcome = await RegionSelectionOverlay().selectRegion(allowsWindowSelection: false)
-        guard case .region(let selection) = outcome,
-              let selectedScreen = ActiveDisplayResolver.screen(for: selection.displayID) else { return }
+    private func performScrollCapture(_ request: CaptureRequest) async {
+        let rect: CGRect, selectedScreen: NSScreen
+        if let area = request.area, let screen = request.screen {
+            (rect, selectedScreen) = (area, screen)
+        } else {
+            let outcome = await RegionSelectionOverlay().selectRegion(allowsWindowSelection: false)
+            guard case .region(let selection) = outcome,
+                  let screen = ActiveDisplayResolver.screen(for: selection.displayID) else { return }
+            rect = RegionGeometry.pointsRect(global: selection.pointsRect, primaryHeight: CGDisplayBounds(CGMainDisplayID()).height)
+            selectedScreen = screen
+        }
         captureScreen = selectedScreen
-        let rect = RegionGeometry.pointsRect(global: selection.pointsRect,
-            primaryHeight: CGDisplayBounds(CGMainDisplayID()).height)
+        if let delay = request.delay, delay > 0 {
+            await CountdownOverlay.shared.showCountdown(seconds: delay, on: selectedScreen)
+        }
         switch await ScrollCaptureSessionPresenter.shared.capture(rect: rect, on: selectedScreen) {
         case .completed(let image):
             do {
                 let url = try await Self.writeScrollImage(image)
                 ScreenCapture.shared.playShutterSound()
-                await processCapturedImage(url, action: .scrollCapture)
+                await processCapturedImage(url, action: .scrollCapture, afterCapture: request.afterCapture, confirmsUpload: request.confirmsUpload)
             } catch {
                 ToastWindow.shared.show(isError: true, title: "Couldn’t finish scrolling capture",
                     message: "The image could not be prepared. Select the area and try again. \(error.localizedDescription)",
@@ -100,7 +108,7 @@ final class CaptureOrchestrator {
         case .window:
             await captureAndProcess(request) { try await ScreenCapture.shared.captureWindow() }
         case .scrollCapture:
-            await performScrollCapture()
+            await performScrollCapture(request)
         case .ocr, .ocrSingleLine:
             await performOCR(request)
         case .colorPicker:
@@ -123,7 +131,7 @@ final class CaptureOrchestrator {
 
             ScreenCapture.shared.playShutterSound()
 
-            await processCapturedImage(url, action: request.action, afterCapture: request.afterCapture)
+            await processCapturedImage(url, action: request.action, afterCapture: request.afterCapture, confirmsUpload: request.confirmsUpload)
         } catch {
             ToastWindow.shared.show(isError: true, title: "Couldn’t capture screenshot", message: error.localizedDescription,
                 systemIcon: "exclamationmark.triangle", duration: 10, on: captureScreen)
@@ -196,7 +204,7 @@ final class CaptureOrchestrator {
 
     /// Every screenshot starts privately. What happens next is the caller's list, or else what the action stands for.
     func processCapturedImage(_ url: URL, action: ShortcutService.Action = .region,
-                              afterCapture: Set<AfterCaptureAction>? = nil) async {
+                              afterCapture: Set<AfterCaptureAction>? = nil, confirmsUpload: Bool = false) async {
         let next = afterCapture ?? AfterCaptureActions.screenshotActions(for: action)
         let (stagedURL, thumbnail) = await stageCapture(url)
         var displayURL = AppPreferences.keepInDeckUntilSaved ? stagedURL : DeckStaging.retain(stagedURL)
@@ -236,7 +244,7 @@ final class CaptureOrchestrator {
             guard !DeckStaging.isStaged(retainedURL) else { return }
             if next.contains(.pin) { PinnedScreenshotController.shared.pin(url: retainedURL, on: captureScreen) }
         }
-        if next.contains(.upload) { PreviewOverlay.shared.share(displayURL) }
+        if next.contains(.upload), !confirmsUpload || LinkCommands.allowsUpload(of: displayURL) { PreviewOverlay.shared.share(displayURL) }
         if next.contains(.annotate) {
             PreviewOverlay.shared.openAnnotateEditor(for: displayURL)
         } else if !keepsCard {

@@ -12,6 +12,8 @@ struct CaptureRequest {
     /// Applies to fullscreen captures and to a fixed `area`.
     var includesCursor: Bool?
     var afterCapture: Set<AfterCaptureAction>?
+    /// Asks before the capture goes to the cloud, whoever wants the upload.
+    var confirmsUpload = false
     /// Applies to text recognition.
     var textRecognition: ImageTextRecognizer.Options?
 }

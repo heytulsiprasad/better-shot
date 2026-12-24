@@ -1,5 +1,19 @@
 import SwiftUI
 
+/// Settings > General: whether links with parameters may control BetterShot.
+struct LinkControlSettingsGroup: View {
+    @AppStorage(AppPreferences.allowsLinkControlKey) private var allowsLinkControl = false
+
+    var body: some View {
+        SettingsGroup("Automation") {
+            SettingToggle("Allow other apps to control BetterShot with links",
+                caption: "A bettershot:// link can then take a screenshot, start a recording, or open a file.", isOn: $allowsLinkControl)
+        } footer: {
+            Text("Any web page can open such a link too, so turn this on only if you use it. Uploads always ask first.")
+        }
+    }
+}
+
 /// Settings > Capture: what text recognition does with line breaks, and which languages it reads.
 struct TextRecognitionSettingsGroup: View {
     @AppStorage(AppPreferences.ocrJoinsLinesKey) private var joinsLines = false
