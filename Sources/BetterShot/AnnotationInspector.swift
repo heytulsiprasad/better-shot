@@ -42,6 +42,7 @@ struct AnnotationEditorInspector: View {
     let focusedField: FocusState<AnnotationEditorFocusedField?>.Binding
     let onEditorAction: () -> Void
     let onPickWallpaper: () -> Void
+    let onBalance: () -> Void
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @State private var expandedAdvancedSections: Set<AnnotationInspectorAdvancedSection> = AnnotationInspectorSectionState.loadExpandedSections()
 
@@ -67,7 +68,9 @@ struct AnnotationEditorInspector: View {
                         ),
                         wallpaperStore: wallpaperStore,
                         onEditorAction: onEditorAction,
-                        onPickWallpaper: onPickWallpaper
+                        onPickWallpaper: onPickWallpaper,
+                        onBalance: onBalance,
+                        balanceMessage: model.balanceMessage
                     )
                 }
 

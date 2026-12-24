@@ -25,6 +25,8 @@ struct AnnotationBackgroundInspector: View {
     @Bindable var wallpaperStore: AnnotationWallpaperStore
     let onEditorAction: () -> Void
     let onPickWallpaper: () -> Void
+    var onBalance: (() -> Void)? = nil
+    var balanceMessage: String? = nil
 
     private let swatchColumns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 8)
     @State private var selectedFillLibrary = AnnotationBackgroundFillLibrary.color
@@ -121,7 +123,23 @@ struct AnnotationBackgroundInspector: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
 
+            if let onBalance {
+                VStack(alignment: .leading, spacing: InspectorMetrics.groupLabelSpacing) {
+                    Button("Auto Balance", systemImage: "rectangle.center.inset.filled") {
+                        onEditorAction()
+                        onBalance()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Center the content: give it the same margin on every side")
 
+                    if let balanceMessage {
+                        Text(balanceMessage)
+                            .font(.inspectorLabel)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
         }
         .onAppear {
             syncFillLibrary(with: settings.style)

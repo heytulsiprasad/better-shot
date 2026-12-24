@@ -80,12 +80,18 @@ extension ShortcutService {
             PinnedScreenshotController.shared.unpinAll()
         case .openImage:
             let panel = NSOpenPanel()
-            panel.allowedContentTypes = [.image]
+            panel.allowedContentTypes = [.image, AnnotationProjectFile.contentType]
             panel.allowsMultipleSelection = true
-            panel.message = "Choose images to annotate in BetterShot."
+            panel.message = "Choose images or projects to annotate in BetterShot."
             NSApp.activate(ignoringOtherApps: true)
             if panel.runModal() == .OK {
-                panel.urls.forEach { PreviewPanelPresenter.shared.openEditor(for: $0) }
+                for url in panel.urls {
+                    if url.pathExtension.lowercased() == AnnotationProjectPackage.pathExtension {
+                        AnnotationProjectFile.open(url)
+                    } else {
+                        PreviewPanelPresenter.shared.openEditor(for: url)
+                    }
+                }
             }
         case .togglePreviews:
             PreviewOverlay.shared.toggleVisibility()
