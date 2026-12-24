@@ -1810,6 +1810,11 @@ private func checkPreviewOverlay(imageURL: URL) async throws {
     precondition(R2Uploader.shared.failedItems[id] == nil && R2Uploader.shared.uploadProgress[id] == nil,
                  "Cancelled preparation must never enter the R2 uploader")
 
+    // macOS keeps a visible panel out of the menu bar, so a pointer that rests up there can never be over the card.
+    let usableFrame = NSScreen.screens[0].visibleFrame
+    if !NSScreen.screens.contains(where: { $0.visibleFrame.contains(NSEvent.mouseLocation) }) {
+        CGWarpMouseCursorPosition(CGPoint(x: usableFrame.midX, y: NSScreen.screens[0].frame.maxY - usableFrame.midY))
+    }
     AppPreferences.overlayDismissDelay = 0.15
     overlay.show(url: imageURL)
     let livePanel = NSApp.windows.first { $0.identifier?.rawValue == "BetterShot.CaptureOverlay" && $0.isVisible }! as! NSPanel
