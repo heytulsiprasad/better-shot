@@ -20,9 +20,9 @@ extension MediaGalleryItem {
         }
         try edits.forgetLocalItems(ids: Set([historyID].compactMap { $0 }))
         try history.forgetLocalRecords(ids: Set(captureIDs))
-        for url in urls { PreviewOverlay.shared.remove(url) }
-        PreviewOverlay.shared.remove(localURL)
-        PreviewOverlay.shared.remove(previewURL)
+        for url in urls { PreviewOverlay.shared.forget(url) }
+        PreviewOverlay.shared.forget(localURL)
+        PreviewOverlay.shared.forget(previewURL)
         RecordingProjectStore.shared.reload()
     }
 

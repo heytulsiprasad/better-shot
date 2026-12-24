@@ -23,7 +23,17 @@ final class PreviewOverlay {
     private(set) var shareStatuses: [URL: TransferStatus] = [:]
     private var shareIDs: [URL: UUID] = [:]
     private var shareTasks: [URL: Task<Void, Never>] = [:]
-    var toastURL: URL?
+    /// The share that the toast at the top of the screen shows. It can outlive its card.
+    private(set) var toastURL: URL? {
+        didSet {
+            // A finished share without a card ends when the toast leaves it.
+            if let oldValue, oldValue != toastURL, !items.contains(oldValue), shareIDs[oldValue] == nil {
+                shareStatuses.removeValue(forKey: oldValue)
+            }
+            refreshToast()
+        }
+    }
+    private var toastPanel: NSPanel?
     private(set) var cardSize = AppPreferences.overlayCardSize
     private(set) var edgeMargin = AppPreferences.overlayEdgeMargin
     private(set) var position = AppPreferences.overlayPosition
@@ -68,12 +78,10 @@ final class PreviewOverlay {
     func remove(_ url: URL) {
         focusedActions.remove(url)
         failedSaves.remove(url)
-        cancelShare(for: url)
-        shareStatuses.removeValue(forKey: url)
-        if toastURL == url { toastURL = nil }
         cancelScheduledDismiss(for: url)
         items.removeAll { $0 == url }
         thumbnails.removeValue(forKey: url)
+        releaseShare(of: url)
         if items.isEmpty {
             dismiss()
         } else {
@@ -82,12 +90,15 @@ final class PreviewOverlay {
         discardAfterViewUpdate([url])
     }
 
+    /// The capture itself is gone, so its upload ends with its card.
+    func forget(_ url: URL) {
+        cancelShare(for: url)
+        remove(url)
+    }
+
     func dismiss() {
         isPresented = false
         failedSaves.removeAll()
-        for url in Array(shareIDs.keys) { cancelShare(for: url) }
-        shareStatuses.removeAll()
-        toastURL = nil
         dismissTasks.values.forEach { $0.cancel() }
         dismissTasks.removeAll()
         focusedActions.removeAll()
@@ -95,8 +106,10 @@ final class PreviewOverlay {
         stopMouseTracking()
         let dismissedPanel = panel
         panel = nil
+        let closed = items
         items.removeAll()
         thumbnails.removeAll()
+        closed.forEach(releaseShare)
         Task { @MainActor in
             dismissedPanel?.orderOut(nil)
         }
@@ -252,34 +265,39 @@ final class PreviewOverlay {
         return shareStatuses[url]
     }
 
-    func share(_ url: URL) {
+    typealias Upload = (_ id: UUID, _ file: URL, _ name: String) async throws -> CloudUploadResult
+
+    /// Uploads a capture, with or without a card, and copies its link. Tests pass their own `upload`.
+    func share(_ url: URL, upload: Upload? = nil) {
         guard shareIDs[url] == nil else { return }
-        if !items.contains(url) { show(url: url, automaticallyDismiss: false) }
-        cancelScheduledDismiss(for: url)
-        toastURL = url
-        guard CloudUploader.shared.canShare else {
-            shareStatuses[url] = R2CredentialStore.shared.isConfigured
-                ? .failed(headline: "Uploads are off",
-                    message: "Turn on Upload when I share in Settings \u{2192} Sharing, then try again.", canRetry: true)
-                : .failed(headline: "Set up cloud sharing",
-                    message: "Add your cloud account in Settings \u{2192} Sharing, then try again.", canRetry: true)
+        guard upload != nil || CloudUploader.shared.canShare else {
+            if R2CredentialStore.shared.isConfigured {
+                failShare(of: url, "Uploads are off",
+                    message: "Turn on Upload when I share in Settings \u{2192} Sharing, then try again.")
+            } else {
+                failShare(of: url, "Set up cloud sharing",
+                    message: "Add your cloud account in Settings \u{2192} Sharing, then try again.")
+            }
             return
         }
         let savedURL = DeckStaging.retain(url)
         guard !DeckStaging.isStaged(savedURL) else {
-            shareStatuses[url] = .failed(headline: "Couldn’t prepare capture",
-                message: "The screenshot is still in the deck. Check available disk space and retry.", canRetry: true)
+            failShare(of: url, "Couldn’t prepare capture",
+                message: "The screenshot is still in the deck. Check available disk space and retry.")
             return
         }
+        let send = upload ?? { try await CloudUploader.shared.upload(itemID: $0, fileURL: $1, named: $2) }
+        let name = ScreenshotFileActions.captureName(for: url)
         let id = UUID()
+        cancelScheduledDismiss(for: url)
         shareIDs[url] = id
         shareStatuses[url] = .working(stage: .processing, progress: nil)
+        toastURL = url
         shareTasks[url] = Task {
             do {
                 let uploadURL = try await RecordingDeliverable.resolve(for: savedURL)
                 try Task.checkCancellation()
-                let result = try await CloudUploader.shared.upload(
-                    itemID: id, fileURL: uploadURL, named: ScreenshotFileActions.captureName(for: url))
+                let result = try await send(id, uploadURL, name)
                 if let session = RecordingDeliverable.session(for: savedURL) {
                     await ScreenshotHistoryStore.shared.importRecordingSession(session)
                     ScreenshotHistoryStore.shared.setCloudURL(forSession: session, cloudURL: result.url)
@@ -288,23 +306,49 @@ final class PreviewOverlay {
                 }
                 try Task.checkCancellation()
                 guard shareIDs[url] == id, let link = URL(string: result.url) else { return }
+                endShare(of: url)
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(result.url, forType: .string)
                 shareStatuses[url] = .linkReady(url: link)
+                // Another share may have the toast by now. Without a card the link has no other place.
+                if !items.contains(url) { toastURL = url }
             } catch {
                 guard shareIDs[url] == id else { return }
+                endShare(of: url)
+                shareStatuses.removeValue(forKey: url)
                 if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
-                    shareStatuses.removeValue(forKey: url)
+                    if toastURL == url { dismissToast() }
+                    scheduleDismiss(for: url)
                 } else {
-                    shareStatuses[url] = .failed(headline: "Upload failed",
-                        message: error.localizedDescription, canRetry: true)
+                    // A closed card took its staged file along; the retained copy is still there to retry.
+                    failShare(of: items.contains(url) ? url : savedURL, "Upload failed", message: error.localizedDescription)
                 }
             }
-            guard shareIDs[url] == id else { return }
-            shareIDs.removeValue(forKey: url)
-            shareTasks.removeValue(forKey: url)
-            scheduleDismiss(for: url)
         }
+    }
+
+    private func endShare(of url: URL) {
+        shareIDs.removeValue(forKey: url)
+        shareTasks.removeValue(forKey: url)
+    }
+
+    /// A failure brings the card back, because the capture still waits for its upload.
+    private func failShare(of url: URL, _ headline: String, message: String) {
+        if !items.contains(url) { show(url: url, automaticallyDismiss: false) }
+        cancelScheduledDismiss(for: url)
+        shareStatuses[url] = .failed(headline: headline, message: message, canRetry: true)
+        toastURL = url
+    }
+
+    /// A closed card leaves its running upload to the toast, and its finished link as long as the toast shows it.
+    private func releaseShare(of url: URL) {
+        if shareIDs[url] != nil {
+            if toastURL == nil { toastURL = url }
+            return
+        }
+        if toastURL == url, case .linkReady = shareStatuses[url] { return }
+        shareStatuses.removeValue(forKey: url)
+        if toastURL == url { dismissToast() }
     }
 
     func dismissShareStatus(for url: URL) {
@@ -313,14 +357,45 @@ final class PreviewOverlay {
         scheduleDismiss(for: url)
     }
 
+    /// Only this stops an upload. Closing its card does not.
     func cancelShare(for url: URL) {
         shareTasks.removeValue(forKey: url)?.cancel()
         if let id = shareIDs.removeValue(forKey: url) {
             CloudUploader.shared.cancelUpload(for: id)
             shareStatuses.removeValue(forKey: url)
         }
-        if toastURL == url { toastURL = nil }
+        if toastURL == url { dismissToast() }
         scheduleDismiss(for: url)
+    }
+
+    /// Closes the toast, or gives it to the next upload that runs without a card.
+    func dismissToast() {
+        let shown = toastURL
+        toastURL = shareIDs.keys.first { $0 != shown && !items.contains($0) }
+    }
+
+    /// The toast has its own window, so it stays when the deck is hidden or empty.
+    private func refreshToast() {
+        guard toastURL != nil else {
+            toastPanel?.orderOut(nil)
+            toastPanel = nil
+            return
+        }
+        if toastPanel == nil {
+            let panel = ToastWindow.makePanel(hostingView: NSHostingView(rootView: ShareToastView(overlay: self)))
+            panel.identifier = NSUserInterfaceItemIdentifier("BetterShot.TransferToast")
+            panel.title = "Export and sharing status"
+            toastPanel = panel
+        }
+        positionToast()
+    }
+
+    private func positionToast() {
+        guard let toastPanel,
+              let screen = (items.isEmpty ? nil : targetScreen) ?? ActiveDisplayResolver.screenForScreenshotCapture() else { return }
+        toastPanel.setFrameOrigin(ToastWindow.origin(for: toastPanel.frame.size, in: screen.visibleFrame))
+        // Progress updates must not raise windows or steal keyboard focus.
+        if !toastPanel.isVisible { toastPanel.orderFrontRegardless() }
     }
 
     private func teardownPanel() {
@@ -449,6 +524,7 @@ final class PreviewOverlay {
         }
 
         panel.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: panelSize), display: true)
+        positionToast()
     }
 
     func setActionFocused(_ focused: Bool, for url: URL) {
@@ -515,13 +591,6 @@ struct PreviewDeckView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: pinnedLeft ? .bottomLeading : .bottomTrailing)
         .padding(pinnedLeft ? [.leading, .bottom] : [.trailing, .bottom], overlay.edgeMargin)
         .frame(width: overlay.panelSize.width, height: overlay.panelSize.height)
-        .background {
-            if let url = overlay.toastURL {
-                TransferToast(status: overlay.transferStatus(for: url),
-                    onCancel: { overlay.cancelShare(for: url) },
-                    onRetry: { overlay.share(url) }, onDismiss: { overlay.toastURL = nil })
-            }
-        }
     }
 
     private func deckButton(_ title: String, action: @escaping () -> Void) -> some View {
@@ -532,6 +601,23 @@ struct PreviewDeckView: View {
             .padding(.vertical, 3)
             .background(.black.opacity(0.55), in: Capsule())
             .buttonStyle(.plain)
+    }
+}
+
+/// The sharing status at the shared toast position, for a share with or without a card.
+private struct ShareToastView: View {
+    let overlay: PreviewOverlay
+
+    var body: some View {
+        ZStack {
+            if let url = overlay.toastURL, let status = overlay.transferStatus(for: url) {
+                TransferStatusCard(status: status,
+                    onCancel: { overlay.cancelShare(for: url) },
+                    onRetry: { overlay.share(url) }, onDismiss: { overlay.dismissToast() })
+                    .id(url)
+            }
+        }
+        .frame(width: 340, height: 88)
     }
 }
 

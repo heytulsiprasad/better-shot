@@ -144,31 +144,29 @@ enum AfterCaptureActions {
         } else if actions.contains(.showOverlay) {
             PreviewOverlay.shared.show(url: url)
         }
+        var failure: (title: String, error: Error)?
         if actions.contains(.save) {
-            do {
-                _ = try await RecordingDeliverable.saveToDefaultLocation(for: url)
-                ToastWindow.shared.show(message: "Recording saved!", on: ActiveDisplayResolver.screen(for: displayID))
-            } catch {
-                showFailure("Couldn't save recording", error, displayID: displayID)
-            }
+            do { _ = try await RecordingDeliverable.saveToDefaultLocation(for: url) }
+            catch { failure = ("Couldn't save recording", error) }
         }
         if actions.contains(.copy) {
-            do {
-                try VideoFileActions.copyToClipboard(from: await RecordingDeliverable.resolve(for: url))
-                if !actions.contains(.save) {
-                    ToastWindow.shared.show(title: "Copied", message: "Recording copied to clipboard",
-                        systemIcon: "doc.on.doc", on: ActiveDisplayResolver.screen(for: displayID))
-                }
-            } catch {
-                showFailure("Couldn't copy recording", error, displayID: displayID)
-            }
+            do { try VideoFileActions.copyToClipboard(from: await RecordingDeliverable.resolve(for: url)) }
+            catch { failure = failure ?? ("Couldn't copy recording", error) }
         }
         if actions.contains(.upload) { PreviewOverlay.shared.share(url) }
-    }
 
-    private static func showFailure(_ title: String, _ error: Error, displayID: CGDirectDisplayID?) {
-        ToastWindow.shared.show(isError: true, title: title, message: error.localizedDescription,
-            systemIcon: "exclamationmark.triangle", on: ActiveDisplayResolver.screen(for: displayID))
+        // Last, so that a failure lies above the toast of the upload. Success needs no second toast there.
+        let screen = ActiveDisplayResolver.screen(for: displayID)
+        if let failure {
+            ToastWindow.shared.show(isError: true, title: failure.title, message: failure.error.localizedDescription,
+                systemIcon: "exclamationmark.triangle", on: screen)
+        } else if actions.isDisjoint(with: [.save, .copy]) || actions.contains(.upload) {
+            return
+        } else if actions.contains(.save) {
+            ToastWindow.shared.show(message: "Recording saved!", on: screen)
+        } else {
+            ToastWindow.shared.show(title: "Copied", message: "Recording copied to clipboard", systemIcon: "doc.on.doc", on: screen)
+        }
     }
 
     static func enabledActions(for type: AfterCaptureType) -> Set<AfterCaptureAction> {
