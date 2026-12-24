@@ -6,6 +6,11 @@ permissions:
   contents: read
 jobs:
   time:
+    name: ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [overlay, gallery, ui, video]
     runs-on: macos-26-intel
     timeout-minutes: 40
     steps:
@@ -27,19 +32,25 @@ jobs:
           xcodebuild -quiet -project BetterShot.xcodeproj -scheme BetterShot -configuration Debug -derivedDataPath .build/tests \
             CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES COMPILER_INDEX_STORE_ENABLE=NO build
       - name: Run with times
+        env:
+          PART: ${{ matrix.part }}
+          BETTERSHOT_CHECK_VIDEO_EXPORTS: ${{ matrix.part == 'video' && '1' || '0' }}
         run: |
           mkdir -p out
           (bash Tests/run-exports.sh 2>&1; echo "exit $?") | while IFS= read -r line; do echo "$(date +%H:%M:%S) $line"; done | tee out/log.txt &
-          for minute in $(seq 1 14); do
-            sleep 60
+          for tick in $(seq 1 75); do
+            sleep 20
             grep -q " exit [0-9]*$" out/log.txt && break
-            screencapture -x "out/screen-$minute.png"
+            [ $((tick % 3)) = 0 ] || continue
+            screencapture -x "out/screen-$tick.png"
             pid=$(pgrep -f 'ExportIntegration-[0-9]+$' | head -1)
-            [ -n "$pid" ] && sample "$pid" 2 -file "out/sample-$minute.txt" > /dev/null 2>&1
-            echo "--- minute $minute pid $pid cpu $(ps -o %cpu= -p "$pid" 2>/dev/null)"
+            [ -n "$pid" ] && sample "$pid" 2 -file "out/sample-$tick.txt" > /dev/null 2>&1
+            echo "--- tick $tick pid $pid cpu $(ps -o %cpu= -p "$pid" 2>/dev/null)"
           done
           pkill -f 'ExportIntegration-[0-9]+$' || true
-          sleep 3; tail -60 out/log.txt
+          sleep 3; tail -80 out/log.txt
+          [ -d .build/editor-snapshots ] && cp -R .build/editor-snapshots out/snapshots || true
+          grep -q " exit 0$" out/log.txt
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: itime, path: out, retention-days: 5 }
+        with: { name: "itime-${{ matrix.part }}", path: out, retention-days: 5 }

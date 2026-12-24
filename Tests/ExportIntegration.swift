@@ -145,6 +145,13 @@ struct ExportIntegration {
             source as CFURL, UTType.png.identifier as CFString, 1, nil)!
         CGImageDestinationAddImage(destination, image, nil)
         precondition(CGImageDestinationFinalize(destination))
+        if let part = ProcessInfo.processInfo.environment["PART"], ["overlay", "gallery", "ui"].contains(part) {
+            let movie = directory.appendingPathComponent("source.mov")
+            try await makeMovie(at: movie, image: image)
+            try await checkEditorUI(imageURL: source, movieURL: movie)
+            print("PART \(part) finished")
+            return
+        }
         try benchmarkImageExports(image: image, directory: directory)
         try await checkCaptureStorage(image: image, source: source, directory: directory)
         try await checkScreenshotCopyAndSave(source: source, directory: directory)

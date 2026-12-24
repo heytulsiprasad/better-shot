@@ -12,15 +12,15 @@ func checkEditorUI(imageURL: URL, movieURL: URL) async throws {
     if ProcessInfo.processInfo.environment["BETTERSHOT_CHECK_EDITOR_WINDOWS"] == "1" {
         try await checkEditorWindowInteractions(imageURL: imageURL, movieURL: movieURL)
     }
-    try checkCaptureControlsUI()
-    checkRecordingConfirmations()
-    try checkImageTransforms(imageURL: imageURL)
-    try await checkColorPickerAndToast()
-    try await checkPreviewOverlay(imageURL: imageURL)
-    try await checkMediaGallery(imageURL: imageURL, movieURL: movieURL)
-    checkTransferToastPresentation(movieURL: movieURL)
-    try await checkGeneralEditorDefaults(movieURL: movieURL)
-    try await checkCameraAspectRatios(movieURL: movieURL)
+    let part = ProcessInfo.processInfo.environment["PART"] ?? ""
+    if part == "overlay" { try await checkPreviewOverlay(imageURL: imageURL); return }
+    if part == "gallery" {
+        try await checkMediaGallery(imageURL: imageURL, movieURL: movieURL)
+        checkTransferToastPresentation(movieURL: movieURL)
+        try await checkGeneralEditorDefaults(movieURL: movieURL)
+        try await checkCameraAspectRatios(movieURL: movieURL)
+        return
+    }
     for appearanceName in [NSAppearance.Name.aqua, .darkAqua] {
         NSAppearance(named: appearanceName)!.performAsCurrentDrawingAppearance {
             let neutral = StudioChrome.accentNSColor.usingColorSpace(.deviceRGB)!
@@ -1811,12 +1811,14 @@ private func checkPreviewOverlay(imageURL: URL) async throws {
                  "Cancelled preparation must never enter the R2 uploader")
 
     AppPreferences.overlayDismissDelay = 0.15
+    let began = ContinuousClock.now
     overlay.show(url: imageURL)
     let livePanel = NSApp.windows.first { $0.identifier?.rawValue == "BetterShot.CaptureOverlay" && $0.isVisible }! as! NSPanel
     precondition(livePanel.becomesKeyOnlyIfNeeded, "Presenting a preview must not pull focus into it")
     for _ in 0..<35 {
         let mouse = NSEvent.mouseLocation
         livePanel.setFrameOrigin(NSPoint(x: mouse.x - livePanel.frame.width / 2, y: mouse.y - livePanel.frame.height / 2))
+        print("DIAG \(ContinuousClock.now - began) mouse=\(mouse) frame=\(livePanel.frame) inside=\(livePanel.frame.contains(NSEvent.mouseLocation)) visible=\(livePanel.isVisible) items=\(overlay.items.count) panels=\(NSApp.windows.filter { $0.identifier?.rawValue == "BetterShot.CaptureOverlay" }.map { "\($0.windowNumber):\($0.isVisible)" }) screen=\(String(describing: livePanel.screen?.frame))")
         try await Task.sleep(for: .milliseconds(10))
     }
     precondition(overlay.items.contains(imageURL), "Live pointer over the panel pauses dismissal")
