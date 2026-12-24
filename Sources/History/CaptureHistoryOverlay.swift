@@ -85,6 +85,12 @@ final class CaptureHistoryOverlay {
 
     /// Moves the original, the saved copy, and the edit files to the Trash, the way Media Gallery does.
     func moveToTrash(_ record: CaptureRecord) {
+        // SwiftUI delivers a key press in the middle of its own update. An alert that starts there never reaches the
+        // screen and stops the app, so the question waits for the next turn of the run loop.
+        RunLoop.main.perform { MainActor.assumeIsolated { self.askToTrash(record) } }
+    }
+
+    private func askToTrash(_ record: CaptureRecord) {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = MediaGalleryItem.trashQuestion
