@@ -1005,12 +1005,12 @@ struct CaptureSettingsTab: View {
         }
         .alert("Restore Capture settings to their defaults?", isPresented: $isConfirmingReset) {
             Button("Restore Defaults", role: .destructive) {
-                AppPreferences.resetTextRecognition()
                 selfTimerRaw = 0
                 overlayFollowsMouse = true
                 overlayPinnedDisplayIDRaw = 0
                 openEditorAfterCapture = false
                 keepInDeckUntilSaved = false
+                AppPreferences.resetTextRecognition()
                 captureRegionOnRelease = false
                 freezeScreenDuringRegionCapture = false
                 nativeRegionSelector = false
