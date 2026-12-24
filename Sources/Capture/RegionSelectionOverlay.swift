@@ -74,10 +74,13 @@ final class RegionSelectionOverlay {
         for screen in controlScreen.map({ [$0] }) ?? NSScreen.screens {
             let window = OverlayWindow(
                 contentRect: screen.frame,
-                styleMask: .borderless,
+                styleMask: [.borderless, .nonactivatingPanel],
                 backing: .buffered,
                 defer: false
             )
+            window.hidesOnDeactivate = false
+            // A panel fades out on its own, and the picture that follows must not show it.
+            window.animationBehavior = .none
             window.isOpaque = false
             window.backgroundColor = .clear
             window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.maximumWindow)))
@@ -119,15 +122,17 @@ final class RegionSelectionOverlay {
             } else {
                 window.contentView = overlayView
             }
-            if controlScreen != nil { window.orderFrontRegardless() }
-            else { window.makeKeyAndOrderFront(nil) }
+            window.orderFrontRegardless()
             overlayWindows.append(window)
             selectionViews.append(overlayView)
         }
 
         if controlScreen == nil {
             NSApp.activate(ignoringOtherApps: true)
-            selectionViews.first(where: \.hasSelection)?.window?.makeKeyAndOrderFront(nil)
+            // One display hears the keyboard: the one with the earlier area, else the one with the pointer.
+            let listener = selectionViews.first(where: \.hasSelection)
+                ?? selectionViews.first { NSMouseInRect(NSEvent.mouseLocation, $0.screen.frame, false) } ?? selectionViews.first
+            listener?.window?.makeKeyAndOrderFront(nil)
         }
         crosshair.push()
         crosshair.set()
@@ -193,7 +198,8 @@ final class RegionSelectionOverlay {
 
 // MARK: - Overlay Window (prevents AppKit cursor resets)
 
-private final class OverlayWindow: NSWindow {
+/// A panel, because it hears the keyboard at once. A window of an accessory app does so only after a click.
+private final class OverlayWindow: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
