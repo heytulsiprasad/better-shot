@@ -447,11 +447,18 @@ private func checkSidewaysPreview(page: CGImage) throws {
 func checkLiveSelector() async throws {
     precondition(CGPreflightScreenCaptureAccess() && ShortcutService.hasAccessibilityPermission,
         "Requires existing Screen Recording and Accessibility permissions; no permission changes were made.")
-    NSApplication.shared.setActivationPolicy(.regular)
+    // Like the app, which has no Dock icon and starts behind the app in front.
+    NSApplication.shared.setActivationPolicy(.accessory)
+    let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
     let pointer = CGEvent(source: nil)?.location
     defer { if let pointer { CGWarpMouseCursorPosition(pointer) } }
     let live = LiveSelector()
     defer { live.table.close() }
+
+    _ = await live.open()
+    await live.press(Key.escape)
+    _ = await found { live.outcome }
+    expect(live.isCancelled, "The selector must have the keyboard before anybody clicks")
 
     var view = await live.open()
     let picture = await found { view.picture }
@@ -470,6 +477,7 @@ func checkLiveSelector() async throws {
     await live.key(55, down: false)
     let before = NSEvent.mouseLocation
     await live.press(Key.right, .maskShift)
+    _ = await found { NSEvent.mouseLocation != before ? true : nil }
     let after = NSEvent.mouseLocation
     expect(abs(after.x - before.x - 10) <= 1 && abs(after.y - before.y) <= 1, "An arrow key must move the pointer from \(before), it is at \(after)")
 
@@ -482,7 +490,7 @@ func checkLiveSelector() async throws {
     await live.key(Key.space, down: false)
     await live.drag(from: CGPoint(x: 470, y: 300), to: CGPoint(x: 500, y: 280))
     await live.mouse(.leftMouseUp, 500, 280)
-    expect(live.area == CGRect(x: 200, y: 280, width: 300, height: 170), "Space must move the area and then let it grow, got \(String(describing: live.area))")
+    await live.expectArea(CGRect(x: 200, y: 280, width: 300, height: 170), "Space must move the area and then let it grow")
 
     let bar = await found { view.subviews.compactMap { $0 as? RegionSizeBar }.first { !$0.isHidden } }
     guard let bar else { preconditionFailure("A drawn area must bring the size bar up") }
@@ -495,17 +503,17 @@ func checkLiveSelector() async throws {
     await live.press(Key.enter)
     _ = await found { AppPreferences.regionRatio }
     expect(AppPreferences.regionRatio?.text == "16:9", "The menu must hear the keyboard, got \(AppPreferences.regionRatio?.text ?? "nothing")")
-    expect(live.area == CGRect(x: 200, y: 281, width: 300, height: 169) && live.outcome == nil, "Got \(String(describing: live.area))")
+    await live.expectArea(CGRect(x: 200, y: 281, width: 300, height: 169), "The area must take the ratio")
     expect(view.window!.level.rawValue == Int(CGWindowLevelForKey(.maximumWindow)) && view.window!.isKeyWindow)
 
     await live.press(Key.tab)
     await live.type("\(Int(400 * live.screen.backingScaleFactor))")
     try await live.photograph("selector-live-typing")
     await live.press(Key.enter)
-    expect(live.area == CGRect(x: 200, y: 225, width: 400, height: 225) && live.outcome == nil, "A typed width must keep the ratio, got \(String(describing: live.area))")
+    await live.expectArea(CGRect(x: 200, y: 225, width: 400, height: 225), "A typed width must keep the ratio")
     await live.press(Key.right)
     await live.press(Key.up, .maskShift)
-    expect(live.area == CGRect(x: 201, y: 235, width: 400, height: 225), "Arrow keys must move the area, got \(String(describing: live.area))")
+    await live.expectArea(CGRect(x: 201, y: 235, width: 400, height: 225), "Arrow keys must move the area")
     let chosen = RegionGeometry.globalRect(local: view.selection!, screenFrame: live.screen.frame)
     await live.press(Key.enter)
     _ = await found { live.outcome }
@@ -514,6 +522,7 @@ func checkLiveSelector() async throws {
     } else {
         expect(false, "Return must capture the area")
     }
+    expect(front == nil || NSWorkspace.shared.frontmostApplication?.processIdentifier == front, "The app in front must have its focus back before the picture is taken")
 
     // The second time: on a frozen screen, dark, with the magnifier always on, and snapping to a window of another program.
     let other = CGRect(x: 330, y: 230, width: 320, height: 210)
@@ -525,17 +534,17 @@ func checkLiveSelector() async throws {
     UserDefaults.standard.set(true, forKey: AppPreferences.snapRegionToWindowsKey)
     view = await live.open(frozenFrames: try await FrozenScreenCapture.capture())
     expect(view.picture != nil, "The magnifier must see the frozen screen at once")
-    expect(live.area == CGRect(x: 201, y: 235, width: 400, height: 225), "The last area must open selected, got \(String(describing: live.area))")
+    await live.expectArea(CGRect(x: 201, y: 235, width: 400, height: 225), "The last area must open selected")
     let (from, to) = (CGPoint(x: other.minX + 4, y: other.maxY - 4), CGPoint(x: other.maxX - 3, y: other.minY + 3))
     await live.mouse(.mouseMoved, from.x, from.y)
     await live.mouse(.leftMouseDown, from.x, from.y)
     await live.drag(from: from, to: to)
     await live.mouse(.leftMouseUp, to.x, to.y)
-    expect(live.area == other, "The area must snap to the other window, got \(String(describing: live.area))")
+    await live.expectArea(other, "The area must snap to the other window")
     try await live.photograph("selector-live-snapped")
     await live.press(Key.escape)
     _ = await found { live.outcome }
-    if case .cancelled? = live.outcome {} else { expect(false, "Escape must cancel") }
+    expect(live.isCancelled, "Escape must cancel")
     precondition(failures == 0, "\(failures) checks of the live selector failed")
     print("PASS live region selector: magnifier picture, keys, size bar, ratio menu, frozen screen, and snapping")
 }
@@ -580,8 +589,18 @@ private final class LiveSelector {
         view?.selection.map { RegionGeometry.localRect(global: RegionGeometry.globalRect(local: $0, screenFrame: screen.frame), screenFrame: table.frame) }
     }
 
+    var isCancelled: Bool { if case .cancelled? = outcome { true } else { false } }
+
+    /// The app handles posted events a moment later.
+    func expectArea(_ expected: CGRect, _ message: String, line: UInt = #line) async {
+        _ = await found { area == expected ? true : nil }
+        expect(area == expected && outcome == nil, "\(message), got \(String(describing: area))", line: line)
+    }
+
     func open(frozenFrames: [CGDirectDisplayID: FrozenScreenFrame] = [:]) async -> SelectionView {
         outcome = nil
+        // The display with the pointer gets the keyboard.
+        await mouse(.mouseMoved, 10, 10)
         Task { outcome = await RegionSelectionOverlay().selectRegion(frozenFrames: frozenFrames) }
         guard let view = await found({ self.view }) else { preconditionFailure("The selector must open") }
         // The app needs a moment to come to the front, and keys go to the app in front.

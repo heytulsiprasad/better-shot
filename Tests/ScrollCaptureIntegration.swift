@@ -64,6 +64,8 @@ struct ScrollCaptureIntegration {
             if FileManager.default.fileExists(atPath: ready.path) { break }
             try await Task.sleep(for: .milliseconds(100))
         }
+        // Auto Scroll looks for the app below the selection only once, at the start.
+        for _ in 0..<50 where !isOnScreen(fixture) { try await Task.sleep(for: .milliseconds(100)) }
         try await Task.sleep(for: .milliseconds(300))
         setbuf(stdout, nil)
         let controller = ScrollCaptureController(captureRect: selection, screen: NSScreen.main!)
@@ -71,6 +73,8 @@ struct ScrollCaptureIntegration {
         var completed: NSImage?
         var finished = false
         controller.onSessionDone = { completed = $0; finished = true }
+        var status: String?
+        controller.onStatusMessage = { status = $0 }
         UserDefaults.standard.set(false, forKey: "scrollAutoScrollEnabled")
         UserDefaults.standard.set(1, forKey: "scrollAutoScrollSpeed")
         UserDefaults.standard.set(30_000, forKey: "scrollMaxHeight")
@@ -94,7 +98,7 @@ struct ScrollCaptureIntegration {
             }
         }
         controller.toggleAutoScroll()
-        guard controller.autoScrollActive else { throw failure("Auto Scroll did not start") }
+        guard controller.autoScrollActive else { throw failure("Auto Scroll did not start: \(status ?? "no message"), session is \(controller.isActive ? "active" : "over")") }
         var checkedPause = false
         for _ in 0..<600 {
             if finished { break }
@@ -162,6 +166,11 @@ struct ScrollCaptureIntegration {
         await start.value
         precondition(!startup.isActive)
         print("PASS live \(sideways ? "sideways" : "downward") auto/manual scroll, pause/resume, page-end completion, full-resolution ordered pixels, and startup cancellation")
+    }
+
+    @MainActor static func isOnScreen(_ fixture: Process) -> Bool {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.contains { ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == fixture.processIdentifier }
     }
 
     static func failure(_ message: String) -> NSError {
