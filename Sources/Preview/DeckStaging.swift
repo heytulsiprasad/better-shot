@@ -33,6 +33,8 @@ enum DeckStaging {
     }
 
     static func savedURL(for url: URL) -> URL? { savedCopies[url] }
+    /// The library's copy of a staged capture, when there is one already.
+    static func retainedURL(for url: URL) -> URL? { retainedCopies[url].flatMap { isKept($0) ? $0 : nil } }
 
     /// History and the gallery can delete a capture while its card is still up. The staged files then make a new copy.
     private static func isKept(_ copy: URL) -> Bool {

@@ -216,6 +216,7 @@ final class ShortcutService {
         guard type == .keyDown else {
             return Unmanaged.passUnretained(event)
         }
+        if MainActor.assumeIsolated({ PreviewOverlay.shared.claimsKey(event) }) { return nil }
 
         let keyCode = UInt32(event.getIntegerValueField(.keyboardEventKeycode))
         let flags = event.flags

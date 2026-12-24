@@ -8,16 +8,29 @@ final class PreviewOverlay {
     static let shared = PreviewOverlay()
 
     static let maxItems = 5
-    private static let cardSpacing: CGFloat = 10
     private static let clearAllHeight: CGFloat = 26
 
     private(set) var isPresented = false
     private(set) var items: [URL] = []
-    private(set) var savingItems: Set<URL> = []
+    /// Cards whose file is in use, with the word that they show meanwhile.
+    private(set) var busyItems: [URL: String] = [:]
     private(set) var thumbnails: [URL: NSImage] = [:]
+    /// Rises when the file of a card changes, so that its picture and details load again.
+    private(set) var revisions: [URL: Int] = [:]
     private var failedSaves: Set<URL> = []
-    private var panel: NSPanel?
+    private(set) var panel: NSPanel?
     private var focusedActions: Set<URL> = []
+    /// The card that has the keyboard, by itself or through one of its tools.
+    @ObservationIgnored private var focusedCard: URL?
+    /// Where the pointer lay when a card came up, or when a key went to the app in front.
+    /// Until it moves, the keyboard is not meant for a card.
+    @ObservationIgnored private var idlePointer: NSPoint?
+    /// The key that a card took last. Its repeats go nowhere, or a long ⌘W would also close a window of the app in front.
+    @ObservationIgnored private var claimedKey: Int64?
+    @ObservationIgnored private var activeSwipe: CardSwipe?
+    private var swipedCard: URL?
+    /// How far a swipe has moved its card to the side, or the whole deck down.
+    private(set) var swipeOffset = CGSize.zero
     private var dismissTasks: [URL: Task<Void, Never>] = [:]
     private var targetScreen: NSScreen?
     private(set) var shareStatuses: [URL: TransferStatus] = [:]
@@ -42,13 +55,15 @@ final class PreviewOverlay {
     private var panelGeneration: UInt = 0
 
     var currentScreen: NSScreen? { targetScreen }
+    /// The deck still has cards, but someone put it away.
+    var isHidden: Bool { !isPresented && !items.isEmpty }
 
     var panelSize: CGSize {
         let size = cardSize
         let base = size.panelSize(margin: edgeMargin)
         let extraCards = CGFloat(max(items.count - 1, 0))
         let height = base.height
-            + extraCards * (size.thumbnailSize.height + Self.cardSpacing)
+            + extraCards * (size.thumbnailSize.height + DeckGeometry.spacing)
             + (items.count > 1 ? Self.clearAllHeight : 0)
         return CGSize(width: base.width, height: height)
     }
@@ -81,6 +96,7 @@ final class PreviewOverlay {
         cancelScheduledDismiss(for: url)
         items.removeAll { $0 == url }
         thumbnails.removeValue(forKey: url)
+        revisions.removeValue(forKey: url)
         releaseShare(of: url)
         if items.isEmpty {
             dismiss()
@@ -96,6 +112,19 @@ final class PreviewOverlay {
         remove(url)
     }
 
+    /// Closes the card, not the capture: one that only the deck has goes to History first.
+    func close(_ url: URL) {
+        if retainedURL(for: url) != nil { remove(url) }
+    }
+
+    /// The library's copy of a card's file. Without one the card stays, and says why.
+    func retainedURL(for url: URL) -> URL? {
+        let retained = DeckStaging.retain(url)
+        guard DeckStaging.isStaged(retained) else { return retained }
+        showSaveFailure(for: url)
+        return nil
+    }
+
     func dismiss() {
         isPresented = false
         failedSaves.removeAll()
@@ -109,6 +138,7 @@ final class PreviewOverlay {
         let closed = items
         items.removeAll()
         thumbnails.removeAll()
+        revisions.removeAll()
         closed.forEach(releaseShare)
         Task { @MainActor in
             dismissedPanel?.orderOut(nil)
@@ -135,6 +165,7 @@ final class PreviewOverlay {
             teardownPanel()
         }
         guard isPresented, !items.isEmpty else { return }
+        idlePointer = NSEvent.mouseLocation
         // Create on the final display to preserve hit testing across mixed DPI screens.
         if panel == nil { createPanel() }
         positionPanel()
@@ -152,74 +183,136 @@ final class PreviewOverlay {
         Task { @MainActor [weak self] in
             guard let self else { return }
             for url in urls where !items.contains(url) {
+                QuickLookPanel.close(url)
                 DeckStaging.discard(url)
             }
         }
     }
 
+    /// `inverted` turns the setting around once, for a click with ⌥.
+    func closes(after action: CardClosing, inverted: Bool = false) -> Bool {
+        AppPreferences.closesCard(after: action) != inverted
+    }
+
+    /// Blocks a card while `work` needs its file, and says what failed. `keepsCard` leaves its timer off afterwards.
+    func whileBusy(_ url: URL, _ label: String, failure: String, keepsCard: Bool = false,
+                   _ work: @escaping @MainActor () async throws -> Void) {
+        guard busyItems[url] == nil else { return }
+        busyItems[url] = label
+        cancelScheduledDismiss(for: url)
+        let screen = targetScreen
+        Task {
+            do {
+                try await work()
+                busyItems.removeValue(forKey: url)
+                if !keepsCard { scheduleDismiss(for: url) }
+            } catch {
+                busyItems.removeValue(forKey: url)
+                showFailure(failure, error, on: screen)
+            }
+        }
+    }
+
+    func showFailure(_ title: String, _ error: Error, on screen: NSScreen?) {
+        ToastWindow.shared.show(isError: true, title: title, message: error.localizedDescription,
+            systemIcon: "exclamationmark.triangle", on: screen)
+    }
+
     func saveAll() {
         var savedCount = 0
         let snapshot = items
-        for url in snapshot where shareIDs[url] == nil {
+        for url in snapshot where shareIDs[url] == nil && busyItems[url] == nil {
             if Self.isVideo(url) {
                 save(url)
-            } else if saveScreenshot(url) {
+            } else if let saved = saveScreenshot(url) {
                 savedCount += 1
-                remove(url)
+                if closes(after: .save) { remove(url) } else { replace(url, with: saved) }
             }
         }
         showSavedToast(count: savedCount)
     }
 
-    func save(_ url: URL) {
-        guard !savingItems.contains(url) else { return }
+    func save(_ url: URL, inverted: Bool = false) {
+        let closes = closes(after: .save, inverted: inverted)
         if Self.isVideo(url) {
-            savingItems.insert(url)
-            cancelScheduledDismiss(for: url)
             let screen = targetScreen
-            Task {
-                defer { savingItems.remove(url) }
-                do {
-                    _ = try await RecordingDeliverable.saveToDefaultLocation(for: url)
-                    guard items.contains(url) else { return }
-                    remove(url)
-                    ToastWindow.shared.show(message: "Recording saved!", on: screen)
-                } catch {
-                    ToastWindow.shared.show(
-                        isError: true, title: "Couldn't save recording",
-                        message: error.localizedDescription,
-                        systemIcon: "exclamationmark.triangle",
-                        on: screen
-                    )
-                }
+            whileBusy(url, "Saving…", failure: "Couldn't save recording") { [self] in
+                _ = try await RecordingDeliverable.saveToDefaultLocation(for: url)
+                if closes { remove(url) }
+                ToastWindow.shared.show(message: "Recording saved!", on: screen)
             }
             return
         }
-        guard saveScreenshot(url) else { return }
+        guard busyItems[url] == nil, let saved = saveScreenshot(url) else { return }
         showSavedToast(count: 1)
-        remove(url)
+        if closes { remove(url) } else { replace(url, with: saved) }
     }
 
-    private func saveScreenshot(_ url: URL) -> Bool {
+    private func saveScreenshot(_ url: URL) -> URL? {
         do {
-            try ScreenshotFileActions.saveCapture(from: url)
-            return true
+            return try ScreenshotFileActions.saveCapture(from: url)
         } catch {
             showSaveFailure(for: url)
-            return false
+            return nil
         }
     }
 
-    func copy(_ url: URL) {
+    /// Saving takes the place of the library's preview, so a card that stays shows the saved file from then on.
+    private func replace(_ url: URL, with saved: URL) {
+        guard saved != url, let index = items.firstIndex(of: url) else { return scheduleDismiss(for: url) }
+        guard !items.contains(saved) else { return remove(url) }
+        cancelScheduledDismiss(for: url)
+        failedSaves.remove(url)
+        items[index] = saved
+        thumbnails[saved] = thumbnails.removeValue(forKey: url)
+        shareStatuses[saved] = shareStatuses.removeValue(forKey: url)
+        if toastURL == url { toastURL = saved }
+        discardAfterViewUpdate([url])
+        scheduleDismiss(for: saved)
+    }
+
+    func copy(_ url: URL, inverted: Bool = false) {
+        let closes = closes(after: .copy, inverted: inverted)
+        if Self.isVideo(url) {
+            whileBusy(url, "Preparing…", failure: "Copy Failed") { [self] in
+                try VideoFileActions.copyToClipboard(from: await RecordingDeliverable.resolve(for: url))
+                finishCopy(of: url, closes: closes)
+            }
+            return
+        }
+        guard busyItems[url] == nil else { return }
         do {
-            if Self.isVideo(url) { try VideoFileActions.copyToClipboard(from: url) }
-            else { try ScreenshotFileActions.copyImageToClipboard(from: url) }
-            remove(url)
+            try ScreenshotFileActions.copyImageToClipboard(from: url)
+            finishCopy(of: url, closes: closes)
         } catch {
             cancelScheduledDismiss(for: url)
-            ToastWindow.shared.show(isError: true, title: "Copy Failed", message: error.localizedDescription,
-                systemIcon: "exclamationmark.triangle", on: targetScreen)
+            showFailure("Copy Failed", error, on: targetScreen)
         }
+    }
+
+    /// A card that closes is feedback enough. One that stays, or was gone before, needs a message.
+    func finishCopy(of url: URL, closes: Bool) {
+        if closes, items.contains(url) { return remove(url) }
+        ToastWindow.shared.show(title: "Copied", message: "\(Self.isVideo(url) ? "Recording" : "Screenshot") copied to clipboard",
+            systemIcon: "doc.on.doc", on: targetScreen)
+        scheduleDismiss(for: url)
+    }
+
+    /// The drag has its own copy of the file. SwiftUI does not tell how a drag ends, so this waits for the mouse button.
+    func closeAfterDrag(_ url: URL) {
+        guard closes(after: .drag) else { return }
+        Task {
+            while NSEvent.pressedMouseButtons & 1 != 0 { try? await Task.sleep(for: .milliseconds(50)) }
+            guard let panel, !panel.frame.contains(NSEvent.mouseLocation) else { return }
+            close(url)
+        }
+    }
+
+    /// The file of a card has new contents under the same name.
+    func reload(_ url: URL) {
+        thumbnails[url] = HistoryStore.decodeThumbnail(.init(url: url, kind: .screenshot),
+            maxSize: max(cardSize.thumbnailSize.width, cardSize.thumbnailSize.height) * 2)
+        revisions[url, default: 0] += 1
     }
 
     func showSaveFailure(for url: URL) {
@@ -268,7 +361,7 @@ final class PreviewOverlay {
     typealias Upload = (_ id: UUID, _ file: URL, _ name: String) async throws -> CloudUploadResult
 
     /// Uploads a capture, with or without a card, and copies its link. Tests pass their own `upload`.
-    func share(_ url: URL, upload: Upload? = nil) {
+    func share(_ url: URL, inverted: Bool = false, upload: Upload? = nil) {
         guard shareIDs[url] == nil else { return }
         guard upload != nil || CloudUploader.shared.canShare else {
             if R2CredentialStore.shared.isConfigured {
@@ -289,6 +382,7 @@ final class PreviewOverlay {
         let send = upload ?? { try await CloudUploader.shared.upload(itemID: $0, fileURL: $1, named: $2) }
         let name = ScreenshotFileActions.captureName(for: url)
         let id = UUID()
+        let closes = closes(after: .upload, inverted: inverted)
         cancelScheduledDismiss(for: url)
         shareIDs[url] = id
         shareStatuses[url] = .working(stage: .processing, progress: nil)
@@ -311,7 +405,8 @@ final class PreviewOverlay {
                 NSPasteboard.general.setString(result.url, forType: .string)
                 shareStatuses[url] = .linkReady(url: link)
                 // Another share may have the toast by now. Without a card the link has no other place.
-                if !items.contains(url) { toastURL = url }
+                if closes || !items.contains(url) { toastURL = url }
+                if closes, items.contains(url) { remove(url) }
             } catch {
                 guard shareIDs[url] == id else { return }
                 endShare(of: url)
@@ -439,26 +534,19 @@ final class PreviewOverlay {
         refreshPresentation()
     }
 
-    // MARK: - Panel Setup
+    // MARK: - Tools
 
     func openAnnotateEditor(for url: URL) {
-        let savedURL = DeckStaging.retain(url)
-        guard !DeckStaging.isStaged(savedURL) else {
-            showSaveFailure(for: url)
-            return
-        }
+        guard let savedURL = retainedURL(for: url) else { return }
         remove(url)
         PreviewPanelPresenter.shared.openEditor(for: savedURL)
     }
 
-    func perform(_ tool: OverlayTool, for url: URL) {
+    /// `inverted` is a click with ⌥: the card closes when it would stay, and stays when it would close.
+    func perform(_ tool: OverlayTool, for url: URL, inverted: Bool = false) {
         switch tool {
         case .pin:
-            let savedURL = DeckStaging.retain(url)
-            guard !DeckStaging.isStaged(savedURL) else {
-                showSaveFailure(for: url)
-                return
-            }
+            guard let savedURL = retainedURL(for: url) else { return }
             PinnedScreenshotController.shared.pin(url: savedURL, on: currentScreen)
             remove(url)
         case .dismiss:
@@ -466,13 +554,114 @@ final class PreviewOverlay {
         case .edit:
             openAnnotateEditor(for: url)
         case .share:
-            share(url)
+            share(url, inverted: inverted)
         case .save:
-            save(url)
+            save(url, inverted: inverted)
         case .copy:
-            copy(url)
+            copy(url, inverted: inverted)
+        case .trash:
+            askToTrash(url)
         }
     }
+
+    // MARK: - Keys and Swipes
+
+    private var geometry: DeckGeometry? {
+        guard let panel, panel.isVisible else { return nil }
+        return DeckGeometry(panel: panel.frame, card: cardSize.thumbnailSize, margin: edgeMargin,
+                            isLeft: position == .bottomLeft, count: items.count)
+    }
+
+    /// Where a card lies on the screen.
+    func frame(of url: URL) -> CGRect? {
+        guard let index = items.firstIndex(of: url) else { return nil }
+        return geometry?.frame(ofCardAt: index)
+    }
+
+    private func card(at point: NSPoint) -> URL? {
+        geometry?.card(at: point).map { items[$0] }
+    }
+
+    /// Whether the card under the pointer takes this key before the app in front sees it.
+    func claimsKey(_ event: CGEvent, pointer: NSPoint = NSEvent.mouseLocation) -> Bool {
+        let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+        guard event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return keyCode == claimedKey }
+        claimedKey = nil
+        // Open menus, dialogs, and the shortcut recorder need these keys themselves.
+        guard AppPreferences.cardKeys, let url = card(at: pointer), pointer != idlePointer,
+              NSWindow.windowNumber(at: pointer, belowWindowWithWindowNumber: 0) == panel?.windowNumber,
+              NSApp.modalWindow == nil, RunLoop.main.currentMode != .eventTracking,
+              !ShortcutService.shared.isRecordingShortcut else { return false }
+        guard let key = NSEvent(cgEvent: event).flatMap({ CardKey($0) }) else {
+            idlePointer = pointer
+            return false
+        }
+        claimedKey = keyCode
+        Task { press(key, for: url) }
+        return true
+    }
+
+    /// The same keys while the deck itself has the keyboard. Space goes to the focused control.
+    func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard let key = CardKey(event), key != .quickLook,
+              let url = card(at: NSEvent.mouseLocation) ?? focusedCard ?? items.last else { return false }
+        if !event.isARepeat { press(key, for: url) }
+        return true
+    }
+
+    func setFocused(_ focused: Bool, for url: URL) {
+        if focused { focusedCard = url } else if focusedCard == url { focusedCard = nil }
+    }
+
+    func offset(of url: URL) -> CGFloat {
+        swipedCard == url ? swipeOffset.width : 0
+    }
+
+    /// Moves a card, or the whole deck, along with two fingers. A mouse wheel has no phase, so it moves nothing.
+    /// `delta` follows the fingers, positive to the right and down. False when the fingers are not on a card.
+    func swipe(_ phase: NSEvent.Phase, by delta: CGSize, at point: NSPoint, time: TimeInterval) -> Bool {
+        if phase == .began {
+            guard let url = card(at: point), busyItems[url] == nil else { return false }
+            swipedCard = url
+            activeSwipe = CardSwipe(card: cardSize.thumbnailSize, edgeIsLeft: position == .bottomLeft)
+        }
+        guard var motion = activeSwipe, let url = swipedCard else { return false }
+        switch phase {
+        case .began, .changed:
+            motion.move(by: delta, at: time)
+            activeSwipe = motion
+            swipeOffset = motion.offset
+        case .ended, .cancelled:
+            activeSwipe = nil
+            finishSwipe(phase == .ended ? motion.outcome(at: time) : .springBack, of: url)
+        default:
+            return false
+        }
+        return true
+    }
+
+    private func finishSwipe(_ outcome: CardSwipe.Outcome, of url: URL) {
+        let goal = switch outcome {
+        case .springBack: CGSize.zero
+        case .closeCard: CGSize(width: position == .bottomLeft ? -panelSize.width : panelSize.width, height: 0)
+        case .hideDeck: CGSize(width: 0, height: panelSize.height)
+        }
+        let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18
+        if duration > 0 { withAnimation(.easeOut(duration: duration)) { swipeOffset = goal } }
+        Task {
+            // The card closes on time, whether or not the slide was drawn.
+            try? await Task.sleep(for: .seconds(duration))
+            switch outcome {
+            case .springBack: break
+            case .closeCard: close(url)
+            case .hideDeck: hide()
+            }
+            // The next swipe may have begun already.
+            if activeSwipe == nil { swipeOffset = .zero }
+        }
+    }
+
+    // MARK: - Panel Setup
 
     private func createPanel() {
         panelGeneration &+= 1
@@ -533,14 +722,16 @@ final class PreviewOverlay {
     }
 
     private func dismissalIsPaused(for url: URL) -> Bool {
+        if QuickLookPanel.isShowing(url) { return true }
         guard let panel, panel.isVisible else { return false }
-        return panel.frame.contains(NSEvent.mouseLocation)
+        // The menu of a card reaches beyond the panel, and the pointer with it.
+        return panel.frame.contains(NSEvent.mouseLocation) || RunLoop.main.currentMode == .eventTracking
             || (panel.isKeyWindow && focusedActions.contains(url))
     }
 
     func scheduleDismiss(for url: URL) {
         cancelScheduledDismiss(for: url)
-        guard items.contains(url), !failedSaves.contains(url), !savingItems.contains(url) else { return }
+        guard items.contains(url), !failedSaves.contains(url), busyItems[url] == nil else { return }
         let delay = AppPreferences.overlayDismissDelay
         guard AppPreferences.overlayDismisses(after: delay),
               (Self.isVideo(url) || !AppPreferences.keepInDeckUntilSaved || !DeckStaging.isStaged(url)),
@@ -565,6 +756,21 @@ final class PreviewOverlay {
 private final class PreviewDeckPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .scrollWheel {
+            // The deltas follow the content. Only natural scrolling moves it the way of the fingers.
+            let sign: CGFloat = event.isDirectionInvertedFromDevice ? 1 : -1
+            if PreviewOverlay.shared.swipe(event.phase,
+                by: CGSize(width: event.scrollingDeltaX * sign, height: event.scrollingDeltaY * sign),
+                at: convertPoint(toScreen: event.locationInWindow), time: event.timestamp) { return }
+        }
+        super.sendEvent(event)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        (isKeyWindow && PreviewOverlay.shared.performKeyEquivalent(with: event)) || super.performKeyEquivalent(with: event)
+    }
 }
 
 // MARK: - Preview Deck SwiftUI View
@@ -575,7 +781,7 @@ struct PreviewDeckView: View {
     private var pinnedLeft: Bool { overlay.position == .bottomLeft }
 
     var body: some View {
-        VStack(alignment: pinnedLeft ? .leading : .trailing, spacing: 10) {
+        VStack(alignment: pinnedLeft ? .leading : .trailing, spacing: DeckGeometry.spacing) {
             if overlay.items.count > 1 {
                 HStack(spacing: 6) {
                     if overlay.hasStagedItems {
@@ -586,8 +792,16 @@ struct PreviewDeckView: View {
             }
             ForEach(overlay.items, id: \.self) { url in
                 PreviewCardView(overlay: overlay, url: url, thumbnail: overlay.thumbnails[url])
+                    .id([url.path, "\(overlay.revisions[url, default: 0])"])
+                    .overlay(alignment: pinnedLeft ? .topTrailing : .topLeading) {
+                        if overlay.items.count > 1, url == overlay.items.last {
+                            NewestCardMark().offset(x: pinnedLeft ? 3 : -3, y: -3)
+                        }
+                    }
+                    .offset(x: overlay.offset(of: url))
             }
         }
+        .offset(y: overlay.swipeOffset.height)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: pinnedLeft ? .bottomLeading : .bottomTrailing)
         .padding(pinnedLeft ? [.leading, .bottom] : [.trailing, .bottom], overlay.edgeMargin)
         .frame(width: overlay.panelSize.width, height: overlay.panelSize.height)
@@ -601,6 +815,18 @@ struct PreviewDeckView: View {
             .padding(.vertical, 3)
             .background(.black.opacity(0.55), in: Capsule())
             .buttonStyle(.plain)
+    }
+}
+
+private struct NewestCardMark: View {
+    var body: some View {
+        Circle()
+            .fill(Color.accentColor)
+            .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
+            .frame(width: 10, height: 10)
+            .allowsHitTesting(false)
+            .accessibilityElement()
+            .accessibilityLabel("Newest capture")
     }
 }
 
@@ -635,11 +861,15 @@ struct PreviewCardView: View {
 
     @State private var thumbnail: NSImage?
     @State private var isLoadingThumbnail = true
+    @State private var info: CaptureInfo?
 
-    init(overlay: PreviewOverlay, url: URL, thumbnail: NSImage? = nil) {
+    /// `info` and `isHovered` are for pictures of a card in use. A live card finds them out by itself.
+    init(overlay: PreviewOverlay, url: URL, thumbnail: NSImage? = nil, info: CaptureInfo? = nil, isHovered: Bool = false) {
         self.overlay = overlay
         self.url = url
         _thumbnail = State(initialValue: thumbnail)
+        _info = State(initialValue: info)
+        _isHovered = State(initialValue: isHovered)
     }
 
     private var size: OverlayCardSize { overlay.cardSize }
@@ -647,7 +877,8 @@ struct PreviewCardView: View {
     private var controlScale: CGFloat { size.controlScale }
 
     private var isVideo: Bool { PreviewOverlay.isVideo(url) }
-    private var showsActions: Bool { isHovered || alwaysShowActions || hasFocus || focusedAction != nil }
+    private var isActive: Bool { isHovered || hasFocus || focusedAction != nil }
+    private var showsActions: Bool { isActive || alwaysShowActions }
 
     var body: some View {
         Group {
@@ -681,6 +912,7 @@ struct PreviewCardView: View {
                             openEditor()
                         }
                         .onDrag {
+                            overlay.closeAfterDrag(url)
                             let retainedURL = DeckStaging.retain(url)
                             if !DeckStaging.isStaged(retainedURL),
                                let provider = try? ScreenshotFileActions.dragItemProvider(for: retainedURL, of: url) {
@@ -741,20 +973,35 @@ struct PreviewCardView: View {
         .onChange(of: focusedAction) {
             overlay.setActionFocused(focusedAction != nil, for: url)
         }
-        .onDisappear { overlay.setActionFocused(false, for: url) }
+        .onChange(of: hasFocus || focusedAction != nil) { _, isFocused in overlay.setFocused(isFocused, for: url) }
+        .onDisappear {
+            overlay.setActionFocused(false, for: url)
+            overlay.setFocused(false, for: url)
+        }
         .onKeyPress(.return) {
             guard overlay.transferStatus(for: url) == nil else { return .ignored }
             openEditor()
             return .handled
         }
+        .onKeyPress(.space, phases: .down) { _ in
+            guard focusedAction == nil, overlay.transferStatus(for: url) == nil else { return .ignored }
+            overlay.press(.quickLook, for: url)
+            return .handled
+        }
+        .contextMenu {
+            if overlay.transferStatus(for: url) == nil { CardMenu(overlay: overlay, url: url) }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(isVideo ? "Recording preview" : "Screenshot preview")
         .task(id: url) { await loadThumbnail() }
-        .disabled(overlay.savingItems.contains(url))
-        .allowsHitTesting(!overlay.savingItems.contains(url))
+        .task(id: isActive) {
+            if isActive, info == nil { info = await CaptureInfo.load(from: url) }
+        }
+        .disabled(overlay.busyItems[url] != nil)
+        .allowsHitTesting(overlay.busyItems[url] == nil)
         .overlay {
-            if overlay.savingItems.contains(url) {
-                ProgressView("Saving…")
+            if let label = overlay.busyItems[url] {
+                ProgressView(label)
                     .controlSize(.small)
                     .padding(8)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
@@ -796,7 +1043,7 @@ struct PreviewCardView: View {
                 .allowsHitTesting(false)
             OverlayToolArrangement(scale: controlScale) { slot in
                 if let tool = OverlayToolLayout(data: layoutData).assignments[slot] {
-                    Button { overlay.perform(tool, for: url) } label: {
+                    Button { overlay.perform(tool, for: url, inverted: NSEvent.modifierFlags.contains(.option)) } label: {
                         OverlayToolLabel(tool: tool, slot: slot, scale: controlScale)
                     }
                     .buttonStyle(.plain)
@@ -805,7 +1052,35 @@ struct PreviewCardView: View {
                     .help(tool.title)
                 }
             }
+            if isActive, let info {
+                CaptureInfoLabel(info: info, scale: controlScale)
+                    .frame(maxWidth: cardSize.width - 2 * OverlayToolLabel.cornerWidth * controlScale)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .padding(.bottom, 6 * controlScale)
+            }
         }
     }
 
+}
+
+/// Lies between the two lower corner buttons.
+private struct CaptureInfoLabel: View {
+    let info: CaptureInfo
+    let scale: CGFloat
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(info.dimensions)
+            Text(info.file())
+        }
+        .font(.system(size: 8 * scale, weight: .medium).monospacedDigit())
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .foregroundStyle(.white)
+        .padding(.horizontal, 5 * scale)
+        .frame(minHeight: 22 * scale)
+        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 6 * scale))
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
+    }
 }
