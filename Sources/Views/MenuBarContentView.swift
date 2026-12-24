@@ -76,9 +76,26 @@ struct MenuBarContentView: View {
 
             utilityStack
 
-            if PinnedScreenshotController.shared.hasPinnedWindows {
+            if PreviewOverlay.shared.isHidden {
+                TrayFullWidthButton(title: "Show Capture Deck", icon: "rectangle.stack") {
+                    dismissPopover()
+                    PreviewOverlay.shared.toggleVisibility()
+                }
+            }
+
+            if pins.hasPinnedWindows {
+                TrayFullWidthButton(title: pins.isHidden ? "Show All Pins" : "Hide All Pins", icon: pins.isHidden ? "eye" : "eye.slash") {
+                    pins.toggleHidden()
+                    dismissPopover()
+                }
+                if pins.hasLockedPins {
+                    TrayFullWidthButton(title: "Unlock Pins", icon: "lock.open") {
+                        pins.unlockAll()
+                        dismissPopover()
+                    }
+                }
                 TrayFullWidthButton(title: "Unpin All Windows", icon: "pin.slash") {
-                    PinnedScreenshotController.shared.unpinAll()
+                    pins.unpinAll()
                     dismissPopover()
                 }
             }
@@ -94,6 +111,8 @@ struct MenuBarContentView: View {
         .padding(.bottom, 10)
         .frame(width: 296)
     }
+
+    private var pins: PinnedScreenshotController { .shared }
 
     // MARK: - Capture Grid
 

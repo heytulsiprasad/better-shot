@@ -78,6 +78,10 @@ extension ShortcutService {
             }
         case .unpinAll:
             PinnedScreenshotController.shared.unpinAll()
+        case .unlockPins:
+            PinnedScreenshotController.shared.unlockAll()
+        case .togglePins:
+            PinnedScreenshotController.shared.toggleHidden()
         case .openImage:
             let panel = NSOpenPanel()
             panel.allowedContentTypes = [.image]

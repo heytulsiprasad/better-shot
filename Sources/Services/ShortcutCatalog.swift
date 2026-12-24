@@ -113,6 +113,8 @@ extension ShortcutService {
         case videoPixelate = 216
         case videoInspector = 217
         case videoAddZoom = 218
+        case unlockPins = 53
+        case togglePins = 54
 
         var title: String {
             switch self {
@@ -198,6 +200,8 @@ extension ShortcutService {
             case .videoPixelate: "Pixelate Mask"
             case .videoInspector: "Show / Hide Inspector"
             case .videoAddZoom: "Add Zoom at Playhead"
+            case .unlockPins: "Unlock Pins"
+            case .togglePins: "Hide / Show All Pins"
             }
         }
 
@@ -211,6 +215,7 @@ extension ShortcutService {
             case .imageBackground, .imageSelect, .imageCrop, .imageRectangle, .imageFilledRectangle, .imageEllipse, .imageLine, .imageArrow, .imageFreehand, .imageCounter, .imageText, .imageHighlight, .imagePixelate, .imageBlur: .imageTools
             case .imageSave, .imageExport, .imageCopy, .imageShare, .imageUndo, .imageRedo, .imageSelectAll, .imageDelete, .imageZoomIn, .imageZoomOut, .imageFit, .imageActualSize, .imageIncreaseSize, .imageDecreaseSize, .imageRotateLeft, .imageRotateRight, .imageFlipHorizontal, .imageFlipVertical: .imageEditing
             case .videoSave, .videoExport, .videoShare, .videoPlay, .videoStart, .videoEnd, .videoSplitTool, .videoCut, .videoDelete, .videoUndo, .videoRedo, .videoZoomIn, .videoZoomOut, .videoFit, .videoCrop, .videoBlur, .videoPixelate, .videoInspector, .videoAddZoom: .videoEditing
+            case .unlockPins, .togglePins: .general
             }
         }
 
