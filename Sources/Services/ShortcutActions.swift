@@ -30,6 +30,8 @@ extension ShortcutService {
             else if manager.state == .recording { manager.pauseRecording() }
         case .restartRecording, .discardRecording:
             RecordingBarPresenter.shared.confirmRecordingAction(action)
+        case .history:
+            CaptureHistoryOverlay.shared.toggle(on: screen)
         case .mediaGallery:
             MediaGalleryWindowController.shared.open(on: screen)
         case .openSettings:

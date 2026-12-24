@@ -61,6 +61,7 @@ extension ShortcutService {
         case togglePreviews = 50
         case savePreviews = 51
         case closePreviews = 52
+        case history = 60
         case imageBackground = 100
         case imageSelect = 101
         case imageCrop = 102
@@ -145,6 +146,7 @@ extension ShortcutService {
             case .togglePreviews: "Hide / Show Capture Deck"
             case .savePreviews: "Save All Captures in Deck"
             case .closePreviews: "Close All Captures in Deck"
+            case .history: "Capture History"
             case .imageBackground: "Background Inspector"
             case .imageSelect: "Select / Move Tool"
             case .imageCrop: "Crop Tool"
@@ -201,7 +203,7 @@ extension ShortcutService {
 
         var group: Group {
             switch self {
-            case .recording, .mediaGallery, .restoreLastCapture, .pinLastCapture, .openImage, .openSettings, .unpinAll, .editClipboard: .general
+            case .recording, .history, .mediaGallery, .restoreLastCapture, .pinLastCapture, .openImage, .openSettings, .unpinAll, .editClipboard: .general
             case .region, .fullscreen, .window, .previousRegion, .timedRegion, .regionCopy, .regionSave, .regionEdit, .regionPin, .scrollCapture: .screenshots
             case .ocr, .ocrSingleLine, .colorPicker: .ocr
             case .recordingOptions, .recordArea, .stopRecording, .pauseRecording, .restartRecording, .discardRecording: .recording
@@ -229,6 +231,7 @@ extension ShortcutService {
             case .colorPicker: .defaultColorPicker
             case .recording: .defaultRecording
             case .recordingOptions: .defaultRecordingOptions
+            case .history: .defaultHistory
             case .imageSelect: Shortcut(keyCode: UInt32(kVK_ANSI_H), modifiers: UInt32(0), enabled: true)
             case .imageCrop: Shortcut(keyCode: UInt32(kVK_ANSI_C), modifiers: UInt32(0), enabled: true)
             case .imageRectangle: Shortcut(keyCode: UInt32(kVK_ANSI_R), modifiers: UInt32(0), enabled: true)

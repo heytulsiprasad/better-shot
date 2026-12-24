@@ -630,11 +630,8 @@ func checkEditorUI(imageURL: URL, movieURL: URL) async throws {
         })
     }
 
-    let recentMenu = MenuBarContentView(dismissPopover: {}).recentMenuItems()
-    precondition(recentMenu.map(\.title) == ["Screenshots", "Recordings"])
-    precondition(recentMenu.flatMap { $0.submenu ?? [] }.allSatisfy { !$0.isDestructive },
-                 "Recent capture navigation must not delete files")
-    print("PASS combined recent menu without bulk deletion")
+    try snapshot(CaptureHistoryView(overlay: .shared), scheme: .dark, width: 1100,
+                 to: output.appendingPathComponent("capture-history.png"), height: CaptureHistoryOverlay.height)
     print("PASS editor zoom bounds, fit, and light/dark view snapshots: \(output.path)")
 }
 

@@ -146,6 +146,7 @@
 		A0759E7132525600C7280AB9 /* Arrowheads.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EC77E432857F5D8BC3C0500 /* Arrowheads.swift */; };
 		A1FDFC11723C5C363190B2D1 /* AnnotationMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B9AD5D36F1252CDF86D6D06 /* AnnotationMetrics.swift */; };
 		A4257639A3A503D1E17454A6 /* TeleprompterComposerPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97939ED1B8AE58C014C685E7 /* TeleprompterComposerPresenter.swift */; };
+		A43EE5E81144111418FAB8D6 /* CaptureHistoryOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 403150E7512F100B9B6FEFD2 /* CaptureHistoryOverlay.swift */; };
 		A548A41489DDA1DF28A3C44A /* PreviewOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE1AF97C84324A8DA1B6948D /* PreviewOverlay.swift */; };
 		A6D62B552A8AE5AD951AB3EC /* CountdownOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DB9ADF51148B7B593827415 /* CountdownOverlay.swift */; };
 		A8E015BDF93AD431A0B513D5 /* OnboardingWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F486BA8CF557A0B458CBE106 /* OnboardingWindowController.swift */; };
@@ -290,6 +291,7 @@
 		39E009F062BFEA7BC0DDE5C8 /* RecordingClipTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingClipTimeline.swift; sourceTree = "<group>"; };
 		3A5FFC877AB3AB6B64894072 /* TeleprompterOverlayPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeleprompterOverlayPresenter.swift; sourceTree = "<group>"; };
 		3E1907B91A013BCA494AB08A /* ColorPickerOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorPickerOverlay.swift; sourceTree = "<group>"; };
+		403150E7512F100B9B6FEFD2 /* CaptureHistoryOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureHistoryOverlay.swift; sourceTree = "<group>"; };
 		410344F0A319E6A7189199E3 /* StrokePipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StrokePipeline.swift; sourceTree = "<group>"; };
 		41B1FFF560349A356C312F34 /* FailureAlert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FailureAlert.swift; sourceTree = "<group>"; };
 		4304694812C833847090F918 /* RecordingStudioStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingStudioStyle.swift; sourceTree = "<group>"; };
@@ -507,13 +509,6 @@
 				451695CAAFEDDEA2ECE3CEF7 /* ShareManifest.swift */,
 			);
 			path = Sharing;
-			sourceTree = "<group>";
-		};
-		299E86DC313097FC40D543B7 /* Presets */ = {
-			isa = PBXGroup;
-			children = (
-			);
-			path = Presets;
 			sourceTree = "<group>";
 		};
 		39D4566D88515C653CF4F4DB /* Models */ = {
@@ -742,6 +737,7 @@
 		749E9D00F818F70E06F34BB9 /* History */ = {
 			isa = PBXGroup;
 			children = (
+				403150E7512F100B9B6FEFD2 /* CaptureHistoryOverlay.swift */,
 				11DEB19CCE7ED49CF1136508 /* HistoryStore.swift */,
 			);
 			path = History;
@@ -779,7 +775,6 @@
 				49CD1ABB4117999E05DAEA92 /* Capture */,
 				749E9D00F818F70E06F34BB9 /* History */,
 				39D4566D88515C653CF4F4DB /* Models */,
-				299E86DC313097FC40D543B7 /* Presets */,
 				99E8726305BC9AF4B98FA73B /* Preview */,
 				02E0E07267FD5201B631F82C /* Services */,
 				E4007FFA622C92BA5142F86A /* Settings */,
@@ -856,7 +851,6 @@
 				};
 			};
 			buildConfigurationList = FDE4C5BE7F87318CFEAA3DDB /* Build configuration list for PBXProject "BetterShot" */;
-			compatibilityVersion = "Xcode 14.0";
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -869,6 +863,7 @@
 				B9709ABD91AC8272F8C2A2BB /* XCRemoteSwiftPackageReference "DockProgress" */,
 			);
 			preferredProjectObjectVersion = 77;
+			productRefGroup = 4B049A4676B9CFEECB1A3DF6 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
@@ -961,6 +956,7 @@
 				F3BAB5D4C1617D203E95885B /* BundledBackgrounds.swift in Sources */,
 				37000BC29C1251CAF994FE0F /* CameraRecordingManager.swift in Sources */,
 				752F3C9795A6BE679382C7ED /* CaptureCountdownPresenter.swift in Sources */,
+				A43EE5E81144111418FAB8D6 /* CaptureHistoryOverlay.swift in Sources */,
 				FE59D61ABB427B6DFC1D377A /* CaptureOrchestrator.swift in Sources */,
 				918CF31A69D7A8EB445F4164 /* CaptureRecord.swift in Sources */,
 				8A3678236C5B3E1EDBDDF0E5 /* CaptureURLAction.swift in Sources */,

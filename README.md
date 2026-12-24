@@ -74,6 +74,7 @@ Original captures and source recordings are never modified.
 | Action | Shortcut |
 | --- | --- |
 | Region screenshot | `⌘⇧4` |
+| Capture history | `⌘⇧H` |
 | Fullscreen screenshot | `⌘⇧3` |
 | Capture previous region | `⌘⇧1` |
 | Capture and recording bar | `⌘⇧2` |

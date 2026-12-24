@@ -95,7 +95,7 @@ a PR unless explicitly requested.
 
 - Shortcut defaults: `⌘⇧4` region screenshot, `⌘⇧3` fullscreen screenshot,
   `⌘⇧2` shared capture bar, `⌘⇧5` Recording options, `⌘⇧O` OCR, `⌘⇧C` color picker,
-  `⌘⇧1` Capture Previous Region. `⌘⇧2` always opens the capture bar.
+  `⌘⇧1` Capture Previous Region, `⌘⇧H` Capture History. `⌘⇧2` always opens the capture bar.
   Use `ShortcutService` as the source for UI labels and settings. Migrations must
   preserve customized bindings and disabled states.
 - Region screenshots default to BetterShot's adjustable AppKit selector. Use native
