@@ -201,16 +201,6 @@ in Settings > Capture > Region, chooses immediate capture on release or adjustme
 before confirmation in BetterShot's selector, which preserves the remembered
 rectangle on both paths. Native selection always captures on release, so the
 control is disabled there.
-`AppPreferences.freezeScreenDuringRegionCapture`, exposed as Freeze the screen
-while selecting, snapshots every display with `FrozenScreenCapture` before the
-selector appears. `RegionSelectionOverlay` shows each frame behind its selection
-view, and `FrozenScreenFrame` crops the confirmed area from that frame at native
-pixel size; never take a second shot after confirmation. It defaults off and
-applies only to region screenshots using BetterShot's selector: the countdown runs
-first, and native-selector, window, OCR, previous-region, scrolling, and recording
-captures stay live. The setting is disabled while native selection is on, and
-native mode must never snapshot displays.
-`Tests/FrozenScreenFrameCheck.swift` covers crop origins, scales, and PNG pixels.
 `RegionDrag` holds all rules for a drag in BetterShot's selector (handles, Space, ⇧,
 ⌥, ratio, and `RegionSnapping`) without AppKit, and `Tests/RegionDragCheck.swift`
 covers them. A key that goes down or up starts a new leg from the area on screen, so
@@ -223,6 +213,16 @@ selector must never wait for it. Window frames for snapping are read once, when 
 selector opens. The preferences are in `AppPreferences+Selector.swift`, and
 `Tests/Features/SelectorChecks.swift` drives the production selector and both scroll
 directions with made-up events and pages.
+`AppPreferences.freezeScreenDuringRegionCapture`, exposed as Freeze the screen
+while selecting, snapshots every display with `FrozenScreenCapture` before the
+selector appears. `RegionSelectionOverlay` shows each frame behind its selection
+view, and `FrozenScreenFrame` crops the confirmed area from that frame at native
+pixel size; never take a second shot after confirmation. It defaults off and
+applies only to region screenshots using BetterShot's selector: the countdown runs
+first, and native-selector, window, OCR, previous-region, scrolling, and recording
+captures stay live. The setting is disabled while native selection is on, and
+native mode must never snapshot displays.
+`Tests/FrozenScreenFrameCheck.swift` covers crop origins, scales, and PNG pixels.
 Window screenshots use `/usr/sbin/screencapture -i -w`, retaining cancellation,
 shadow options, native pixel dimensions, and private PNG staging.
 OCR and color results copy through `CaptureOrchestrator.completeTextCapture`;
