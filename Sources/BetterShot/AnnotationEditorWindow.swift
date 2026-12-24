@@ -550,6 +550,7 @@ struct AnnotationEditorWindow: View {
                 let renderedURL = try await AnnotationRenderer.renderToTemporaryFileInBackground(
                     sourceURL: baseURL,
                     shapes: model.shapes,
+                    bindings: model.bindings,
                     backgroundSettings: model.backgroundSettings
                 )
                 // The clipboard helper keeps a private snapshot for terminals
@@ -576,6 +577,7 @@ struct AnnotationEditorWindow: View {
               !uploadPhase.isUploading else { return }
         let baseURL = model.baseImageURL ?? sourceURL
         let shapes = model.shapes
+        let bindings = model.bindings
         let backgroundSettings = model.backgroundSettings
         let contentType = ScreenshotFileActions.exportContentType
         isExporting = true
@@ -599,6 +601,7 @@ struct AnnotationEditorWindow: View {
                     try await AnnotationRenderer.renderInBackground(
                         sourceURL: baseURL,
                         shapes: shapes,
+                        bindings: bindings,
                         backgroundSettings: backgroundSettings,
                         destinationURL: destinationURL,
                         contentType: contentType
@@ -715,6 +718,7 @@ struct AnnotationEditorWindow: View {
             let annotatedURL = try await AnnotationRenderer.renderToTemporaryFileInBackground(
                 sourceURL: baseURL,
                 shapes: shapes,
+                bindings: bindings,
                 backgroundSettings: backgroundSettings
             )
             let document = AnnotationDocument(
