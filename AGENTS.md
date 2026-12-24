@@ -148,6 +148,9 @@ a PR unless explicitly requested.
   and fall back to the screen when camera footage is unavailable or hidden.
 - Plain typing is not recorded. Do not expand input capture as a shortcut to a
   cursor or keyboard-overlay feature.
+- Any web page can open a `bettershot://` link. Keep links with parameters behind their
+  switch in Settings > General, check every value in `CaptureURLCommand`, and ask before
+  an upload that a link wants. Never open a link found in recognized text without a click.
 - `ScreenshotFileNaming` is the only source for deliverable file names. Keep its
   renderer pure and Foundation-only, keep the default template rendering the
   pre-0.5.0 name, and never let a template reach the file system without the
@@ -168,6 +171,8 @@ a PR unless explicitly requested.
   let project edits overwrite General's defaults. Saved projects retain their look.
 - Preserve raw captures, annotations, source movies, masks, crop, undo/redo, and
   saved share links. Use existing history/project resolvers and atomic writes.
+- The age limit for Recent Captures defaults to Never and moves only files inside the
+  library to the Trash. A share password is never uploaded, logged, or stored.
 
 ## Verification and documentation
 
