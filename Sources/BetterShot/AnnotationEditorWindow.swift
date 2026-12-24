@@ -174,6 +174,11 @@ struct AnnotationEditorWindow: View {
             let delta: CGFloat = action == .imageIncreaseSize ? 1 : -1
             if model.isTextStyleAvailable { model.setTextFontSize(min(300, max(4, model.selectedTextFontSize + delta * 2))) }
             else if model.isStrokeStyleAvailable { model.setStrokeWidth(min(24, max(1, model.strokeWidth + delta))) }
+            else if model.inspectedTool == .highlighter {
+                model.beginStyleDrag()
+                model.setMarkerWidth(min(48, max(4, model.inspectedOptions.markerWidth + Double(delta) * 2)))
+            }
+        case .imageRenumberCounters: model.engine.renumberCounters()
         default: return false
         }
         return true
@@ -225,8 +230,8 @@ struct AnnotationEditorWindow: View {
             }
 
             Divider().frame(height: 24)
-            if model.hasInspectorStyleControls && !model.isCropping {
-                annotationStyleBar
+            if model.selectionCount > 0 && !model.isCropping {
+                deleteButton
             }
             Spacer(minLength: 0)
             Button {
@@ -272,54 +277,12 @@ struct AnnotationEditorWindow: View {
         model.transformImage(transform)
     }
 
-    private var annotationStyleBar: some View {
-        HStack(spacing: 8) {
-            if model.isColorStyleAvailable {
-                EditorPopover(title: "Color", systemImage: "paintpalette") {
-                    AnnotationSwatchStrip(selectedSwatch: model.selectedSwatch) { swatch in
-                        clearInspectorFocus()
-                        model.setSwatch(swatch)
-                    }
-                }
-                ColorPicker("Annotation color", selection: Binding(
-                    get: { model.selectedSwatch.color },
-                    set: { color in
-                        clearInspectorFocus()
-                        model.setSwatch(.custom(from: color))
-                    }
-                ))
-                .labelsHidden()
-                .fixedSize()
-            }
-            if model.isStrokeStyleAvailable {
-                AnnotationStrokePicker(strokeWidth: model.strokeWidth) { width in
-                    clearInspectorFocus()
-                    model.setStrokeWidth(width)
-                }
-                    .frame(width: 140)
-            }
-            if model.isTextStyleAvailable {
-                EditorPopover(title: "Text Style", systemImage: "textformat") {
-                    AnnotationTextStyleControls(model: model)
-                }
-            }
-            if model.isRedactionStyleAvailable {
-                InspectorSlider("Strength", value: Binding(
-                    get: { model.redactionDensity },
-                    set: {
-                        clearInspectorFocus()
-                        model.setRedactionDensity($0)
-                    }
-                ), range: 0.15...1, format: .percent())
-                .frame(width: 180)
-            }
-            Button { model.deleteSelectedAnnotation() } label: {
-                Label("Delete Selection", systemImage: "trash").labelStyle(.iconOnly)
-            }
-            .buttonStyle(EditorButtonStyle())
-            .disabled(model.selectionCount == 0)
-            .help("Delete selected annotation (⌫)")
+    private var deleteButton: some View {
+        Button { model.deleteSelectedAnnotation() } label: {
+            Label("Delete Selection", systemImage: "trash").labelStyle(.iconOnly)
         }
+        .buttonStyle(EditorButtonStyle())
+        .help("Delete selected annotation (⌫)")
     }
 
     // MARK: Toolbar actions

@@ -7,25 +7,71 @@ import AppKit
 import SwiftUI
 
 /// A compact palette shared by annotation, text, and border controls.
-/// All presets and the system color-panel action stay visible without scrolling.
+/// All presets, the system color panel, and the eyedropper stay visible without scrolling.
 struct AnnotationSwatchStrip: View {
     let selectedSwatch: AnnotationSwatch
+    var palette: [AnnotationSwatch] = AnnotationSwatch.allCases
+    /// Whether the colors that the user saved for the drawing tools follow below.
+    var showsSavedColors = false
     let onSelect: (AnnotationSwatch) -> Void
+
+    @AppStorage(AppPreferences.savedColorsKey) private var storedColors = Data()
 
     private static let swatchDiameter: CGFloat = 24
 
     var body: some View {
+        VStack(alignment: .leading, spacing: InspectorMetrics.rowSpacing) {
+            grid {
+                ForEach(palette) { swatch in
+                    swatchButton(for: swatch)
+                }
+                customWell
+                eyedropper
+            }
+            if showsSavedColors { savedColors }
+        }
+    }
+
+    private func grid<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         LazyVGrid(
             columns: Array(repeating: GridItem(.flexible(), spacing: InspectorMetrics.rowSpacing), count: 6),
             alignment: .leading,
-            spacing: InspectorMetrics.rowSpacing
-        ) {
-            ForEach(AnnotationSwatch.allCases) { swatch in
-                swatchButton(for: swatch)
-            }
-            customWell
-        }
+            spacing: InspectorMetrics.rowSpacing,
+            content: content
+        )
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var savedColors: some View {
+        let colors = AppPreferences.savedColors(in: storedColors)
+        HStack {
+            InspectorGroupLabel("Saved Colors")
+            Spacer(minLength: 0)
+            Button {
+                AppPreferences.saveColor(selectedSwatch)
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(width: 24, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .disabled(!AppPreferences.canSaveColor(selectedSwatch, to: colors))
+            .help("Save the current color")
+            .accessibilityLabel("Save the current color")
+        }
+        if !colors.isEmpty {
+            grid {
+                ForEach(colors) { swatch in
+                    swatchButton(for: swatch)
+                        .contextMenu {
+                            Button("Remove Color") { AppPreferences.removeSavedColor(swatch) }
+                        }
+                }
+            }
+        }
     }
 
     private func swatchButton(for swatch: AnnotationSwatch) -> some View {
@@ -38,8 +84,8 @@ struct AnnotationSwatchStrip: View {
             )
         }
         .buttonStyle(.plain)
-        .help(swatch.title)
-        .accessibilityLabel(swatch.title)
+        .help(swatch.accessibilityTitle.localizedCapitalized)
+        .accessibilityLabel(swatch.accessibilityTitle)
         .accessibilityAddTraits(selectedSwatch == swatch ? .isSelected : [])
     }
 
@@ -64,7 +110,27 @@ struct AnnotationSwatchStrip: View {
         .buttonStyle(.plain)
         .help("Custom color")
         .accessibilityLabel("Custom color")
+        .accessibilityValue(isCustomSelected ? selectedSwatch.accessibilityTitle : "")
         .accessibilityAddTraits(isCustomSelected ? .isSelected : [])
+    }
+
+    private var eyedropper: some View {
+        Button {
+            Task {
+                guard let color = await NSColorSampler().sample() else { return }
+                onSelect(.custom(from: color))
+            }
+        } label: {
+            swatchCircle(fill: AnyShapeStyle(Color.primary.opacity(0.06)), isSelected: false)
+                .overlay {
+                    Image(systemName: "eyedropper")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+        }
+        .buttonStyle(.plain)
+        .help("Pick a color from the screen")
+        .accessibilityLabel("Pick a color from the screen")
     }
 
     private func swatchCircle(fill: AnyShapeStyle, isSelected: Bool) -> some View {
@@ -82,7 +148,7 @@ struct AnnotationSwatchStrip: View {
     }
 
     private var isCustomSelected: Bool {
-        !AnnotationSwatch.allCases.contains(selectedSwatch)
+        !palette.contains(selectedSwatch)
     }
 }
 
@@ -97,7 +163,8 @@ struct AnnotationStrokePicker: View {
     var body: some View {
         InspectorSegmented(
             options: Self.widths,
-            isSelected: { $0 == strokeWidth },
+            // A width that comes back from a picture's own pixels is not exactly the same number.
+            isSelected: { abs($0 - strokeWidth) < 0.01 },
             onTap: onSelect,
             label: { width in
                 Circle()
