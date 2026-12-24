@@ -34,11 +34,12 @@ final class RegionSizeBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
         ratioButton.setAccessibilityLabel("Ratio")
         ratioButton.widthAnchor.constraint(equalToConstant: 84).isActive = true
 
-        let confirmButton = NSButton(image: NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)!,
-                                     target: self, action: #selector(confirm))
+        // A tint does not reach the image of a button with a bezel color.
+        let checkmark = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)!
+            .withSymbolConfiguration(.init(paletteColors: [.white]))!
+        let confirmButton = NSButton(image: checkmark, target: self, action: #selector(confirm))
         confirmButton.controlSize = .small
         confirmButton.bezelColor = .controlAccentColor
-        confirmButton.contentTintColor = .white
         confirmButton.toolTip = "Use this area (Return)"
         confirmButton.setAccessibilityLabel("Use This Area")
 
