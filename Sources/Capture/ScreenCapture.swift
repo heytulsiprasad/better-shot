@@ -69,11 +69,13 @@ final class ScreenCapture {
     /// The part of a display's height that holds the menu bar. While that is hidden, a display with a notch
     /// can still have a black strip beside it.
     private static func topStrip(of display: CGDirectDisplayID) -> (share: CGFloat, isBlack: Bool)? {
-        let bounds = CGDisplayBounds(display)
+        let bounds = CGDisplayBounds(display), screen = ActiveDisplayResolver.screen(for: display)
         if let menuBar = OnScreenWindow.menuBarHeight(on: bounds, in: OnScreenWindow.all()) {
-            return (menuBar / bounds.height, false)
+            // A zoomed window starts a point below the menu bar, and the gap between them goes too.
+            let gapEnd = screen.map { $0.frame.maxY - $0.visibleFrame.maxY } ?? 0
+            return (max(menuBar, gapEnd) / bounds.height, false)
         }
-        let notch = ActiveDisplayResolver.screen(for: display)?.safeAreaInsets.top ?? 0
+        let notch = screen?.safeAreaInsets.top ?? 0
         return notch > 0 ? (notch / bounds.height, true) : nil
     }
 

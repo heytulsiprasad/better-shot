@@ -356,7 +356,8 @@ private func checkLiveCaptures(directory: URL) async throws {
     let trimmed = try await taken(fullscreen)
     print("menu bar: \(bar ?? 0) points in the window list, \(screen.frame.maxY - screen.visibleFrame.maxY) above the visible frame")
     if bar == nil { OnScreenWindow.all().filter { $0.bounds.minY == 0 }.forEach { print("at the top: \($0)") } }
-    let heightWithoutBar = Int(((display.height - (bar ?? 0)) * scale).rounded())
+    // Without the bar, the picture starts where a zoomed window does.
+    let heightWithoutBar = Int(((screen.visibleFrame.maxY - screen.frame.minY) * scale).rounded())
     expect(bar != nil && trimmed?.pixelHeight == heightWithoutBar, "The menu bar must go, got \(size(trimmed)) of \(size(whole))")
 
     // The pointer over a plain white window.
