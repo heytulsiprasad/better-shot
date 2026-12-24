@@ -147,6 +147,7 @@ struct ExportIntegration {
         try await checkCaptureStorage(image: image, source: source, directory: directory)
         try await checkScreenshotCopyAndSave(source: source, directory: directory)
         if ProcessInfo.processInfo.environment["BETTERSHOT_CHECK_SCREENSHOT_SAVING"] == "1" { return }
+        try await checkFeatures(image: image, source: source, directory: directory)
         try await checkAnnotationExport(image: image, source: source, directory: directory)
         let exported = directory.appendingPathComponent("export.png")
         let start = Date()
