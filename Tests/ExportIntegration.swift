@@ -55,6 +55,15 @@ struct ExportIntegration {
             UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
+        do {
+            let source = directory.appendingPathComponent("one-pixel.png")
+            let pixel = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1, pixelsHigh: 1, bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            try pixel.representation(using: .png, properties: [:])!.write(to: source)
+            try checkEarlierLibrarySurvives(source: source, directory: directory)
+            print("PROOF: the earlier library survived")
+            return
+        }
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
         let context = CGContext(
             data: nil, width: 1920, height: 1080, bitsPerComponent: 8, bytesPerRow: 0,
@@ -1416,4 +1425,58 @@ private func checkCaptureStorage(image: CGImage, source: URL, directory: URL) as
     let leftovers = try FileManager.default.contentsOfDirectory(atPath: directory.path)
     precondition(!leftovers.contains { $0.hasPrefix(".") }, "Staging files must be cleaned up")
     print("PASS capture collisions, failed saves/imports, deleted capture guard, path identity, and history persistence")
+}
+
+/// Opens a library in the 0.3.7 format that is larger than every retention choice. No launch may cost a file.
+@MainActor
+private func checkEarlierLibrarySurvives(source: URL, directory: URL) throws {
+    let fm = FileManager.default
+    let library = directory.appendingPathComponent("earlier-library")
+    let exports = directory.appendingPathComponent("earlier-exports")
+    for folder in [library, exports, CaptureOrchestrator.baseStorageDir] {
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+    let manifest = library.appendingPathComponent("history.json")
+    let count = 2_261
+    var entries: [[String: Any]] = []
+    var files: [URL] = []
+    for index in 0..<count {
+        let export = exports.appendingPathComponent("BetterShot \(index).png")
+        let original = library.appendingPathComponent("bettershot_\(index).png")
+        for url in [original, export, CaptureOrchestrator.baseImageURL(for: export)] {
+            fm.createFile(atPath: url.path, contents: Data("x".utf8))
+            files.append(url)
+        }
+        entries.append(["id": UUID().uuidString, "createdAt": 800_000_000 - Double(index), "filename": original.lastPathComponent,
+                        "pixelWidth": 1, "pixelHeight": 1, "kind": "screenshot", "hasAnnotations": false, "beautifiedPath": export.path])
+    }
+    func write(_ entries: [[String: Any]]) throws {
+        try JSONSerialization.data(withJSONObject: entries).write(to: manifest)
+    }
+    func putAside() -> [Data] {
+        try! fm.contentsOfDirectory(at: library, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("history-unreadable") }.map { try Data(contentsOf: $0) }
+    }
+    precondition(UserDefaults.standard.object(forKey: "bs_historyRetentionLimit") == nil, "This check needs an unset limit")
+
+    try write(entries)
+    let store = HistoryStore(storageDirectory: library)
+    precondition(store.records.count == count, "Every 0.3.7 entry must load, got \(store.records.count)")
+    _ = store.importCapture(from: source, deleteSource: false)
+    precondition(HistoryStore(storageDirectory: library).records.count == count + 1, "A new capture must not push out an old one")
+    precondition(putAside().isEmpty, "A healthy manifest stays in place")
+
+    entries[7]["kind"] = "hologram"
+    try write(entries)
+    precondition(HistoryStore(storageDirectory: library).records.count == count - 1, "One damaged entry must not hide the others")
+    precondition(putAside().count == 1, "The entry that did not load stays on disk")
+
+    let broken = Data("[{\"id\":".utf8)
+    try broken.write(to: manifest)
+    _ = HistoryStore(storageDirectory: library).importCapture(from: source, deleteSource: false)
+    precondition(HistoryStore(storageDirectory: library).records.count == 1, "History keeps working after a damaged manifest")
+    precondition(putAside().contains(broken), "A damaged manifest is put aside, never overwritten")
+    precondition(files.allSatisfy { fm.fileExists(atPath: $0.path) },
+                 "Launches, new captures, and damaged manifests must keep every original, export, and base image")
+    print("PASS a 0.3.7 library of \(count) captures keeps all \(files.count) files across launches and damaged manifests")
 }

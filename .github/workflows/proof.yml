@@ -1,0 +1,22 @@
+name: Proof
+# Upstream 0.5.9 sources with one added test: what happens to the library of a 0.3.7 install.
+on:
+  push:
+    branches: ["proof/**"]
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+      - run: make generate
+      - run: |
+          set -o pipefail
+          xcodebuild -project BetterShot.xcodeproj -scheme BetterShot -configuration Debug -derivedDataPath .build/tests \
+            CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES build 2>&1 | tail -5
+      - run: bash Tests/run-exports.sh
