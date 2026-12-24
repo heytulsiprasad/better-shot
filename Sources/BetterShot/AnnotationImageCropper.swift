@@ -52,17 +52,10 @@ enum AnnotationImageCropper {
 
         let destinationURL = ScreenshotFileNaming.scratchURL("Crop", extension: "png")
 
-        guard let destination = CGImageDestinationCreateWithURL(
-            destinationURL as CFURL,
-            UTType.png.identifier as CFString,
-            1,
-            nil
-        ) else {
-            return nil
-        }
-
-        CGImageDestinationAddImage(destination, cropped, nil)
-        guard CGImageDestinationFinalize(destination) else {
+        do {
+            // The resolution of the display goes along, because an export at 1x size asks for it.
+            try ImageFileWriter.write(cropped, to: destinationURL, as: .png, quality: 1, dpi: ImageFileWriter.dpi(of: source))
+        } catch {
             try? FileManager.default.removeItem(at: destinationURL)
             return nil
         }

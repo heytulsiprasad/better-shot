@@ -33,7 +33,10 @@ struct FrozenScreenFrame: Sendable {
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
             throw CocoaError(.fileWriteUnknown)
         }
-        CGImageDestinationAddImage(destination, cropped, nil)
+        // The same resolution that macOS writes into its captures: 144 for a Retina display.
+        let dpi = 72 * CGFloat(image.width) / pointsRect.width
+        CGImageDestinationAddImage(destination, cropped,
+            [kCGImagePropertyDPIWidth: dpi, kCGImagePropertyDPIHeight: dpi] as CFDictionary)
         guard CGImageDestinationFinalize(destination) else {
             try? FileManager.default.removeItem(at: url)
             throw CocoaError(.fileWriteUnknown)
