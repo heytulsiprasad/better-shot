@@ -85,24 +85,11 @@ final class CaptureHistoryOverlay {
 
     /// Moves the original, the saved copy, and the edit files to the Trash, the way Media Gallery does.
     func moveToTrash(_ record: CaptureRecord) {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = MediaGalleryItem.trashQuestion
-        alert.informativeText = MediaGalleryItem.trashWarning(record.displayName)
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Move to Trash").hasDestructiveAction = true
-        PreviewWindowCaptureExclusion.shared.register(window: alert.window)
-        NSApp.activate(ignoringOtherApps: true)
-        let isConfirmed = alert.runModal() == .alertSecondButtonReturn
+        let isConfirmed = MediaGalleryItem.confirmsTrash(of: record.displayName)
         panel?.makeKey()
         guard isConfirmed else { return }
-
-        // Collecting a library of thousands takes about a second. Only a recording can have a second entry of its own.
-        let history = HistoryStore.shared
-        let records = record.kind == .recording ? history.records.filter { $0.kind == .recording } : [record]
         do {
-            try MediaGalleryItem.collect(history: history, records: records, edits: ScreenshotHistoryStore.shared.items, projects: [])
-                .first { $0.captureIDs.contains(record.id) }?.deleteLocal()
+            try MediaGalleryItem.item(for: record)?.deleteLocal()
         } catch {
             report("Couldn’t move to Trash", error.localizedDescription, on: panel?.screen)
         }
