@@ -181,7 +181,7 @@ enum ProtectedPageCheck {
             try ProtectedPage.write(large, header: header, password: password, to: page)
             preconditionFailure("a file above the limit must be refused")
         } catch {
-            precondition(error.localizedDescription.contains("at most 100 MB") && error.localizedDescription.contains("114 MB"), error.localizedDescription)
+            precondition(error.localizedDescription.contains("limit is 100 MB") && error.localizedDescription.contains("114 MB"), error.localizedDescription)
         }
         precondition(!FileManager.default.fileExists(atPath: page.path), "a refused file leaves no page behind")
     }

@@ -26,7 +26,7 @@ nonisolated enum ProtectedPage {
         var errorDescription: String? {
             switch self {
             case .tooLarge(let size):
-                "With a password a share can have at most 100 MB. This one has \(size / 1_000_000) MB."
+                "With a password the limit is 100 MB. This has \(size / 1_000_000) MB."
             case .shortPassword: "The password needs at least \(ProtectedPage.minimumPasswordLength) characters."
             case .noKey: "macOS could not make a key from this password. Nothing was uploaded."
             }
