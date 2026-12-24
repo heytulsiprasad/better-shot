@@ -126,23 +126,34 @@ nonisolated enum ScrollFrameAnalyzer {
     /// Whether the content of `previous` really moved `columns` to the left.
     ///
     /// Registration answers something even when two frames share nothing, and one
-    /// wrong answer would turn a whole capture. A true move leaves clearly less
-    /// difference than no move, also when some columns stay in place.
+    /// wrong answer would turn a whole capture. A true move explains nearly all of
+    /// the difference. Columns without a difference are pinned or empty and say
+    /// nothing, and one pixel off already hides a thin letter, so that counts too.
     static func isShifted(current: CGImage, previous: CGImage, left columns: Int) -> Bool {
         guard current.width == previous.width, current.height == previous.height,
               let a = frame(for: current), let b = frame(for: previous) else { return false }
 
-        var moved: UInt64 = 0
-        var still: UInt64 = 0
-        for row in stride(from: 0, to: a.height, by: max(1, a.height / 100)) {
+        let rowStep = max(1, a.height / 100)
+        return [columns, columns - 1, columns + 1].contains { shift in
+            var moved: UInt64 = 0
+            var still: UInt64 = 0
             for column in stride(from: 0, to: a.width, by: 4) {
-                guard let shifted = pixelDifference(a, b, x: column, y: row, shift: columns),
-                      let unshifted = pixelDifference(a, b, x: column, y: row) else { continue }
-                moved += shifted
-                still += unshifted
+                var columnMoved: UInt64 = 0
+                var columnStill: UInt64 = 0
+                var samples: UInt64 = 0
+                for row in stride(from: 0, to: a.height, by: rowStep) {
+                    guard let shifted = pixelDifference(a, b, x: column, y: row, shift: shift),
+                          let unshifted = pixelDifference(a, b, x: column, y: row) else { continue }
+                    columnMoved += shifted
+                    columnStill += unshifted
+                    samples += 1
+                }
+                guard columnStill > samples else { continue }
+                moved += columnMoved
+                still += columnStill
             }
+            return moved * 5 < still * 2
         }
-        return moved * 4 < still * 3
     }
 
     /// How many rows at the top of the frame are unchanged — a pinned header

@@ -11,16 +11,28 @@ func checkSelector(image: CGImage, source: URL, directory: URL) async throws {
         AppPreferences.resetRegionSelector()
         if let pointer { CGWarpMouseCursorPosition(pointer) }
     }
+    let page = widePage()
+    try snapshotSelector(over: page)
     checkSelectorKeys()
     checkSelectorSizeBar()
     checkSelectorMagnifier()
-    print("PASS region selector keys, size fields, ratio, snapping, and magnifier")
-    let page = widePage()
-    try snapshotSelector(over: page)
-    try await checkScrollDirections(page: page)
-    checkSidewaysScrollEvent()
     try checkSidewaysPreview(page: page)
+    checkSidewaysScrollEvent()
+    try await checkScrollDirections(page: page)
+    precondition(failures == 0, "\(failures) checks of the selector or scrolling capture failed")
+    print("PASS region selector keys, size fields, ratio, snapping, and magnifier")
     print("PASS sideways and downward scrolling capture, scroll events, and preview placement")
+}
+
+/// The machine that runs these is slow, so one run reports every failure and not only the first.
+@MainActor
+private var failures = 0
+
+@MainActor
+private func expect(_ condition: Bool, _ message: @autoclosure () -> String = "", line: UInt = #line) {
+    if condition { return }
+    failures += 1
+    print("FAIL SelectorChecks.swift:\(line) \(message())")
 }
 
 // MARK: - Selector
@@ -85,7 +97,7 @@ private final class SelectorRig {
         editor.selectAll(nil)
         editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
         editor.doCommand(by: command)
-        precondition(window.firstResponder === view, "Return and Escape must give the keyboard back to the selector")
+        expect(window.firstResponder === view, "Return and Escape must give the keyboard back to the selector")
     }
 
     func choose(_ title: String) {
@@ -110,27 +122,27 @@ private func checkSelectorKeys() {
     rig.key(Key.space, type: .keyUp)
     rig.mouse(.leftMouseDragged, 400, 300)
     rig.mouse(.leftMouseUp, 400, 300)
-    precondition(rig.view.selection == CGRect(x: 150, y: 300, width: 250, height: 150),
+    expect(rig.view.selection == CGRect(x: 150, y: 300, width: 250, height: 150),
         "Space must move the area during a drag, and letting go must resize it from there")
-    precondition(!rig.wantsWindow, "Space during a drag must not switch to window selection")
+    expect(!rig.wantsWindow, "Space during a drag must not switch to window selection")
 
     rig = SelectorRig()
     rig.drag(from: CGPoint(x: 400, y: 300), to: CGPoint(x: 500, y: 250), .option)
-    precondition(rig.view.selection == CGRect(x: 300, y: 250, width: 200, height: 100), "Option must grow the area from where the drag began")
+    expect(rig.view.selection == CGRect(x: 300, y: 250, width: 200, height: 100), "Option must grow the area from where the drag began")
 
     rig = SelectorRig(selection: CGRect(x: 200, y: 200, width: 300, height: 200))
     rig.drag(from: CGPoint(x: 500, y: 200), to: CGPoint(x: 560, y: 190), .shift)
-    precondition(rig.view.selection == CGRect(x: 200, y: 200, width: 360, height: 200), "Shift must keep to the axis that moved most")
+    expect(rig.view.selection == CGRect(x: 200, y: 200, width: 360, height: 200), "Shift must keep to the axis that moved most")
 
     rig = SelectorRig(selection: CGRect(x: 200, y: 200, width: 300, height: 200))
     rig.key(Key.right)
     rig.key(Key.up, .shift)
-    precondition(rig.view.selection == CGRect(x: 201, y: 210, width: 300, height: 200), "Arrow keys must move the area by 1 point, or 10 with Shift")
+    expect(rig.view.selection == CGRect(x: 201, y: 210, width: 300, height: 200), "Arrow keys must move the area by 1 point, or 10 with Shift")
     rig.key(Key.right, .command)
     rig.key(Key.down, [.command, .shift])
-    precondition(rig.view.selection == CGRect(x: 201, y: 200, width: 301, height: 210), "Command must resize from the lower right corner")
+    expect(rig.view.selection == CGRect(x: 201, y: 200, width: 301, height: 210), "Command must resize from the lower right corner")
     rig.key(Key.enter)
-    precondition(rig.captured == rig.view.selection && !rig.isCancelled, "Return must capture the area")
+    expect(rig.captured == rig.view.selection && !rig.isCancelled, "Return must capture the area")
 
     rig = SelectorRig()
     rig.mouse(.leftMouseDown, 100, 500)
@@ -138,27 +150,27 @@ private func checkSelectorKeys() {
     rig.key(Key.right)
     rig.key(Key.down, .shift)
     rig.mouse(.leftMouseUp, 301, 390)
-    precondition(rig.view.selection == CGRect(x: 100, y: 390, width: 201, height: 110), "Arrow keys must refine a drag in progress")
+    expect(rig.view.selection == CGRect(x: 100, y: 390, width: 201, height: 110), "Arrow keys must refine a drag in progress")
 
     rig = SelectorRig()
     rig.mouse(.mouseMoved, 100, 100)
     rig.key(Key.right, .shift)
     let pointer = NSEvent.mouseLocation
     let screen = NSScreen.main!.frame
-    precondition(abs(pointer.x - screen.minX - 110) <= 1 && abs(pointer.y - screen.minY - 100) <= 1,
+    expect(abs(pointer.x - screen.minX - 110) <= 1 && abs(pointer.y - screen.minY - 100) <= 1,
         "Without an area, arrow keys must move the pointer; it is at \(pointer)")
     rig.key(Key.space)
-    precondition(rig.wantsWindow && !rig.isCancelled, "Space without a drag must switch to window selection")
+    expect(rig.wantsWindow && !rig.isCancelled, "Space without a drag must switch to window selection")
     rig.key(Key.escape)
-    precondition(rig.isCancelled)
+    expect(rig.isCancelled)
 
     rig = SelectorRig()
     rig.view.snapping = RegionSnapping(bounds: rig.view.bounds, windows: [CGRect(x: 200, y: 200, width: 300, height: 200)])
     rig.drag(from: CGPoint(x: 204, y: 396), to: CGPoint(x: 497, y: 203))
-    precondition(rig.view.selection == CGRect(x: 200, y: 200, width: 300, height: 200), "Edges must snap to a window")
+    expect(rig.view.selection == CGRect(x: 200, y: 200, width: 300, height: 200), "Edges must snap to a window")
     rig.view.clearSelection()
     rig.drag(from: CGPoint(x: 204, y: 396), to: CGPoint(x: 497, y: 203), .command)
-    precondition(rig.view.selection == CGRect(x: 204, y: 203, width: 293, height: 193), "Command must turn snapping off")
+    expect(rig.view.selection == CGRect(x: 204, y: 203, width: 293, height: 193), "Command must turn snapping off")
 }
 
 @MainActor
@@ -168,54 +180,54 @@ private func checkSelectorSizeBar() {
     var rig = SelectorRig()
     rig.mouse(.leftMouseDown, 100, 500)
     rig.mouse(.leftMouseDragged, 300, 400)
-    precondition(rig.bar == nil, "The size bar must stay away while an area is drawn")
+    expect(rig.bar == nil, "The size bar must stay away while an area is drawn")
     rig.mouse(.leftMouseUp, 300, 400)
     guard let bar = rig.bar, let drawn = rig.view.selection else { preconditionFailure("A drawn area must bring the size bar up") }
-    precondition(drawn == CGRect(x: 100, y: 400, width: 200, height: 100))
-    precondition(bar.widthField.stringValue == "\(Int(200 * scale))" && bar.heightField.stringValue == "\(Int(100 * scale))",
+    expect(drawn == CGRect(x: 100, y: 400, width: 200, height: 100))
+    expect(bar.widthField.stringValue == "\(Int(200 * scale))" && bar.heightField.stringValue == "\(Int(100 * scale))",
         "The fields must show pixels")
-    precondition(!bar.frame.intersects(drawn) && rig.view.bounds.contains(bar.frame))
+    expect(!bar.frame.intersects(drawn) && rig.view.bounds.contains(bar.frame))
 
     rig.key(Key.tab)
-    precondition(bar.widthField.currentEditor() != nil, "Tab must reach the width field")
+    expect(bar.widthField.currentEditor() != nil, "Tab must reach the width field")
     rig.enter("401", into: bar.widthField, then: newline)
     let width = (401 / scale).rounded()
-    precondition(rig.view.selection == CGRect(x: 100, y: 400, width: width, height: 100), "A typed width must keep the upper left corner")
-    precondition(bar.widthField.stringValue == "\(Int(width * scale))", "The field must show the size that the area really has")
+    expect(rig.view.selection == CGRect(x: 100, y: 400, width: width, height: 100), "A typed width must keep the upper left corner")
+    expect(bar.widthField.stringValue == "\(Int(width * scale))", "The field must show the size that the area really has")
     rig.enter("99999", into: bar.heightField, then: newline)
-    precondition(rig.view.selection == CGRect(x: 100, y: 0, width: width, height: 500), "A typed height must end at the display edge")
-    precondition(bar.heightField.stringValue == "\(Int(500 * scale))")
+    expect(rig.view.selection == CGRect(x: 100, y: 0, width: width, height: 500), "A typed height must end at the display edge")
+    expect(bar.heightField.stringValue == "\(Int(500 * scale))")
     let before = rig.view.selection
     rig.enter("12", into: bar.heightField, then: cancel)
-    precondition(rig.view.selection == before && bar.heightField.stringValue == "\(Int(500 * scale))" && !rig.isCancelled,
+    expect(rig.view.selection == before && bar.heightField.stringValue == "\(Int(500 * scale))" && !rig.isCancelled,
         "Escape in a field must only leave the field")
-    precondition(rig.captured == nil, "Return in a field must not capture")
+    expect(rig.captured == nil, "Return in a field must not capture")
 
     rig = SelectorRig(selection: CGRect(x: 100, y: 400, width: 200, height: 100))
     rig.choose("1:1")
-    precondition(rig.view.selection == CGRect(x: 100, y: 300, width: 200, height: 200) && AppPreferences.regionRatio?.text == "1:1")
+    expect(rig.view.selection == CGRect(x: 100, y: 300, width: 200, height: 200) && AppPreferences.regionRatio?.text == "1:1")
     rig.drag(from: CGPoint(x: 600, y: 500), to: CGPoint(x: 700, y: 470))
-    precondition(rig.view.selection == CGRect(x: 600, y: 400, width: 100, height: 100), "A chosen ratio must hold for a new area")
+    expect(rig.view.selection == CGRect(x: 600, y: 400, width: 100, height: 100), "A chosen ratio must hold for a new area")
     rig = SelectorRig(capturesOnRelease: true)
     rig.mouse(.leftMouseDown, 100, 500)
     rig.mouse(.leftMouseDragged, 300, 400)
-    precondition(rig.bar == nil)
+    expect(rig.bar == nil)
     rig.mouse(.leftMouseUp, 300, 400)
-    precondition(rig.captured == CGRect(x: 100, y: 400, width: 200, height: 100) && rig.bar == nil,
+    expect(rig.captured == CGRect(x: 100, y: 400, width: 200, height: 100) && rig.bar == nil,
         "Capture on release has no size bar, so it must not follow a ratio that nobody can see")
     rig = SelectorRig(selection: CGRect(x: 100, y: 300, width: 160, height: 90))
     rig.choose("Free")
-    precondition(AppPreferences.regionRatio == nil)
+    expect(AppPreferences.regionRatio == nil)
     rig.choose("Keep current ratio")
-    precondition(AppPreferences.regionRatio?.text == "16:9" && rig.bar?.ratioButton.titleOfSelectedItem == "16:9")
+    expect(AppPreferences.regionRatio?.text == "16:9" && rig.bar?.ratioButton.titleOfSelectedItem == "16:9")
     rig.choose("Free")
 
     let level = rig.window.level
     rig.window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.maximumWindow)))
     rig.bar!.menuWillOpen(NSMenu())
-    precondition(rig.window.level.rawValue < NSWindow.Level.popUpMenu.rawValue, "The ratio menu must open in front of the selector")
+    expect(rig.window.level.rawValue < NSWindow.Level.popUpMenu.rawValue, "The ratio menu must open in front of the selector")
     rig.bar!.menuDidClose(NSMenu())
-    precondition(rig.window.level.rawValue == Int(CGWindowLevelForKey(.maximumWindow)))
+    expect(rig.window.level.rawValue == Int(CGWindowLevelForKey(.maximumWindow)))
     rig.window.level = level
 }
 
@@ -230,10 +242,10 @@ private func checkSelectorMagnifier() {
     let bounds = CGRect(x: 0, y: 0, width: 32, height: 20)
     for (point, x, y) in [(CGPoint(x: 10.25, y: 5.25), 20, 29), (CGPoint(x: 0, y: 20), 0, 0), (CGPoint(x: 32, y: 0), 63, 39)] {
         let loupe = RegionLoupe(picture: picture, at: point, in: bounds)!
-        precondition(loupe.position == "\(x), \(y)", "Expected \(x), \(y) and got \(loupe.position)")
+        expect(loupe.position == "\(x), \(y)", "Expected \(x), \(y) and got \(loupe.position)")
         let color = loupe.color.usingColorSpace(.sRGB)!
         let (red, green) = (Int((color.redComponent * 255).rounded()), Int((color.greenComponent * 255).rounded()))
-        precondition(red == x * 4 && green == y * 6, "The loupe must read the pixel under the pointer, got \(red), \(green)")
+        expect(red == x * 4 && green == y * 6, "The loupe must read the pixel under the pointer, got \(red), \(green)")
     }
 
     let red = CGContext(data: nil, width: 900, height: 600, bitsPerComponent: 8, bytesPerRow: 0,
@@ -253,9 +265,9 @@ private func checkSelectorMagnifier() {
         let color = bitmap.colorAt(x: Int((frame.minX + 6 + 4.5) * density), y: Int((rig.view.bounds.height - frame.maxY + 6 + 4.5) * density))!
         return color.alphaComponent > 0.9 && color.redComponent > 0.7
     }
-    precondition(AppPreferences.regionMagnifier == .command, "The magnifier must wait for Command by default")
-    precondition(!showsLoupe(.command, []) && showsLoupe(.command, .command))
-    precondition(showsLoupe(.always, []) && !showsLoupe(.off, .command))
+    expect(AppPreferences.regionMagnifier == .command, "The magnifier must wait for Command by default")
+    expect(!showsLoupe(.command, []) && showsLoupe(.command, .command))
+    expect(showsLoupe(.always, []) && !showsLoupe(.off, .command))
     AppPreferences.resetRegionSelector()
 }
 
@@ -303,15 +315,15 @@ private func checkScrollDirections(page: CGImage) async throws {
     }
     let upright = small.makeImage()!, turned = ScrollCaptureController.turned(upright)!
     let (from, to) = (NSBitmapImageRep(cgImage: upright), NSBitmapImageRep(cgImage: turned))
-    precondition(turned.width == 4 && turned.height == 7)
+    expect(turned.width == 4 && turned.height == 7)
     for x in 0..<7 {
-        for y in 0..<4 { precondition(from.colorAt(x: x, y: y) == to.colorAt(x: y, y: x), "Turning must swap rows and columns") }
+        for y in 0..<4 { expect(from.colorAt(x: x, y: y) == to.colorAt(x: y, y: x), "Turning must swap rows and columns") }
     }
-    precondition(rgba(ScrollCaptureController.turned(turned)!) == rgba(upright), "Turning twice must give the image back")
+    expect(rgba(ScrollCaptureController.turned(turned)!) == rgba(upright), "Turning twice must give the image back")
 
     // The first column of the table is pinned, like in a spreadsheet.
-    let viewport = CGRect(x: 0, y: 0, width: 640, height: 400), pinned = 110
-    func frame(at column: Int) -> CGImage {
+    let viewport = CGRect(x: 0, y: 0, width: 640, height: 400)
+    func frame(at column: Int, pinned: Int = 110) -> CGImage {
         let context = CGContext(data: nil, width: 640, height: 400, bitsPerComponent: 8, bytesPerRow: 0,
             space: page.colorSpace!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         context.draw(page.cropping(to: CGRect(x: column, y: 0, width: 640, height: 400))!, in: viewport)
@@ -320,15 +332,18 @@ private func checkScrollDirections(page: CGImage) async throws {
     }
     let (first, second, far) = (frame(at: 0), frame(at: 150), frame(at: 1100))
     let right = ScrollCaptureController.sidewaysShift(previous: first, current: second)
-    precondition(right == 150, "Scrolling right must give a positive shift, got \(String(describing: right))")
+    expect(right == 150, "Scrolling right must give a positive shift, got \(String(describing: right))")
     let back = ScrollCaptureController.sidewaysShift(previous: second, current: first)
-    precondition(back == -150, "Scrolling back must give a negative shift, got \(String(describing: back))")
-    precondition(ScrollCaptureController.sidewaysShift(previous: ScrollCaptureController.turned(first)!,
+    expect(back == -150, "Scrolling back must give a negative shift, got \(String(describing: back))")
+    expect(ScrollCaptureController.sidewaysShift(previous: ScrollCaptureController.turned(first)!,
         current: ScrollCaptureController.turned(second)!) == nil, "Scrolling down must not look like a sideways move")
-    precondition(ScrollFrameAnalyzer.isShifted(current: second, previous: first, left: 150))
+    expect(ScrollFrameAnalyzer.isShifted(current: second, previous: first, left: 150))
+    expect(ScrollFrameAnalyzer.isShifted(current: second, previous: first, left: 149), "Registration may be one pixel off")
+    expect(ScrollFrameAnalyzer.isShifted(current: frame(at: 150, pinned: 320), previous: frame(at: 0, pinned: 320), left: 150),
+        "Pinned columns must not hide a true move, even when they take half of the area")
     for wrong in [-150, 80, 220] {
-        precondition(!ScrollFrameAnalyzer.isShifted(current: second, previous: first, left: wrong), "A shift by \(wrong) must not be confirmed")
-        precondition(!ScrollFrameAnalyzer.isShifted(current: far, previous: first, left: wrong), "Frames without overlap must not confirm \(wrong)")
+        expect(!ScrollFrameAnalyzer.isShifted(current: second, previous: first, left: wrong), "A shift by \(wrong) must not be confirmed")
+        expect(!ScrollFrameAnalyzer.isShifted(current: far, previous: first, left: wrong), "Frames without overlap must not confirm \(wrong)")
     }
 
     for sideways in [true, false] {
@@ -341,15 +356,15 @@ private func checkScrollDirections(page: CGImage) async throws {
         controller.frameSource = { turn(frame(at: column)) }
         controller.onPreviewUpdated = { preview = $0.size }
         await controller.startSession()
-        precondition(controller.stripCount == 1 && controller.stitchedPixelSize == size)
+        expect(controller.stripCount == 1 && controller.stitchedPixelSize == size)
         for (next, strips) in [(25, 1), (150, 2), (330, 3), (230, 3), (500, 4), (690, 5)] {
             column = next
             await controller.settledCapture()
-            precondition(controller.stripCount == strips, "Expected \(strips) strips at \(next), sideways \(sideways), and got \(controller.stripCount)")
+            expect(controller.stripCount == strips, "Expected \(strips) strips at \(next), sideways \(sideways), and got \(controller.stripCount)")
         }
-        precondition(controller.isTurned == sideways, "The first clear movement must give the direction")
-        precondition(controller.stitchedPixelSize == (sideways ? CGSize(width: 1330, height: 400) : CGSize(width: 400, height: 1330)))
-        precondition(abs(preview.width / preview.height - (sideways ? 1330.0 / 400 : 400.0 / 1330)) < 0.02, "The preview must be upright, got \(preview)")
+        expect(controller.isTurned == sideways, "The first clear movement must give the direction")
+        expect(controller.stitchedPixelSize == (sideways ? CGSize(width: 1330, height: 400) : CGSize(width: 400, height: 1330)))
+        expect(abs(preview.width / preview.height - (sideways ? 1330.0 / 400 : 400.0 / 1330)) < 0.02, "The preview must be upright, got \(preview)")
         // Stop also takes the last few pixels, which are too few for a strip of their own.
         column = 720
         await withCheckedContinuation { continuation in
@@ -357,12 +372,12 @@ private func checkScrollDirections(page: CGImage) async throws {
             controller.stopSession()
         }
         guard let result = controller.stitchedImage else { preconditionFailure("Stop must deliver the image") }
-        precondition(CGSize(width: result.width, height: result.height) == controller.stitchedPixelSize)
+        expect(CGSize(width: result.width, height: result.height) == controller.stitchedPixelSize)
         let expected = turn(page.cropping(to: CGRect(x: 0, y: 0, width: 1360, height: 400))!)
-        precondition(result.width == expected.width && result.height == expected.height,
+        expect(result.width == expected.width && result.height == expected.height,
             "Expected \(expected.width) by \(expected.height) and got \(result.width) by \(result.height)")
         if sideways { try save([(result, CGRect(x: 0, y: 0, width: 1360, height: 400))], size: CGSize(width: 1360, height: 400), as: "scroll-sideways-result") }
-        precondition(rgba(result) == rgba(expected), "Every pixel of the page must appear once, with the pinned part only at the start; sideways \(sideways)")
+        expect(rgba(result) == rgba(expected), "Every pixel of the page must appear once, with the pinned part only at the start; sideways \(sideways)")
     }
 }
 
@@ -375,13 +390,13 @@ private func checkSidewaysScrollEvent() {
     window.isReleasedWhenClosed = false
     window.contentView = scroll
     let event = NSEvent(cgEvent: ScrollCaptureController.scrollEvent(step: 40, sideways: true)!)!
-    precondition(event.scrollingDeltaX == -40 && event.scrollingDeltaY == 0 && event.hasPreciseScrollingDeltas)
+    expect(event.scrollingDeltaX == -40 && event.scrollingDeltaY == 0 && event.hasPreciseScrollingDeltas)
     scroll.scrollWheel(with: event)
     let limit = Date().addingTimeInterval(2)
     while scroll.contentView.bounds.minX == 0, Date() < limit { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
-    precondition(scroll.contentView.bounds.minX > 0, "Auto Scroll must go to the right in a sideways capture")
+    expect(scroll.contentView.bounds.minX > 0, "Auto Scroll must go to the right in a sideways capture")
     let down = NSEvent(cgEvent: ScrollCaptureController.scrollEvent(step: 40, sideways: false)!)!
-    precondition(down.scrollingDeltaX == 0 && down.scrollingDeltaY == -40)
+    expect(down.scrollingDeltaX == 0 && down.scrollingDeltaY == -40)
 }
 
 @MainActor
@@ -391,26 +406,26 @@ private func checkSidewaysPreview(page: CGImage) throws {
         let controls = ScrollCaptureSessionPresenter.panelFrame(size: ScrollCaptureSessionView.size, selection: area,
             screenFrame: screen, visibleFrame: screen, topInset: 0)
         let frame = ScrollCapturePreviewPanel.stripFrame(for: image, beside: area, controls: controls, in: screen)
-        if let frame { precondition(screen.contains(frame) && !frame.intersects(area) && !frame.intersects(controls), "Strip at \(frame)") }
+        if let frame { expect(screen.contains(frame) && !frame.intersects(area) && !frame.intersects(controls), "Strip at \(frame)") }
         return frame
     }
     let middle = CGRect(x: 100, y: 300, width: 1240, height: 300)
-    precondition(strip(CGSize(width: 496, height: 120), beside: middle) == CGRect(x: 100, y: 612, width: 496, height: 120))
+    expect(strip(CGSize(width: 496, height: 120), beside: middle) == CGRect(x: 100, y: 612, width: 496, height: 120))
     let long = strip(CGSize(width: 5000, height: 120), beside: middle)!
-    precondition(long.width == 1416 && long.height == 33, "A long strip must shrink to the screen, got \(long)")
-    precondition(strip(CGSize(width: 496, height: 120), beside: CGRect(x: 100, y: 560, width: 1240, height: 300))!.maxY < 560)
-    precondition(strip(CGSize(width: 496, height: 120), beside: CGRect(x: 100, y: 8, width: 1240, height: 300))!.minY > 308)
-    precondition(strip(CGSize(width: 496, height: 120), beside: screen) == nil)
+    expect(long.width == 1416 && long.height == 33, "A long strip must shrink to the screen, got \(long)")
+    expect(strip(CGSize(width: 496, height: 120), beside: CGRect(x: 100, y: 560, width: 1240, height: 300))!.maxY < 560)
+    expect(strip(CGSize(width: 496, height: 120), beside: CGRect(x: 100, y: 8, width: 1240, height: 300))!.minY > 308)
+    expect(strip(CGSize(width: 496, height: 120), beside: screen) == nil)
 
     let visible = NSScreen.main!.visibleFrame
     let area = CGRect(x: visible.minX + 60, y: visible.midY - 100, width: min(900, visible.width - 120), height: 240)
     let captured = page.cropping(to: CGRect(x: 0, y: 0, width: 1500, height: 400))!
     for scheme in [ColorScheme.light, .dark] {
         let panel = ScrollCapturePreviewPanel(captureRect: area, screen: NSScreen.main!)
-        precondition(!panel.isVisible)
+        expect(!panel.isVisible)
         panel.updatePreview(image: NSImage(cgImage: captured, size: CGSize(width: 450, height: 120)), sideways: true)
         defer { panel.orderOut(nil) }
-        precondition(panel.isVisible && !panel.frame.intersects(area), "A sideways capture must show its strip, also when the sides have no room")
+        expect(panel.isVisible && !panel.frame.intersects(area), "A sideways capture must show its strip, also when the sides have no room")
 
         NSApplication.shared.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
         let model = ScrollCaptureSessionModel()
