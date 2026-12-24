@@ -165,8 +165,10 @@ final class ScreenCapture {
         let point = click?.location ?? CGEvent(source: nil)?.location ?? .zero
         let window = OnScreenWindow.clicked(at: point, in: OnScreenWindow.all())
 
-        var look = AppPreferences.defaultBeautifierConfig
-        if click?.isShiftHeld == true || background == .none {
+        let defaultLook = AppPreferences.defaultBeautifierConfig
+        let hasNoBackground = click?.isShiftHeld == true || background == .none
+        var look = defaultLook
+        if hasNoBackground {
             look.style = .none
             if hasShadow, !keepsShadow, let window, let plain = try? await shot(ofWindow: window.id) {
                 try? FileManager.default.removeItem(at: url)
@@ -185,7 +187,7 @@ final class ScreenCapture {
             if look.style != .none { url = await Self.rewriting(url, CapturePixels.withEvenMargins) }
         }
         windowDetails = WindowDetails(
-            look: look == AppPreferences.defaultBeautifierConfig ? nil : look,
+            look: look == defaultLook && !hasNoBackground ? nil : look,
             subject: window.map {
                 .init(app: NSRunningApplication(processIdentifier: $0.ownerPID)?.localizedName ?? $0.app, window: $0.title)
             })

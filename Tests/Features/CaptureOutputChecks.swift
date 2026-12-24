@@ -413,14 +413,21 @@ private func checkLiveCaptures(directory: URL) async throws {
     defaults.set(false, forKey: BetterShotPreferences.captureWindowShadowKey)
     defaults.set(AppPreferences.WindowBackground.wallpaper.rawValue, forKey: AppPreferences.windowBackgroundKey)
     let onWallpaper = try await pick()
-    if let onWallpaper, case .wallpaper(let source)? = onWallpaper.look?.style {
+    if let whole, let onWallpaper, case .wallpaper(let source)? = onWallpaper.look?.style {
         let raw = HistoryStore.shared.urlForRecord(onWallpaper)
         let rawImage = try readPicture(raw).image, card = try readPicture(URL(fileURLWithPath: onWallpaper.beautifiedPath!)).image
         let model = AnnotationEditorModel()
         model.load(url: raw)
         print("window on the wallpaper: capture \(size(onWallpaper)), card \(card.width) x \(card.height)")
         expect(CapturePixels.withEvenMargins(rawImage) == nil && pixels(of: rawImage)[3] < 40, "The window must have even margins")
-        expect(card.width > rawImage.width && pixels(of: card)[3] == 255, "The card must show the wallpaper around the window")
+        // The left edge of the card, and the place on the display that it shows. No window and no Dock is there.
+        let desktop = try readPicture(HistoryStore.shared.urlForRecord(whole)).image
+        let fill = max(Double(card.width) / Double(desktop.width), Double(card.height) / Double(desktop.height))
+        let onCard = color(card, 4, card.height / 2)
+        let onDisplay = color(desktop, Int(Double(4 - card.width / 2) / fill) + desktop.width / 2, desktop.height / 2)
+        print("wallpaper: \(onCard) on the card, \(onDisplay) on the display")
+        expect(card.width > rawImage.width && zip(onCard, onDisplay).allSatisfy { abs($0 - $1) < 25 },
+               "The card must show the wallpaper of the display, got \(onCard) for \(onDisplay)")
         expect(FileManager.default.fileExists(atPath: source.path)
                && model.backgroundSettings.style == .customWallpaper(AnnotationCustomWallpaper(url: URL(fileURLWithPath: source.path))),
                "The editor must open with the wallpaper, got \(model.backgroundSettings.style)")
@@ -551,6 +558,11 @@ private func pixels(of image: CGImage) -> [UInt8] {
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
     }
     return bytes
+}
+
+/// Red, green, blue, and alpha of one pixel, counted from the upper left corner.
+private func color(_ image: CGImage, _ x: Int, _ y: Int) -> [Int] {
+    pixels(of: image)[((y * image.width + x) * 4)...].prefix(4).map(Int.init)
 }
 
 /// Between 0 and 255 for each channel. Pictures of different sizes have nothing in common.
