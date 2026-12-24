@@ -16,8 +16,14 @@ final class ScrollCaptureController {
     private var isStopping = false
     private var didFinishSession = false
 
+    /// The page scrolls sideways. Its frames and `stitchedImage` are then turned by 90 degrees, so that
+    /// the stitching only ever grows downwards. Stopping turns the image back.
+    private(set) var isTurned = false
+
     var stitchedPixelSize: CGSize {
-        stitchedImage.map { CGSize(width: $0.width, height: $0.height) } ?? .zero
+        guard let image = stitchedImage else { return .zero }
+        return isTurned ? CGSize(width: image.height, height: image.width)
+            : CGSize(width: image.width, height: image.height)
     }
 
     var onStripAdded: ((Int) -> Void)?
@@ -28,6 +34,9 @@ final class ScrollCaptureController {
 
     /// Frames include only windows below this one, so BetterShot's session panels never appear in them.
     var captureBelowWindowID: CGWindowID = kCGNullWindowID
+
+    /// Checks scroll a synthetic page here instead of the screen.
+    var frameSource: (() -> CGImage?)?
 
     private var autoScrollSpeed = 3
     private var maxScrollHeight = 30_000
@@ -111,6 +120,10 @@ final class ScrollCaptureController {
         removeManualScrollMonitors()
         Task {
             await settledCapture(final: true)
+            if isTurned, let turned = stitchedImage {
+                stitchedImage = await onCaptureQueue { Self.turned(turned) }
+                isTurned = false
+            }
             if isActive { finishSession(with: stitchedImage) }
         }
     }
@@ -154,6 +167,7 @@ final class ScrollCaptureController {
     }
 
     private func captureFrame() -> CGImage? {
+        if let frameSource { return frameSource() }
         let options: CGWindowListOption = captureBelowWindowID == kCGNullWindowID
             ? .optionOnScreenOnly : .optionOnScreenBelowWindow
         return Self.createWindowListImage?(captureRectCG, options, captureBelowWindowID,
@@ -189,12 +203,35 @@ final class ScrollCaptureController {
         }
     }
 
+    /// The first clear movement gives the direction, and it stays for the whole capture.
+    /// Returns the step for a frame that must wait, and nil when `frame` can be joined.
+    private func findDirection(from previous: CGImage, to frame: CGImage, final: Bool) async -> Step? {
+        guard let shift = await onCaptureQueue({ Self.sidewaysShift(previous: previous, current: frame) }) else { return nil }
+        guard shift > 0, let canvas = stitchedImage else { return .unmatched }
+        guard final || shift >= frame.width / 10 else { return .tooSmall }
+        let turned = await onCaptureQueue { (previous: Self.turned(previous), canvas: Self.turned(canvas)) }
+        guard let turnedPrevious = turned.previous, let turnedCanvas = turned.canvas else { return .unmatched }
+        shotA = turnedPrevious
+        stitchedImage = turnedCanvas
+        isTurned = true
+        headerHeight = 0
+        headerDetectionDone = false
+        rightMarginPx = 0
+        rightMarginDetected = false
+        return nil
+    }
+
     @discardableResult
-    private func process(_ frame: CGImage, final: Bool = false) async -> Step {
-        guard let previous = shotA else {
-            shotA = frame
+    private func process(_ upright: CGImage, final: Bool = false) async -> Step {
+        guard let last = shotA else {
+            shotA = upright
             return .unmatched
         }
+        if stripCount == 1, !isTurned, let step = await findDirection(from: last, to: upright, final: final) {
+            return step
+        }
+        guard let frame = isTurned ? await onCaptureQueue({ Self.turned(upright) }) : upright,
+              let previous = shotA else { return .unmatched }
         if !rightMarginDetected { detectRightMargin(current: frame, previous: previous) }
 
         let excludedTop = headerDetectionDone ? headerHeight : 0
@@ -236,13 +273,42 @@ final class ScrollCaptureController {
         let top = min(max(0, excludedTop), current.height / 5)
         let crop = CGRect(x: 0, y: top, width: current.width - max(0, excludedRight), height: current.height - top)
         guard crop.width > 20, crop.height > 20,
-              let old = previous.cropping(to: crop), let new = current.cropping(to: crop) else { return nil }
-        let request = VNTranslationalImageRegistrationRequest(targetedCGImage: old)
-        guard (try? VNImageRequestHandler(cgImage: new, options: [:]).perform([request])) != nil,
-              let result = request.results?.first as? VNImageTranslationAlignmentObservation,
-              let shift = ScrollFrameAnalyzer.validatedVerticalShift(result.alignmentTransform.ty,
-                                                                     frameHeight: old.height) else { return nil }
+              let old = previous.cropping(to: crop), let new = current.cropping(to: crop),
+              let move = alignment(previous: old, current: new),
+              let shift = ScrollFrameAnalyzer.validatedVerticalShift(move.ty, frameHeight: old.height) else { return nil }
         return Int(shift.rounded())
+    }
+
+    /// Pixels the content moved to the left between two frames; nil when it moved up or down, or when
+    /// the pixels do not confirm the registration.
+    nonisolated static func sidewaysShift(previous: CGImage, current: CGImage) -> Int? {
+        guard previous.width == current.width, previous.height == current.height,
+              let move = alignment(previous: previous, current: current),
+              abs(move.tx) > abs(move.ty), abs(move.tx) < CGFloat(current.width) else { return nil }
+        let shift = Int(-move.tx.rounded())
+        guard shift != 0, ScrollFrameAnalyzer.isShifted(current: current, previous: previous, left: shift) else { return nil }
+        return shift
+    }
+
+    nonisolated private static func alignment(previous: CGImage, current: CGImage) -> CGAffineTransform? {
+        let request = VNTranslationalImageRegistrationRequest(targetedCGImage: previous)
+        guard (try? VNImageRequestHandler(cgImage: current, options: [:]).perform([request])) != nil else { return nil }
+        return (request.results?.first as? VNImageTranslationAlignmentObservation)?.alignmentTransform
+    }
+
+    /// Swaps rows and columns: right becomes down, pinned columns become the header, and a scroll bar
+    /// at the bottom comes to the right edge. Turning twice gives the image back.
+    nonisolated static func turned(_ image: CGImage) -> CGImage? {
+        let colorSpace = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        guard let context = CGContext(data: nil, width: image.height, height: image.width,
+                                      bitsPerComponent: 8, bytesPerRow: image.height * 4,
+                                      space: colorSpace, bitmapInfo: bitmapInfo) else { return nil }
+        context.interpolationQuality = .none
+        context.concatenate(CGAffineTransform(a: 0, b: -1, c: -1, d: 0,
+                                              tx: CGFloat(image.height), ty: CGFloat(image.width)))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return context.makeImage()
     }
 
     /// Appends `offsetPx` rows and redraws everything below the pinned header from the newer frame, so content that faded or loaded in late is kept settled.
@@ -289,7 +355,8 @@ final class ScrollCaptureController {
         let point = CGPoint(x: captureRectCG.midX, y: captureRectCG.midY)
         CGWarpMouseCursorPosition(point)
         NSRunningApplication(processIdentifier: targetAppPID)?.activate(options: [])
-        let step = Int32(max(1, captureRect.height * CGFloat(autoScrollSpeed) / 8))
+        let length = isTurned ? captureRect.width : captureRect.height
+        let step = Int32(max(1, length * CGFloat(autoScrollSpeed) / 8))
         autoScrollTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 300_000_000)
             await self?.autoScrollLoop(point: point, step: step)
@@ -308,8 +375,7 @@ final class ScrollCaptureController {
                 stopAutoScroll()
                 return
             }
-            let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-                                wheel1: -step, wheel2: 0, wheel3: 0)
+            let event = Self.scrollEvent(step: step, sideways: isTurned)
             event?.location = point
             event?.post(tap: .cghidEventTap)
             isCapturing = true
@@ -331,6 +397,12 @@ final class ScrollCaptureController {
             }
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
+    }
+
+    /// Scrolls down, or to the right.
+    nonisolated static func scrollEvent(step: Int32, sideways: Bool) -> CGEvent? {
+        CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: sideways ? 2 : 1,
+                wheel1: sideways ? 0 : -step, wheel2: sideways ? -step : 0, wheel3: 0)
     }
 
     private func stopAutoScroll() {
@@ -381,7 +453,7 @@ final class ScrollCaptureController {
         await process(frame)
     }
 
-    private func settledCapture(final: Bool = false) async {
+    func settledCapture(final: Bool = false) async {
         while isActive && isCapturing {
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
@@ -416,10 +488,13 @@ final class ScrollCaptureController {
 
     private func emitPreview() async {
         guard let image = stitchedImage, onPreviewUpdated != nil else { return }
-        let scale = min(1, ScrollCapturePreviewPanel.previewWidth * backingScale / CGFloat(image.width))
+        let sideways = isTurned
+        let breadth = sideways ? ScrollCapturePreviewPanel.previewHeight : ScrollCapturePreviewPanel.previewWidth
+        let scale = min(1, breadth * backingScale / CGFloat(image.width))
         let colorSpace = image.colorSpace ?? CGColorSpaceCreateDeviceRGB()
         let preview = await onCaptureQueue {
-            (try? AnnotationScenePreviewRenderer.downscaled(image, scale: scale, colorSpace: colorSpace)) ?? image
+            let small = (try? AnnotationScenePreviewRenderer.downscaled(image, scale: scale, colorSpace: colorSpace)) ?? image
+            return sideways ? Self.turned(small) ?? small : small
         }
         guard isActive, !isCancelled, image === stitchedImage else { return }
         onPreviewUpdated?(NSImage(cgImage: preview, size: pointSize(of: preview)))

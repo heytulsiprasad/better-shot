@@ -78,9 +78,9 @@ nonisolated enum ScrollFrameAnalyzer {
                      redOffset: rgb.0, greenOffset: rgb.1, blueOffset: rgb.2)
     }
 
-    /// Absolute difference of the three colour channels at one pixel.
-    private static func pixelDifference(_ a: Frame, _ b: Frame, x: Int, y: Int) -> UInt64? {
-        guard let aOffset = a.offset(x: x, y: y), let bOffset = b.offset(x: x, y: y) else { return nil }
+    /// Absolute difference of the three colour channels at one pixel, or at two pixels `shift` columns apart.
+    private static func pixelDifference(_ a: Frame, _ b: Frame, x: Int, y: Int, shift: Int = 0) -> UInt64? {
+        guard let aOffset = a.offset(x: x, y: y), let bOffset = b.offset(x: x + shift, y: y) else { return nil }
         let diff = abs(Int(a.bytes[aOffset + a.redOffset]) - Int(b.bytes[bOffset + b.redOffset]))
             + abs(Int(a.bytes[aOffset + a.greenOffset]) - Int(b.bytes[bOffset + b.greenOffset]))
             + abs(Int(a.bytes[aOffset + a.blueOffset]) - Int(b.bytes[bOffset + b.blueOffset]))
@@ -121,6 +121,28 @@ nonisolated enum ScrollFrameAnalyzer {
             }
         }
         return width
+    }
+
+    /// Whether the content of `previous` really moved `columns` to the left.
+    ///
+    /// Registration answers something even when two frames share nothing, and one
+    /// wrong answer would turn a whole capture. A true move leaves clearly less
+    /// difference than no move, also when some columns stay in place.
+    static func isShifted(current: CGImage, previous: CGImage, left columns: Int) -> Bool {
+        guard current.width == previous.width, current.height == previous.height,
+              let a = frame(for: current), let b = frame(for: previous) else { return false }
+
+        var moved: UInt64 = 0
+        var still: UInt64 = 0
+        for row in stride(from: 0, to: a.height, by: max(1, a.height / 100)) {
+            for column in stride(from: 0, to: a.width, by: 4) {
+                guard let shifted = pixelDifference(a, b, x: column, y: row, shift: columns),
+                      let unshifted = pixelDifference(a, b, x: column, y: row) else { continue }
+                moved += shifted
+                still += unshifted
+            }
+        }
+        return moved * 4 < still * 3
     }
 
     /// How many rows at the top of the frame are unchanged — a pinned header
