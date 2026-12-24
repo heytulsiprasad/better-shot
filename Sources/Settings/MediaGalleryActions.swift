@@ -10,11 +10,23 @@ extension MediaGalleryItem {
         return nil
     }
 
+    static let trashQuestion = "Move this capture to Trash?"
+    static func trashWarning(_ title: String) -> String {
+        "“\(title)” and its local source and edit files will move to Trash. Close its editor first. Existing cloud shares stay online."
+    }
+
     /// Move every owned file before changing history. A failure keeps metadata available for retry.
     func deleteLocal(history: HistoryStore = .shared, edits: ScreenshotHistoryStore = .shared,
                      trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) throws {
         let previewURL = previewURL
-        let urls = Self.deletionTargets(deletionURLs)
+        // Another capture can share the saved file, or have the very name that this one's edit files would get.
+        let kept = Set(history.records.filter { !captureIDs.contains($0.id) }
+            .flatMap { [history.urlForRecord($0).path, $0.beautifiedPath].compactMap { $0 } }
+            .map { URL(fileURLWithPath: $0).standardizedFileURL.path })
+        let urls = Self.deletionTargets(deletionURLs).filter { !kept.contains($0.path) }
+        guard !urls.contains(where: StudioProjectRegistry.shared.isOpen) else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "This recording is open in the editor. Close it there first, then try again."])
+        }
         for url in urls where FileManager.default.fileExists(atPath: url.path) {
             try trash(url)
         }
