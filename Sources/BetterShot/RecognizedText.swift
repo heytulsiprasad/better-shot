@@ -90,12 +90,13 @@ nonisolated enum RecognizedText {
     }
 
     /// What a person has to see before opening the link: the host, or the mail address. Nil for a link that
-    /// must not be offered. Foreign letters that imitate a known name show up as `xn--`, and a long name
-    /// loses its start, because its end says who owns it.
+    /// must not be offered, such as `https://bank.com@other.com`, which only looks like the bank. Foreign
+    /// letters that imitate a known name show up as `xn--`, and a long name loses its start, because its end
+    /// says who owns it.
     static func linkLabel(for url: URL) -> String? {
         let parts = URLComponents(url: url, resolvingAgainstBaseURL: true)
         let label = switch url.scheme?.lowercased() {
-        case "http", "https": parts?.encodedHost
+        case "http", "https": parts?.user == nil ? parts?.encodedHost : nil
         case "mailto": parts?.path
         default: nil as String?
         }

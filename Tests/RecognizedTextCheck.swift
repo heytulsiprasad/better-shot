@@ -37,21 +37,26 @@ enum RecognizedTextCheck {
             "Open www.example.com now": "www.example.com",
             "Clone github.com/owner/project today": "github.com",
             "example.com": "example.com",
-            "https://bank.example.com@evil.example/login": "evil.example",
             "Mail me at ada@example.com, please": "ada@example.com",
             "mailto:ada@example.com": "ada@example.com",
             "https://\u{430}pple.com/login": "xn--pple-43d.com",
             "https://\(String(repeating: "www.example.com.", count: 6))evil.example/": "…example.com.www.example.com.evil.example",
         ]
+        var wrong: [String] = []
         for (text, label) in offered {
             let link = RecognizedText.link(in: text)
-            precondition(link.flatMap(RecognizedText.linkLabel(for:))?.lowercased() == label,
-                         "\(text) must offer \(label), got \(String(describing: link))")
+            let found = link.flatMap(RecognizedText.linkLabel(for:))?.lowercased()
+            if found != label { wrong.append("\(text) must offer \(label), got \(found ?? "nothing") for \(link?.absoluteString ?? "no link")") }
         }
         for text in ["", "No link here", "Run main.py and read notes.md", "bettershot://capture/region?action=upload", "file:///etc/passwd",
-                     "javascript:alert(1)", "tel:+15551234567", "Call +1 555 123 4567", "ftp://example.com/file", "ssh://example.com"] {
-            precondition(RecognizedText.link(in: text) == nil, "\(text) must not offer a link, got \(String(describing: RecognizedText.link(in: text)))")
+                     "javascript:alert(1)", "tel:+15551234567", "Call +1 555 123 4567", "ftp://example.com/file", "ssh://example.com",
+                     "https://bank.example.com@evil.example/login"] {
+            if let link = RecognizedText.link(in: text) { wrong.append("\(text) must offer nothing, got \(link)") }
         }
+        for link in ["https://bank.example.com@evil.example/login", "https://ada:secret@example.com", "bettershot://settings", "https:"] {
+            if let label = RecognizedText.linkLabel(for: URL(string: link)!) { wrong.append("\(link) must have no label, got \(label)") }
+        }
+        precondition(wrong.isEmpty, wrong.joined(separator: "\n"))
         print("RecognizedTextCheck: paragraphs, lists, headings, divided words, Chinese text, and offered links verified")
     }
 }
