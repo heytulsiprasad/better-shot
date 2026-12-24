@@ -1,0 +1,28 @@
+name: Escape question
+on:
+  push:
+    branches: ["proof/pr1-live"]
+permissions:
+  contents: read
+jobs:
+  escape:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: base, ref: 0e005e9ce4bcf0c35f6672367e659039bbb85f90 }
+          - { label: head, ref: 93e480d }
+    name: escape ${{ matrix.label }}
+    runs-on: macos-26-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - id: src
+        run: git fetch -q origin sync/upstream-0.5.9 && echo "tree=$(git rev-parse '${{ matrix.ref }}^{tree}')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        with: { path: dd/Build/Products/Debug/BetterShot.app, key: "app-${{ steps.src.outputs.tree }}", fail-on-cache-miss: true }
+      - run: bash proof/escape.sh ${{ matrix.label }} "$PWD/dd/Build/Products/Debug/BetterShot.app"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "escape-${{ matrix.label }}", path: evidence, retention-days: 5 }

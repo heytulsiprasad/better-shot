@@ -98,6 +98,13 @@ switch args.count > 1 ? args[1] : "" {
 case "size":
     let screen = NSScreen.main!
     print(Int(screen.frame.width), Int(screen.frame.height), Int(screen.frame.maxY - screen.visibleFrame.maxY), screen.backingScaleFactor)
+case "front":
+    // The app in front, and the app that gets the keys.
+    var focused: CFTypeRef?
+    AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute as CFString, &focused)
+    var pid: pid_t = 0
+    if let focused { AXUIElementGetPid(focused as! AXUIElement, &pid) }
+    print("front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "none") keys=\(NSRunningApplication(processIdentifier: pid)?.localizedName ?? "none")")
 case "key":
     for down in [true, false] { post(CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(Int(args[2])!), keyDown: down), flags(3)) }
 case "type":
