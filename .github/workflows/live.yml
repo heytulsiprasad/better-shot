@@ -45,8 +45,22 @@ jobs:
         run: |
           set -o pipefail
           make generate
-          xcodebuild -quiet -project BetterShot.xcodeproj -scheme BetterShot -configuration Debug -derivedDataPath ../dd \
-            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= COMPILER_INDEX_STORE_ENABLE=NO build
+          # Twice this build stopped without a word. Show what it waits for, then start it again.
+          for try in 1 2; do
+            xcodebuild -project BetterShot.xcodeproj -scheme BetterShot -configuration Debug -derivedDataPath ../dd \
+              CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= COMPILER_INDEX_STORE_ENABLE=NO build > ../build.log 2>&1 &
+            build=$!
+            for tick in $(seq 1 60); do sleep 10; kill -0 $build 2>/dev/null || break; done
+            if ! kill -0 $build 2>/dev/null; then wait $build && exit 0; tail -40 ../build.log; exit 1; fi
+            echo "::warning::Build try $try still runs after 10 minutes"
+            ps -axo pid,ppid,etime,%cpu,command -r | cut -c1-200 | head -25
+            tail -5 ../build.log | cut -c1-300
+            for tool in actool ibtoold AssetCatalogSimulatorAgent swift-frontend codesign; do
+              for pid in $(pgrep -x "$tool" | head -2); do echo "== $tool $pid"; sample "$pid" 1 2>/dev/null | sed -n '/Call graph/,/Total number/p' | head -40; done
+            done
+            pkill -P $build || true; kill $build || true; sleep 5
+          done
+          exit 1
       - run: bash proof/live.sh ${{ matrix.label }} "$PWD/dd/Build/Products/Debug/BetterShot.app" ${{ matrix.label == 'head' && '"$PWD/stock/BetterShot.app"' || '' }}
       - uses: actions/upload-artifact@v4
         if: always()
