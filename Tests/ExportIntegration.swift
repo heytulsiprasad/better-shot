@@ -83,6 +83,7 @@ struct ExportIntegration {
         if ProcessInfo.processInfo.environment["BETTERSHOT_CHECK_VIDEO_EXPORTS"] == "1" {
             let movie = directory.appendingPathComponent("source.mov")
             try await makeMovie(at: movie, image: image)
+            try FileManager.default.createDirectory(atPath: ".build/editor-snapshots", withIntermediateDirectories: true)
             try checkFrameReuse(image: image)
             try await checkVideoExports(movie: movie, directory: directory)
             return
