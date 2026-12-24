@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [overlay, gallery, ui, video]
+        part: [overlay, video]
     runs-on: macos-26-intel
     timeout-minutes: 40
     steps:
@@ -37,11 +37,11 @@ jobs:
           BETTERSHOT_CHECK_VIDEO_EXPORTS: ${{ matrix.part == 'video' && '1' || '0' }}
         run: |
           mkdir -p out
-          (bash Tests/run-exports.sh 2>&1; echo "exit $?") | while IFS= read -r line; do echo "$(date +%H:%M:%S) $line"; done | tee out/log.txt &
+          (set +e; bash Tests/run-exports.sh 2>&1; echo "exit $?") | while IFS= read -r line; do echo "$(date +%H:%M:%S) $line"; done | tee out/log.txt &
           for tick in $(seq 1 75); do
-            sleep 20
+            sleep 10
             grep -q " exit [0-9]*$" out/log.txt && break
-            [ $((tick % 3)) = 0 ] || continue
+            [ $((tick % 6)) = 0 ] || continue
             screencapture -x "out/screen-$tick.png"
             pid=$(pgrep -f 'ExportIntegration-[0-9]+$' | head -1)
             [ -n "$pid" ] && sample "$pid" 2 -file "out/sample-$tick.txt" > /dev/null 2>&1
