@@ -143,12 +143,14 @@ enum AfterCaptureActions {
 
     /// What a finished recording goes through. It reaches History first, so nothing is lost when no action is on.
     /// Save, Copy, and Upload need the rendered video; one after the other, they share a single render.
+    /// `media` is another form of the recording, such as a GIF, that takes the place of the video everywhere but in the editor.
     static func finishRecording(_ session: RecordingSession, actions: Set<AfterCaptureAction>,
-                                displayID: CGDirectDisplayID?) async {
-        let url = await ScreenshotHistoryStore.shared.importRecordingSession(session)
+                                displayID: CGDirectDisplayID?, media: URL? = nil) async {
+        let project = await ScreenshotHistoryStore.shared.importRecordingSession(session)
+        let url = media ?? project
         RecordingProjectStore.shared.reload()
         if actions.contains(.openVideoEditor) {
-            PreviewPanelPresenter.shared.onEditVideo?(url)
+            PreviewPanelPresenter.shared.onEditVideo?(project)
         } else if actions.contains(.showOverlay) {
             PreviewOverlay.shared.show(url: url)
         }
