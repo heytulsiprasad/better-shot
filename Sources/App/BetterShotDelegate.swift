@@ -88,6 +88,7 @@ final class BetterShotDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        CaptureNamePanel.shared.keepOnQuit()
         ShortcutService.shared.unregisterAll()
     }
 
