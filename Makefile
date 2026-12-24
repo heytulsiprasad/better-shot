@@ -31,7 +31,7 @@ MIN_OS      := $(shell python3 -c "import json; print(json.load(open('version.js
 DMG_NAME     = BetterShot-$(VERSION).dmg
 DMG_DIR      = release
 
-.PHONY: generate build release run dmg clean lint test test-build version ship help
+.PHONY: generate build release run dmg clean lint test test-standalone test-app test-build version ship help
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*##' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -89,11 +89,15 @@ lint: ## Check for compiler warnings
 		-derivedDataPath $(DERIVED_DIR) \
 		build 2>&1 | grep -E "warning:|error:" || echo "No warnings."
 
-test: generate ## Build and run regression/editor/export checks without Keychain prompts
-	@xcodebuild -project $(PROJECT) -scheme $(SCHEME) \
-		-configuration $(CONFIG_DEBUG) -derivedDataPath $(TEST_DERIVED_DIR) \
-		CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES build 2>&1 | tail -3
+test: test-app test-standalone ## Build and run regression/editor/export checks without Keychain prompts
+
+test-standalone: ## Compile and run the standalone checks in Tests/*Check.swift
 	@bash scripts/run-checks.sh
+
+test-app: generate ## Debug build, then the integration checks that link against it
+	@xcodebuild -quiet -project $(PROJECT) -scheme $(SCHEME) \
+		-configuration $(CONFIG_DEBUG) -derivedDataPath $(TEST_DERIVED_DIR) \
+		CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES build
 	@BETTERSHOT_DERIVED_DATA="$(TEST_DERIVED_DIR)" bash Tests/run-exports.sh
 
 test-build: clean release ## Full clean + release build

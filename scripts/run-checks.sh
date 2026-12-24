@@ -4,15 +4,26 @@ out="$(mktemp -d)"
 failed=0
 target="$(uname -m)-apple-macos$(python3 -c "import json; print(json.load(open('version.json'))['minimumOS'])")"
 
-for src in Tests/*Check.swift; do
+compile() {
+    local src="$1" name extra=()
     name="$(basename "$src" .swift)"
-    extra=()
     if [ -f "Tests/$name.sources" ]; then
         while IFS= read -r dep; do
             [ -n "$dep" ] && extra+=("$dep")
         done < "Tests/$name.sources"
     fi
-    if ! swiftc -swift-version 6 -enable-actor-data-race-checks -target "$target" -o "$out/$name" "$src" "${extra[@]+"${extra[@]}"}" 2>"$out/$name.build"; then
+    swiftc -swift-version 6 -enable-actor-data-race-checks -target "$target" -o "$out/$name" "$src" "${extra[@]+"${extra[@]}"}" 2>"$out/$name.build"
+}
+export -f compile
+export out target
+
+# Compiling takes nearly all the time, so that part runs in parallel. The checks themselves
+# share the pasteboard and preference domains, so they run one after another.
+printf '%s\0' Tests/*Check.swift | xargs -0 -n 1 -P "$(sysctl -n hw.ncpu)" bash -c 'compile "$1"' _
+
+for src in Tests/*Check.swift; do
+    name="$(basename "$src" .swift)"
+    if [ ! -x "$out/$name" ]; then
         echo "FAIL (build) $name"
         cat "$out/$name.build"
         failed=1
