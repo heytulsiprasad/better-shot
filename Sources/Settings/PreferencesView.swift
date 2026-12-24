@@ -948,6 +948,7 @@ struct CaptureSettingsTab: View {
                     .disabled(nativeRegionSelector)
                 SettingsDivider()
                 SettingToggle("Start with the last area selected", caption: preselectCaption, isOn: $preselectPreviousRegion)
+                RegionSelectorSettings()
                 SettingsDivider()
                 SettingRow("Show the selector on") {
                     Picker("Show the selector on", selection: $overlayFollowsMouse) {
@@ -981,9 +982,10 @@ struct CaptureSettingsTab: View {
             } footer: {
                 Text(nativeRegionSelector
                     ? "Draw an area with the macOS crosshair and release to capture. Hold Space while dragging to move the area, or press Space before dragging to select a window. Escape cancels. Capture Previous Region keeps the last area chosen with BetterShot’s selector."
-                    : preselectPreviousRegion
-                        ? "Your last area opens already selected. Press Return to capture it again, drag its handles to adjust it, or draw a new one. Space switches to window selection, and Escape cancels."
-                        : "Draw an area, then press Return to capture it or drag its handles to adjust it. Space switches to window selection, and Escape cancels.")
+                    : (preselectPreviousRegion
+                        ? "Your last area opens already selected. Press Return to capture it again, drag its handles to adjust it, or draw a new one. "
+                        : "Draw an area, then press Return to capture it or drag its handles to adjust it. ")
+                        + "Space switches to window selection, and Escape cancels. While you drag, Space moves the area, ⇧ keeps to one direction, and ⌥ grows it from where you began. Arrow keys move the area or the pointer, ⌘ with them resizes, and ⇧ takes bigger steps.")
             }
 
             SettingsGroup("After Capture") {
@@ -1008,6 +1010,7 @@ struct CaptureSettingsTab: View {
                 freezeScreenDuringRegionCapture = false
                 nativeRegionSelector = false
                 preselectPreviousRegion = true
+                AppPreferences.resetRegionSelector()
             }
             Button("Cancel", role: .cancel) {}
         }

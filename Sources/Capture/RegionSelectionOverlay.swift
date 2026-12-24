@@ -44,6 +44,7 @@ final class RegionSelectionOverlay {
     private var continuation: CheckedContinuation<RegionSelectionOutcome, Never>?
     private var previousApp: NSRunningApplication?
     private var frozenFrames: [CGDirectDisplayID: FrozenScreenFrame] = [:]
+    private var pictureTask: Task<Void, Never>?
 
     /// Returns once the app that was frontmost is active again, so captures show its windows as focused.
     func selectRegion(allowsWindowSelection: Bool = true, frozenFrames: [CGDirectDisplayID: FrozenScreenFrame] = [:]) async -> RegionSelectionOutcome {
@@ -68,6 +69,7 @@ final class RegionSelectionOverlay {
     private func showOverlays() {
         let crosshair = NSCursor.crosshair
         let capturesOnRelease = controlScreen != nil || AppPreferences.captureRegionOnRelease
+        let windowFrames = AppPreferences.snapRegionToWindows ? Self.windowFrames() : nil
 
         for screen in controlScreen.map({ [$0] }) ?? NSScreen.screens {
             let window = OverlayWindow(
@@ -103,10 +105,15 @@ final class RegionSelectionOverlay {
                 self?.selectionViews.forEach { if $0 !== overlayView { $0.clearSelection() } }
             }
             overlayView.peers = { [weak self] in self?.selectionViews ?? [] }
+            overlayView.snapping = windowFrames.map { frames in
+                RegionSnapping(bounds: CGRect(origin: .zero, size: screen.frame.size),
+                               windows: frames.map { RegionGeometry.localRect(global: $0, screenFrame: screen.frame) })
+            }
             if let frozenImage = ActiveDisplayResolver.displayID(for: screen).flatMap({ frozenFrames[$0]?.image }) {
                 let backdrop = FrozenBackdropView(image: frozenImage, frame: NSRect(origin: .zero, size: screen.frame.size))
                 overlayView.frame = backdrop.bounds
                 overlayView.autoresizingMask = [.width, .height]
+                overlayView.picture = frozenImage
                 backdrop.addSubview(overlayView)
                 window.contentView = backdrop
             } else {
@@ -124,6 +131,30 @@ final class RegionSelectionOverlay {
         }
         crosshair.push()
         crosshair.set()
+        if frozenFrames.isEmpty, AppPreferences.regionMagnifier != .off { takePictures() }
+    }
+
+    /// Runs beside the selector, which is already up and never waits for it.
+    private func takePictures() {
+        let ids = Set(overlayWindows.map { CGWindowID($0.windowNumber) })
+        pictureTask = Task { [weak self] in
+            guard let pictures = try? await RegionPictures.capture(without: ids), !Task.isCancelled, let self else { return }
+            for view in selectionViews { view.picture = ActiveDisplayResolver.displayID(for: view.screen).flatMap { pictures[$0] } }
+        }
+    }
+
+    /// The normal windows of other apps, front to back, in global AppKit coordinates.
+    private static func windowFrames() -> [CGRect] {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        let primaryHeight = CGDisplayBounds(CGMainDisplayID()).height
+        return (windows ?? []).compactMap { window in
+            guard (window[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1 > 0,
+                  (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value != ProcessInfo.processInfo.processIdentifier,
+                  let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds) else { return nil }
+            return RegionGeometry.pointsRect(global: frame, primaryHeight: primaryHeight)
+        }
     }
 
     private func finishSelection(rect: CGRect, screen: NSScreen) {
@@ -139,6 +170,8 @@ final class RegionSelectionOverlay {
     }
 
     private func finish(_ outcome: RegionSelectionOutcome) {
+        pictureTask?.cancel()
+        pictureTask = nil
         NSCursor.pop()
         closeOverlays()
         continuation?.resume(returning: outcome)
@@ -206,8 +239,13 @@ final class SelectionView: NSView {
     /// The views of all displays. Only the key window hears the keyboard, also when the pointer is elsewhere.
     var peers: () -> [SelectionView] = { [] }
     private var sizeBar: RegionSizeBar?
+    /// nil draws and resizes freely.
+    var snapping: RegionSnapping?
+    /// This display without the selector, for the magnifier.
+    var picture: CGImage? { didSet { needsDisplay = true } }
+    private let magnifier = AppPreferences.regionMagnifier
     private var trackingArea: NSTrackingArea?
-    private let screen: NSScreen
+    let screen: NSScreen
     private let crosshairCursor: NSCursor
     private let capturesOnRelease: Bool
     private let onSelect: (CGRect) -> Void
@@ -285,6 +323,15 @@ final class SelectionView: NSView {
         } else if let mouse = mouseLocation {
             drawGuideLines(at: mouse)
         }
+        drawLoupe()
+    }
+
+    private func drawLoupe() {
+        guard magnifier == .always || magnifier == .command && modifiers.contains(.command),
+              let picture, let pointer, !isOverSizeBar(pointer),
+              let loupe = RegionLoupe(picture: picture, at: pointer, in: bounds) else { return }
+        // The gap keeps it clear of the crosshair.
+        loupe.draw(in: RegionGeometry.frame(of: RegionLoupe.size, beside: pointer, gap: 20, within: bounds))
     }
 
     private func drawGuideLines(at point: NSPoint) {
@@ -436,8 +483,12 @@ final class SelectionView: NSView {
         return handle == .move && !movesSelection ? nil : handle
     }
 
+    private func isOverSizeBar(_ point: NSPoint) -> Bool {
+        sizeBar.map { !$0.isHidden && $0.frame.contains(point) } ?? false
+    }
+
     private func updateCursor(at point: NSPoint) {
-        if let sizeBar, !sizeBar.isHidden, sizeBar.frame.contains(point) {
+        if let sizeBar, isOverSizeBar(point) {
             sizeBar.cursor(at: convert(point, to: sizeBar)).set()
             return
         }
@@ -503,7 +554,7 @@ final class SelectionView: NSView {
             return
         }
         let handle = adjustmentHandle(at: loc)
-        drag = RegionDrag(handle, of: selection, from: loc, within: bounds, ratio: ratio, keys: dragKeys)
+        drag = RegionDrag(handle, of: selection, from: loc, within: bounds, ratio: ratio, snapping: snapping, keys: dragKeys)
         (handle.map { Self.cursor(for: $0, dragging: true) } ?? crosshairCursor).set()
         refresh()
     }
@@ -515,8 +566,8 @@ final class SelectionView: NSView {
 
     func updateDrag(at loc: CGPoint) {
         guard drag != nil else { return }
-        mouseLocation = loc
         drag?.move(to: loc)
+        mouseLocation = drag?.pointer
         showDrag()
     }
 

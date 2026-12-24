@@ -95,7 +95,8 @@ nonisolated struct RegionDrag {
     private let start: CGPoint
     private var travelled = false
     private var keys: Set<Key>
-    private var pointer: CGPoint
+    /// Stays on the display, also while the mouse is on another one.
+    private(set) var pointer: CGPoint
     private var legStart: CGPoint
     private var leg: Corners
     private var shown: Corners
