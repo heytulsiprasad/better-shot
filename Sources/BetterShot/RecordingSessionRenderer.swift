@@ -83,9 +83,16 @@ enum RecordingSessionRenderer {
                 sourceDuration: duration
             )
         }
-        let viewportTimeline = zoomEnabled
+        // The crop and the replaced soundtrack are edits like the others. Leaving them out
+        // here would share the footage and the voice the user cut away.
+        let crop = document?.cropValue ?? RecordingVideoCrop.unit
+        let videoSize = RecordingVideoCrop.croppedSize(canvasSize, crop: crop)
+        let replacementAudioURL = document?.replacementAudioFileName
+            .map { session.directoryURL.appendingPathComponent($0) }
+            .flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        let viewportTimeline = (zoomEnabled
             ? ViewportTimeline.build(cues: zoomCues, capture: capture, clipTimeline: clipTimeline)
-            : .identity
+            : .identity).cropped(to: crop)
         let showsPressEffects = pointerSynthesized
             && manifest?.pressEffectsBaked == false
             && (document?.showsClickEffects ?? manifest?.pressEffectsEnabled ?? true)
@@ -115,16 +122,19 @@ enum RecordingSessionRenderer {
         let reframe: ReframeTrack? = aspectMode == .fill
             ? ReframeTrack.build(
                 preset: aspect,
-                sourceSize: canvasSize,
+                sourceSize: videoSize,
                 viewportTimeline: viewportTimeline,
                 duration: clipTimeline.duration
             ) { editorTime in
-                pointerTimeline?.location(at: editorTime)
+                pointerTimeline?.location(at: editorTime).map {
+                    let point = RecordingVideoCrop.point($0, in: crop)
+                    return CGPoint(x: min(max(point.x, 0), 1), y: min(max(point.y, 0), 1))
+                }
             }
             : nil
         let fitContentAspect: CGFloat? =
-            aspect != .original && aspectMode == .fit && canvasSize.height > 0
-                ? canvasSize.width / canvasSize.height
+            aspect != .original && aspectMode == .fit && videoSize.height > 0
+                ? videoSize.width / videoSize.height
                 : nil
 
         let configuration = RecordingStudioExporter.Configuration(
@@ -147,12 +157,14 @@ enum RecordingSessionRenderer {
                 ? KaraokeTimeline(cues: cues, words: words)
                 : nil,
             canvasSize: aspect == .original
-                ? canvasSize
-                : aspect.canvasSize(for: canvasSize),
+                ? videoSize
+                : aspect.canvasSize(for: videoSize),
             clipTimeline: clipTimeline,
             exportSettings: document?.exportSettings ?? VideoCompressionSettings(),
+            audioReplacementURL: replacementAudioURL,
             reframe: reframe,
             fitContentAspect: fitContentAspect,
+            crop: crop,
             masks: document?.masks ?? [],
             timeline3D: Recording3DTimeline(shots: document?.shots3D ?? [], duration: clipTimeline.duration)
         )

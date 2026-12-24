@@ -910,6 +910,27 @@ private func checkStudioSaveUpdatesSavedVideo(movie: URL, directory: URL) async 
     let closed = try await videoSize(saved)
     precondition(closed.width > closed.height, "Closing after Save must not cancel the update, got \(closed)")
     print("PASS Studio Save updates the recording's saved file in place, even when the editor closes right away")
+
+    // Save, Copy, and Share from the deck render without the editor. They must not bring back what an edit removed.
+    let soundtrack = session.directoryURL.appendingPathComponent("replacement.caf")
+    let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+    let silence = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48_000)!
+    silence.frameLength = 48_000
+    silence.floatChannelData![0].initialize(repeating: 0, count: 48_000)
+    do { try AVAudioFile(forWriting: soundtrack, settings: format.settings).write(from: silence) }
+    var edited = session.loadEditDocument()!
+    edited.exportAspect = nil
+    edited.crop = [0.25, 0.25, 0.5, 0.5]
+    edited.replacementAudioFileName = soundtrack.lastPathComponent
+    try session.writeEditDocument(edited)
+    session.removeDraftDocument()
+    let shared = try await RecordingSessionRenderer.ensureDeliverable(for: session)
+    let sharedSize = try await videoSize(shared)
+    precondition(sharedSize == CGSize(width: before.width / 2, height: before.height / 2),
+                 "A shared recording must keep its crop, got \(sharedSize) from \(before)")
+    let sharedAudio = try await AVURLAsset(url: shared).loadTracks(withMediaType: .audio)
+    precondition(sharedAudio.count == 1, "A shared recording must carry the replaced soundtrack, got \(sharedAudio.count) tracks")
+    print("PASS a recording shared from the deck keeps its crop and its replaced soundtrack")
 }
 
 @MainActor
