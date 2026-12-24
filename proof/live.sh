@@ -30,7 +30,7 @@ pref "bs_hotkey_$(cat proof/gallery-id)" -data "$(printf '{"keyCode":5,"modifier
 # The app hides its own panels from every capture. Without this they are missing in the pictures and the film.
 pref includeAppWindowsInCaptures -bool true
 
-seconds=16; [ "$label" = head ] && seconds=34
+seconds=16; [ "$label" = head ] && seconds=38
 launch "$app" 5
 screencapture -v -V $seconds -x "$work/film.mov" & film=$!; sleep 1
 capture "first new capture"; count "after one new capture"
@@ -41,8 +41,10 @@ if [ "$label" = head ]; then
   ui key 53; note "bar closed after $(ui gone BetterShot 1900 200) ms"; sleep 1
   ui key 4 cmd,shift; ui wait BetterShot 1900 200 > /dev/null; sleep 1
   for press in 1 2 3 4; do ui key 124; sleep 0.3; done; shot 5-arrow-keys
-  ui key 51; sleep 1.5; shot 6-delete-asks; ui key 53; sleep 1                      # Delete, then Escape in the alert
-  ui key 21 cmd,shift; sleep 1.5; shot 7-selector-over-bar; ui key 53; sleep 1; shot 8-escape-reached-the-selector
+  # Delete asks first. Escape in the question keeps the capture; the second time the capture goes to the Trash.
+  ui key 51; note "delete question after $(ui wait BetterShot 200 90 5000 900) ms"; sleep 1; shot 6-delete-asks; ui key 53; sleep 1; count "after Delete, then Escape"
+  ui key 51; ui wait BetterShot 200 90 5000 900 > /dev/null; ui ax press BetterShot "Move to Trash"; sleep 1.5; shot 7-after-the-trash; count "after Delete, then Move to Trash"
+  ui key 53; ui gone BetterShot 1900 200 > /dev/null; sleep 1
 fi
 gallery 9-gallery
 wait "$film"; avconvert --source "$work/film.mov" --output "$out/film.mp4" --preset Preset1280x720 --replace > /dev/null || cp "$work/film.mov" "$out/"

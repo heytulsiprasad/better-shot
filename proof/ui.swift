@@ -7,7 +7,7 @@
 //   ui drag x1 y1 x2 y2 [mods] [ms to wait before letting go]
 //   ui scroll dx dy [mods] [events]           pixel scrolling, negative dy scrolls down
 //   ui windows [owner]                        on-screen windows: number level x y w h owner | title
-//   ui wait <owner> <min w> <min h> [ms]      waits for a window of at least that size, prints the milliseconds; fails after 10 s
+//   ui wait <owner> <min w> <min h> [ms] [max w]  waits for a window of that size, prints the milliseconds; fails after 10 s
 //   ui gone <owner> <min w> <min h> [ms]      waits until no window of that size is left
 //   ui ax tree <app name> [depth]             accessibility tree with roles, names, frames
 //   ui ax press <app name> <name>             presses the first element with that title, description, or help text
@@ -153,7 +153,8 @@ case "windows":
     }
 case "wait", "gone":
     let start = Date(), limit = args.count > 5 ? Double(args[5])! : 10_000
-    while windows(args[2]).contains(where: { $0.bounds.width >= number(3) && $0.bounds.height >= number(4) }) != (args[1] == "wait") {
+    let maximum = args.count > 6 ? number(6) : .infinity
+    while windows(args[2]).contains(where: { $0.bounds.width >= number(3) && $0.bounds.width <= maximum && $0.bounds.height >= number(4) }) != (args[1] == "wait") {
         if -start.timeIntervalSinceNow * 1_000 > limit { print("not within \(Int(limit))"); exit(6) }
         usleep(15_000)
     }

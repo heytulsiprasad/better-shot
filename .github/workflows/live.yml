@@ -10,7 +10,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { label: base, ref: 0e005e9ce4bcf0c35f6672367e659039bbb85f90 }
           - { label: head, ref: sync/upstream-0.5.9 }
     name: ${{ matrix.label }}
     runs-on: macos-26-intel
