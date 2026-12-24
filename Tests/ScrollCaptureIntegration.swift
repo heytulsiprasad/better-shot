@@ -4,6 +4,7 @@ import ScreenCaptureKit
 
 /// Opt-in real display/scroll-event check; runs a separate fixture app so auto
 /// scroll exercises its production target-app routing without touching user apps.
+/// The fixture shows a long page, and then a wide one that scrolls sideways.
 @main
 struct ScrollCaptureIntegration {
     @MainActor static var fixtureWindow: NSWindow?
@@ -24,7 +25,8 @@ struct ScrollCaptureIntegration {
             let scroll = NSScrollView(frame: CGRect(origin: .zero, size: selection.size))
             scroll.hasVerticalScroller = false
             scroll.verticalScrollElasticity = .none
-            scroll.documentView = Page(frame: CGRect(x: 0, y: 0, width: 480, height: 600))
+            scroll.horizontalScrollElasticity = .none
+            scroll.documentView = Page(isWide: CommandLine.arguments.count > 2)
             window.contentView = scroll
             fixtureWindow = window
             app.activate(ignoringOtherApps: true)
@@ -33,14 +35,14 @@ struct ScrollCaptureIntegration {
             try! Data().write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
         } else {
             Task { @MainActor in
-                do { try await check(); exit(0) }
+                do { try await check(sideways: false); try await check(sideways: true); exit(0) }
                 catch { print("FAIL live scroll capture: \(error)"); exit(1) }
             }
         }
         app.run()
     }
 
-    @MainActor static func check() async throws {
+    @MainActor static func check(sideways: Bool) async throws {
         guard CGPreflightScreenCaptureAccess(), ShortcutService.hasAccessibilityPermission else {
             throw NSError(domain: "ScrollCaptureCheck", code: 1, userInfo: [NSLocalizedDescriptionKey:
                 "Requires existing Screen Recording and Accessibility permissions; no permission changes were made."])
@@ -48,7 +50,7 @@ struct ScrollCaptureIntegration {
         let ready = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let fixture = Process()
         fixture.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
-        fixture.arguments = [ready.path]
+        fixture.arguments = [ready.path] + (sideways ? ["wide"] : [])
         let previousApp = NSWorkspace.shared.frontmostApplication
         let previousPointer = CGEvent(source: nil)?.location
         try fixture.run()
@@ -62,6 +64,8 @@ struct ScrollCaptureIntegration {
             if FileManager.default.fileExists(atPath: ready.path) { break }
             try await Task.sleep(for: .milliseconds(100))
         }
+        // Auto Scroll looks for the app below the selection only once, at the start.
+        for _ in 0..<50 where !isOnScreen(fixture) { try await Task.sleep(for: .milliseconds(100)) }
         try await Task.sleep(for: .milliseconds(300))
         setbuf(stdout, nil)
         let controller = ScrollCaptureController(captureRect: selection, screen: NSScreen.main!)
@@ -69,6 +73,8 @@ struct ScrollCaptureIntegration {
         var completed: NSImage?
         var finished = false
         controller.onSessionDone = { completed = $0; finished = true }
+        var status: String?
+        controller.onStatusMessage = { status = $0 }
         UserDefaults.standard.set(false, forKey: "scrollAutoScrollEnabled")
         UserDefaults.standard.set(1, forKey: "scrollAutoScrollSpeed")
         UserDefaults.standard.set(30_000, forKey: "scrollMaxHeight")
@@ -76,8 +82,23 @@ struct ScrollCaptureIntegration {
         guard controller.stripCount == 1, let first = controller.stitchedImage else {
             throw failure("Initial frame was not captured")
         }
+        let center = CGPoint(x: selection.midX, y: CGDisplayBounds(CGMainDisplayID()).height - selection.midY)
+        func scrollByHand(past count: Int) async throws {
+            let event = ScrollCaptureController.scrollEvent(step: 60, sideways: sideways)!
+            event.location = center
+            event.post(tap: .cghidEventTap)
+            for _ in 0..<50 where controller.stripCount <= count { try await Task.sleep(for: .milliseconds(100)) }
+        }
+        if sideways {
+            // Auto Scroll goes down until the first movement shows another direction.
+            CGWarpMouseCursorPosition(center)
+            try await scrollByHand(past: 1)
+            guard controller.isTurned, controller.stripCount == 2 else {
+                throw failure("Scrolling right must start a sideways capture; strips=\(controller.stripCount), pixels=\(controller.stitchedPixelSize)")
+            }
+        }
         controller.toggleAutoScroll()
-        guard controller.autoScrollActive else { throw failure("Auto Scroll did not start") }
+        guard controller.autoScrollActive else { throw failure("Auto Scroll did not start: \(status ?? "no message"), session is \(controller.isActive ? "active" : "over")") }
         var checkedPause = false
         for _ in 0..<600 {
             if finished { break }
@@ -92,15 +113,7 @@ struct ScrollCaptureIntegration {
                 guard !controller.autoScrollActive, controller.stripCount == pausedCount else {
                     throw failure("Pause must stop the auto-scroll cycle")
                 }
-                let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-                    wheel1: -60, wheel2: 0, wheel3: 0)!
-                event.location = CGPoint(x: selection.midX,
-                    y: CGDisplayBounds(CGMainDisplayID()).height - selection.midY)
-                event.post(tap: .cghidEventTap)
-                for _ in 0..<50 {
-                    if controller.stripCount > pausedCount { break }
-                    try await Task.sleep(for: .milliseconds(100))
-                }
+                try await scrollByHand(past: pausedCount)
                 guard controller.stripCount > pausedCount else {
                     throw failure("Manual scrolling after Pause did not capture the next strip; strips=\(pausedCount), pixels=\(controller.stitchedPixelSize), pointerInSelection=\(selection.contains(NSEvent.mouseLocation)), fixtureInFront=\(NSWorkspace.shared.frontmostApplication?.processIdentifier == fixture.processIdentifier)")
                 }
@@ -112,24 +125,25 @@ struct ScrollCaptureIntegration {
             throw failure("Auto Scroll did not finish at page end; strips=\(controller.stripCount)")
         }
         let scale = NSScreen.main!.backingScaleFactor
-        guard pixels.width == Int(480 * scale), pixels.height == Int(600 * scale) else {
-            throw failure("Expected full 480×600-point document, got \(pixels.width)×\(pixels.height) pixels, \(controller.stripCount) strips")
+        let page = Page.size(isWide: sideways)
+        guard pixels.width == Int(page.width * scale), pixels.height == Int(page.height * scale) else {
+            throw failure("Expected full \(page)-point document, got \(pixels.width)×\(pixels.height) pixels, \(controller.stripCount) strips")
         }
         let bitmap = NSBitmapImageRep(cgImage: pixels)
         let initial = NSBitmapImageRep(cgImage: first)
         let output = URL(fileURLWithPath: ".build/editor-snapshots")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        try bitmap.representation(using: .png, properties: [:])!.write(to: output.appendingPathComponent("scroll-live.png"))
-        let reds = (0..<20).map { row in
-            bitmap.colorAt(x: Int(10 * scale), y: Int((CGFloat(row * 30) + 10) * scale))!
+        try bitmap.representation(using: .png, properties: [:])!.write(to: output.appendingPathComponent(sideways ? "scroll-live-sideways.png" : "scroll-live.png"))
+        func red(_ row: Int, in bitmap: NSBitmapImageRep) -> CGFloat {
+            let start = Page.frame(of: row, isWide: sideways).origin
+            return bitmap.colorAt(x: Int((start.x + 10) * scale), y: Int((start.y + 10) * scale))!
                 .usingColorSpace(.sRGB)!.redComponent
         }
+        let reds = (0..<20).map { red($0, in: bitmap) }
         // Screen profiles alter absolute RGB values. Check the first viewport
         // against its captured pixels and all unique row colors by their order.
         for row in 0..<10 {
-            let original = initial.colorAt(x: Int(10 * scale), y: Int((CGFloat(row * 30) + 10) * scale))!
-                .usingColorSpace(.sRGB)!.redComponent
-            guard abs(reds[row] - original) < 0.015 else { throw failure("Initial row \(row) changed") }
+            guard abs(reds[row] - red(row, in: initial)) < 0.015 else { throw failure("Initial row \(row) changed") }
         }
         for row in 0..<20 {
             for other in 0..<row {
@@ -151,7 +165,12 @@ struct ScrollCaptureIntegration {
         startup.cancelSession()
         await start.value
         precondition(!startup.isActive)
-        print("PASS live auto/manual scroll, pause/resume, page-end completion, full-resolution ordered pixels, and startup cancellation")
+        print("PASS live \(sideways ? "sideways" : "downward") auto/manual scroll, pause/resume, page-end completion, full-resolution ordered pixels, and startup cancellation")
+    }
+
+    @MainActor static func isOnScreen(_ fixture: Process) -> Bool {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.contains { ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == fixture.processIdentifier }
     }
 
     static func failure(_ message: String) -> NSError {
@@ -159,16 +178,32 @@ struct ScrollCaptureIntegration {
     }
 }
 
+/// 20 rows, or 20 columns on the wide page.
 @MainActor private final class Page: NSView {
+    private let isWide: Bool
+
+    init(isWide: Bool) {
+        self.isWide = isWide
+        super.init(frame: CGRect(origin: .zero, size: Self.size(isWide: isWide)))
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
     override var isFlipped: Bool { true }
+    static func size(isWide: Bool) -> CGSize { isWide ? CGSize(width: 960, height: 300) : CGSize(width: 480, height: 600) }
     static func red(_ row: Int) -> CGFloat { CGFloat((row * 37 + 17) % 200 + 20) / 255 }
+    static func frame(of row: Int, isWide: Bool) -> CGRect {
+        isWide ? CGRect(x: row * 48, y: 0, width: 48, height: 300) : CGRect(x: 0, y: row * 30, width: 480, height: 30)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         for row in 0..<20 {
             NSColor(srgbRed: Self.red(row), green: 0.2, blue: 0.3, alpha: 1).setFill()
-            NSRect(x: 0, y: row * 30, width: 480, height: 30).fill()
-            ("Row \(row + 1) — scroll capture regression" as NSString).draw(
-                at: NSPoint(x: 35, y: row * 30 + 6),
-                withAttributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.white])
+            let frame = Self.frame(of: row, isWide: isWide)
+            frame.fill()
+            let (text, place) = isWide ? ("\(row + 1)", NSPoint(x: frame.minX + 14, y: CGFloat(40 + row * 53 % 220)))
+                : ("Row \(row + 1) — scroll capture regression", NSPoint(x: 35, y: frame.minY + 6))
+            (text as NSString).draw(at: place, withAttributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.white])
         }
     }
 }

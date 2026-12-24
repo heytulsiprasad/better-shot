@@ -10,6 +10,7 @@ struct BetterShotApp: App {
             AfterCaptureActions.keepEarlierBehavior()
             let isNewInstall = OnboardingState.prepareForLaunch()
             AfterCaptureActions.prepareForLaunch(isNewInstall: isNewInstall)
+            AppPreferences.storeHistoryLimit()
             ReleaseNotes.prepareForLaunch(current: ReleaseNotesWindowController.currentVersion)
         }
     }

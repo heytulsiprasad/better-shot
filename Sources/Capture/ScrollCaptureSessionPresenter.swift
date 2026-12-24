@@ -70,10 +70,9 @@ final class ScrollCaptureSessionPresenter {
         controller.onStatusMessage = { message in model.statusMessage = message }
         let preview = ScrollCapturePreviewPanel(captureRect: rect, screen: screen)
         previewPanel = preview
-        controller.onPreviewUpdated = { [weak preview] image in
-            preview?.updatePreview(image: image)
+        controller.onPreviewUpdated = { [weak preview, weak controller] image in
+            preview?.updatePreview(image: image, sideways: controller?.isTurned == true)
         }
-        preview?.orderFrontRegardless()
         present(model: model, rect: rect, on: screen)
         controller.captureBelowWindowID = CGWindowID(outline.windowNumber)
         if ShortcutService.hasAccessibilityPermission { installMouseMoveSuppression() }
