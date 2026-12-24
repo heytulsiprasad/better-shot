@@ -122,6 +122,10 @@ a PR unless explicitly requested.
   image previews are the default; an optional low-resolution preview must never
   become the source for saving, copying, or export. Keep screenshot framing aligned
   to integer pixels and preserve lossless PNG behavior.
+- Options that change only the delivered picture (1x size, sRGB, border) belong in
+  `CaptureFinish`, which the card and every editor export go through. Write pictures
+  with `ImageFileWriter`, offer only `ExportFormat.available`, and keep TIFF data
+  beside the file on the clipboard.
 - All screenshot modes stage privately. Copy never exports to the configured
   folder; Edit, Pin, Share, and drag-out retain working files internally. Only
   explicit Save/Export, capture-and-save, or enabled automatic saving of normal
@@ -166,6 +170,8 @@ a PR unless explicitly requested.
 - General > Default Look supplies background, padding, corner radius, and shadow
   for new images and videos. Do not add a separate video background default or
   let project edits overwrite General's defaults. Saved projects retain their look.
+  Settings > Capture > Window can give window captures another background; it is
+  stored with the capture and stays editable, never baked into the source.
 - Preserve raw captures, annotations, source movies, masks, crop, undo/redo, and
   saved share links. Use existing history/project resolvers and atomic writes.
 
