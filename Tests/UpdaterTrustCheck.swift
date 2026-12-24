@@ -45,6 +45,14 @@ enum UpdaterTrustCheck {
             precondition(satisfies(systemApp, "anchor apple"), "plumbing check: the same API must be able to say yes, or the rejection above proves nothing")
         }
 
+        // A real Developer ID app proves the lookup and the accepting side, where one is installed.
+        precondition(AppUpdater.teamID(of: systemApp) == nil && AppUpdater.teamID(of: Bundle.main.bundleURL) == nil, "Neither has a team")
+        let chrome = URL(fileURLWithPath: "/Applications/Google Chrome.app")
+        if FileManager.default.fileExists(atPath: chrome.path) {
+            precondition(AppUpdater.teamID(of: chrome) == "EQHXZ8M8AV", "The signing team must be read from the app")
+            precondition(AppUpdater.signatureRejection(for: chrome, team: "EQHXZ8M8AV") == nil, "The same team's app must be accepted")
+        }
+
         print("UpdaterTrustCheck: release URLs pinned to this repo, and only this team's signature installs")
     }
 
