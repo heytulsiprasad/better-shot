@@ -7,6 +7,8 @@
 //   ui drag x1 y1 x2 y2 [mods] [ms to wait before letting go]
 //   ui scroll dx dy [mods] [events]           pixel scrolling, negative dy scrolls down
 //   ui windows [owner]                        on-screen windows: number level x y w h owner | title
+//   ui wait <owner> <min w> <min h> [ms]      waits for a window of at least that size, prints the milliseconds; fails after 10 s
+//   ui gone <owner> <min w> <min h> [ms]      waits until no window of that size is left
 //   ui ax tree <app name> [depth]             accessibility tree with roles, names, frames
 //   ui ax press <app name> <name>             presses the first element with that title, description, or help text
 //   ui ax center <app name> <name>            x y of that element, for click, drag, or move
@@ -84,6 +86,14 @@ func find(_ name: String, in root: AXUIElement) -> AXUIElement? {
     return nil
 }
 
+func windows(_ owner: String?) -> [(info: [String: Any], bounds: CGRect)] {
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    return list.compactMap { window in
+        guard owner == nil || (window[kCGWindowOwnerName as String] as? String)?.lowercased() == owner!.lowercased() else { return nil }
+        return (window, CGRect(dictionaryRepresentation: window[kCGWindowBounds as String] as! CFDictionary) ?? .zero)
+    }
+}
+
 switch args.count > 1 ? args[1] : "" {
 case "size":
     let screen = NSScreen.main!
@@ -130,14 +140,17 @@ case "scroll":
              flags(4), wait: 20_000)
     }
 case "windows":
-    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-    for window in list {
-        let owner = window[kCGWindowOwnerName as String] as? String ?? ""
-        guard args.count < 3 || owner.lowercased() == args[2].lowercased() else { continue }
-        let bounds = CGRect(dictionaryRepresentation: window[kCGWindowBounds as String] as! CFDictionary) ?? .zero
+    for (window, bounds) in windows(args.count > 2 ? args[2] : nil) {
         print(window[kCGWindowNumber as String] ?? 0, window[kCGWindowLayer as String] ?? 0, Int(bounds.minX), Int(bounds.minY), Int(bounds.width), Int(bounds.height),
-              owner, "|", window[kCGWindowName as String] as? String ?? "")
+              window[kCGWindowOwnerName as String] as? String ?? "", "|", window[kCGWindowName as String] as? String ?? "")
     }
+case "wait", "gone":
+    let start = Date(), limit = args.count > 5 ? Double(args[5])! : 10_000
+    while windows(args[2]).contains(where: { $0.bounds.width >= number(3) && $0.bounds.height >= number(4) }) != (args[1] == "wait") {
+        if -start.timeIntervalSinceNow * 1_000 > limit { print("not within \(Int(limit))"); exit(6) }
+        usleep(15_000)
+    }
+    print(Int(-start.timeIntervalSinceNow * 1_000))
 case "ax":
     let app = application(args[3])
     switch args[2] {
