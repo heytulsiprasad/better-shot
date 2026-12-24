@@ -191,7 +191,7 @@ final class RecordingStudioModel {
     /// Upload identity while sharing, so the UI can read the uploader's
     /// live progress and the history card mirrors the state.
     private(set) var shareItemID: UUID?
-    private var lastShareOptions: CloudUploadOptions?
+    private(set) var lastShareOptions: CloudUploadOptions?
 
     /// Format the audio-only export writes. Persisted so the round trip
     /// through an external tool keeps whatever that tool accepts.
@@ -2711,7 +2711,7 @@ final class RecordingStudioModel {
                     fileURL: uploadURL,
                     named: session.map(RecordingDeliverable.name(for:))
                         ?? uploadURL.deletingPathExtension().lastPathComponent,
-                    title: options.trimmedTitleOrNil
+                    options: options
                 )
 
                 NSPasteboard.general.clearContents()

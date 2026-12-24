@@ -390,7 +390,7 @@ struct RecordingStudioContent: View {
             return .working(stage: .uploading, progress: (progress ?? 0) > 0 ? progress : nil)
         case .finished(let link):
             guard let url = URL(string: link) else { return nil }
-            return .linkReady(url: url)
+            return .linkReady(url: url, password: model.lastShareOptions?.password)
         case .failed(let message):
             return .failed(headline: "Share failed", message: message, canRetry: model.canRetryShare)
         case .idle:
