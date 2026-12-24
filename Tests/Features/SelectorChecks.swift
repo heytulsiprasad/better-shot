@@ -17,7 +17,7 @@ func checkSelector(image: CGImage, source: URL, directory: URL) async throws {
     checkSelectorSizeBar()
     checkSelectorMagnifier()
     try checkSidewaysPreview(page: page)
-    checkSidewaysScrollEvent()
+    checkScrollEvents()
     try await checkScrollDirections(page: page)
     precondition(failures == 0, "\(failures) checks of the selector or scrolling capture failed")
     print("PASS region selector keys, size fields, ratio, snapping, and magnifier")
@@ -187,6 +187,9 @@ private func checkSelectorSizeBar() {
     expect(bar.widthField.stringValue == "\(Int(200 * scale))" && bar.heightField.stringValue == "\(Int(100 * scale))",
         "The fields must show pixels")
     expect(!bar.frame.intersects(drawn) && rig.view.bounds.contains(bar.frame))
+    bar.layoutSubtreeIfNeeded()
+    let content = bar.subviews.first { $0 is NSStackView }!.frame
+    expect(bar.bounds.insetBy(dx: 12, dy: 8).insetBy(dx: -0.5, dy: -0.5).contains(content), "The controls need a margin, \(content) in \(bar.bounds)")
 
     rig.key(Key.tab)
     expect(bar.widthField.currentEditor() != nil, "Tab must reach the width field")
@@ -290,9 +293,9 @@ private func snapshotSelector(over page: CGImage) throws {
         let magnified = SelectorRig(scheme: scheme)
         magnified.view.picture = backdrop
         magnified.mouse(.leftMouseDown, 150, 480)
-        magnified.mouse(.leftMouseDragged, 420, 330)
+        magnified.mouse(.leftMouseDragged, 402, 398) // On the red letters of a cell.
         try save([(backdrop, frame), (rendered(magnified.view), frame)], size: frame.size, as: "selector-magnifier-\(name)")
-        magnified.mouse(.leftMouseDragged, 890, 8)
+        magnified.mouse(.leftMouseDragged, 890, 39)
         try save([(backdrop, frame), (rendered(magnified.view), frame)], size: frame.size, as: "selector-magnifier-corner-\(name)")
         AppPreferences.resetRegionSelector()
 
@@ -381,22 +384,13 @@ private func checkScrollDirections(page: CGImage) async throws {
     }
 }
 
-/// Auto Scroll posts this event, so a native scroll view must go right with it.
+/// Auto Scroll posts these events. `ScrollCaptureIntegration` shows that a real page follows them.
 @MainActor
-private func checkSidewaysScrollEvent() {
-    let scroll = NSScrollView(frame: CGRect(x: 0, y: 0, width: 200, height: 100))
-    scroll.documentView = NSView(frame: CGRect(x: 0, y: 0, width: 800, height: 100))
-    let window = NSWindow(contentRect: scroll.frame, styleMask: .borderless, backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    window.contentView = scroll
-    let event = NSEvent(cgEvent: ScrollCaptureController.scrollEvent(step: 40, sideways: true)!)!
-    expect(event.scrollingDeltaX == -40 && event.scrollingDeltaY == 0 && event.hasPreciseScrollingDeltas)
-    scroll.scrollWheel(with: event)
-    let limit = Date().addingTimeInterval(2)
-    while scroll.contentView.bounds.minX == 0, Date() < limit { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
-    expect(scroll.contentView.bounds.minX > 0, "Auto Scroll must go to the right in a sideways capture")
-    let down = NSEvent(cgEvent: ScrollCaptureController.scrollEvent(step: 40, sideways: false)!)!
-    expect(down.scrollingDeltaX == 0 && down.scrollingDeltaY == -40)
+private func checkScrollEvents() {
+    for sideways in [true, false] {
+        let event = NSEvent(cgEvent: ScrollCaptureController.scrollEvent(step: 40, sideways: sideways)!)!
+        expect(event.scrollingDeltaX == (sideways ? -40 : 0) && event.scrollingDeltaY == (sideways ? 0 : -40) && event.hasPreciseScrollingDeltas)
+    }
 }
 
 @MainActor
@@ -442,6 +436,237 @@ private func checkSidewaysPreview(page: CGImage) throws {
         func local(_ frame: CGRect) -> CGRect { frame.offsetBy(dx: -visible.minX, dy: -visible.minY) }
         try save([(content, local(area)), (rendered(controls), local(controlsFrame)), (rendered(panel.contentView!), local(panel.frame))],
             size: visible.size, as: "scroll-sideways-session-\(scheme == .light ? "light" : "dark")")
+    }
+}
+
+// MARK: - On the real screen
+
+/// The selector as a person gets it: over real windows, with real mouse and key events, photographed by the system.
+/// `BETTERSHOT_CHECK_SELECTOR=1` runs only this. It takes over the pointer and needs Screen Recording and Accessibility permissions.
+@MainActor
+func checkLiveSelector() async throws {
+    precondition(CGPreflightScreenCaptureAccess() && ShortcutService.hasAccessibilityPermission,
+        "Requires existing Screen Recording and Accessibility permissions; no permission changes were made.")
+    NSApplication.shared.setActivationPolicy(.regular)
+    let pointer = CGEvent(source: nil)?.location
+    defer { if let pointer { CGWarpMouseCursorPosition(pointer) } }
+    let live = LiveSelector()
+    defer { live.table.close() }
+
+    var view = await live.open()
+    let picture = await found { view.picture }
+    if let picture {
+        let frame = RegionGeometry.localRect(global: live.table.frame, screenFrame: live.screen.frame)
+        let density = CGFloat(picture.width) / live.screen.frame.width
+        let header = NSBitmapImageRep(cgImage: picture).colorAt(x: Int((frame.minX + 4) * density), y: Int((live.screen.frame.height - frame.maxY + 4) * density))!
+        expect(header.blueComponent > 0.85, "The magnifier must see the screen without the dimmed selector, got \(header)")
+        expect(density == live.screen.backingScaleFactor, "The magnifier must see every pixel of the display")
+    } else {
+        expect(false, "The picture for the magnifier must arrive")
+    }
+    await live.mouse(.mouseMoved, 402, 398)
+    await live.key(55, down: true, .maskCommand)
+    try await live.photograph("selector-live-magnifier")
+    await live.key(55, down: false)
+    let before = NSEvent.mouseLocation
+    await live.press(Key.right, .maskShift)
+    let after = NSEvent.mouseLocation
+    expect(abs(after.x - before.x - 10) <= 1 && abs(after.y - before.y) <= 1, "An arrow key must move the pointer from \(before), it is at \(after)")
+
+    await live.mouse(.mouseMoved, 150, 480)
+    await live.mouse(.leftMouseDown, 150, 480)
+    await live.drag(from: CGPoint(x: 150, y: 480), to: CGPoint(x: 420, y: 330))
+    await live.key(Key.space, down: true)
+    await live.drag(from: CGPoint(x: 420, y: 330), to: CGPoint(x: 470, y: 300))
+    try await live.photograph("selector-live-space")
+    await live.key(Key.space, down: false)
+    await live.drag(from: CGPoint(x: 470, y: 300), to: CGPoint(x: 500, y: 280))
+    await live.mouse(.leftMouseUp, 500, 280)
+    expect(live.area == CGRect(x: 200, y: 280, width: 300, height: 170), "Space must move the area and then let it grow, got \(String(describing: live.area))")
+
+    let bar = await found { view.subviews.compactMap { $0 as? RegionSizeBar }.first { !$0.isHidden } }
+    guard let bar else { preconditionFailure("A drawn area must bring the size bar up") }
+    try await live.photograph("selector-live-size-bar")
+    await live.click(bar.ratioButton)
+    let opened = await found { view.window!.level.rawValue < NSWindow.Level.popUpMenu.rawValue ? true : nil }
+    expect(opened == true, "A click must open the ratio menu")
+    try await live.photograph("selector-live-ratio-menu")
+    for _ in 1...4 { await live.press(Key.down) }
+    await live.press(Key.enter)
+    _ = await found { AppPreferences.regionRatio }
+    expect(AppPreferences.regionRatio?.text == "16:9", "The menu must hear the keyboard, got \(AppPreferences.regionRatio?.text ?? "nothing")")
+    expect(live.area == CGRect(x: 200, y: 281, width: 300, height: 169) && live.outcome == nil, "Got \(String(describing: live.area))")
+    expect(view.window!.level.rawValue == Int(CGWindowLevelForKey(.maximumWindow)) && view.window!.isKeyWindow)
+
+    await live.press(Key.tab)
+    await live.type("\(Int(400 * live.screen.backingScaleFactor))")
+    try await live.photograph("selector-live-typing")
+    await live.press(Key.enter)
+    expect(live.area == CGRect(x: 200, y: 225, width: 400, height: 225) && live.outcome == nil, "A typed width must keep the ratio, got \(String(describing: live.area))")
+    await live.press(Key.right)
+    await live.press(Key.up, .maskShift)
+    expect(live.area == CGRect(x: 201, y: 235, width: 400, height: 225), "Arrow keys must move the area, got \(String(describing: live.area))")
+    let chosen = RegionGeometry.globalRect(local: view.selection!, screenFrame: live.screen.frame)
+    await live.press(Key.enter)
+    _ = await found { live.outcome }
+    if case .region(let region)? = live.outcome {
+        expect(region.pointsRect == RegionGeometry.pointsRect(global: chosen, primaryHeight: CGDisplayBounds(CGMainDisplayID()).height))
+    } else {
+        expect(false, "Return must capture the area")
+    }
+
+    // The second time: on a frozen screen, dark, with the magnifier always on, and snapping to a window of another program.
+    let other = CGRect(x: 330, y: 230, width: 320, height: 210)
+    let program = try await live.showWindowOfAnotherProgram(at: other)
+    defer { program.terminate() }
+    NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
+    AppPreferences.regionRatio = nil
+    UserDefaults.standard.set(RegionMagnifier.always.rawValue, forKey: AppPreferences.regionMagnifierKey)
+    UserDefaults.standard.set(true, forKey: AppPreferences.snapRegionToWindowsKey)
+    view = await live.open(frozenFrames: try await FrozenScreenCapture.capture())
+    expect(view.picture != nil, "The magnifier must see the frozen screen at once")
+    expect(live.area == CGRect(x: 201, y: 235, width: 400, height: 225), "The last area must open selected, got \(String(describing: live.area))")
+    let (from, to) = (CGPoint(x: other.minX + 4, y: other.maxY - 4), CGPoint(x: other.maxX - 3, y: other.minY + 3))
+    await live.mouse(.mouseMoved, from.x, from.y)
+    await live.mouse(.leftMouseDown, from.x, from.y)
+    await live.drag(from: from, to: to)
+    await live.mouse(.leftMouseUp, to.x, to.y)
+    expect(live.area == other, "The area must snap to the other window, got \(String(describing: live.area))")
+    try await live.photograph("selector-live-snapped")
+    await live.press(Key.escape)
+    _ = await found { live.outcome }
+    if case .cancelled? = live.outcome {} else { expect(false, "Escape must cancel") }
+    precondition(failures == 0, "\(failures) checks of the live selector failed")
+    print("PASS live region selector: magnifier picture, keys, size bar, ratio menu, frozen screen, and snapping")
+}
+
+/// Waits until there is a value. nil after some seconds.
+@MainActor
+private func found<Value>(_ value: () -> Value?) async -> Value? {
+    let limit = Date().addingTimeInterval(5)
+    while Date() < limit {
+        if let value = value() { return value }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return nil
+}
+
+/// Everything happens over one window with the table, so the pictures show nothing else.
+/// All points are measured from its lower left corner.
+@MainActor
+private final class LiveSelector {
+    let screen = NSScreen.main!
+    let table: NSWindow
+    private(set) var outcome: RegionSelectionOutcome?
+    private let source = CGEventSource(stateID: .hidSystemState)
+
+    init() {
+        let size = SelectorRig.size
+        let corner = NSScreen.main!.visibleFrame.origin
+        table = NSWindow(contentRect: CGRect(x: corner.x + 60, y: corner.y + 60, width: size.width, height: size.height),
+            styleMask: .borderless, backing: .buffered, defer: false)
+        table.isReleasedWhenClosed = false
+        table.contentView = NSImageView(image: NSImage(cgImage: widePage().cropping(to: CGRect(origin: .zero, size: size))!, size: size))
+        table.orderFrontRegardless()
+    }
+
+    private var view: SelectionView? {
+        NSApplication.shared.windows.filter(\.isVisible).compactMap { window in
+            window.contentView as? SelectionView ?? window.contentView?.subviews.compactMap { $0 as? SelectionView }.first
+        }.first { $0.screen == screen }
+    }
+
+    var area: CGRect? {
+        view?.selection.map { RegionGeometry.localRect(global: RegionGeometry.globalRect(local: $0, screenFrame: screen.frame), screenFrame: table.frame) }
+    }
+
+    func open(frozenFrames: [CGDirectDisplayID: FrozenScreenFrame] = [:]) async -> SelectionView {
+        outcome = nil
+        Task { outcome = await RegionSelectionOverlay().selectRegion(frozenFrames: frozenFrames) }
+        guard let view = await found({ self.view }) else { preconditionFailure("The selector must open") }
+        // The app needs a moment to come to the front, and keys go to the app in front.
+        _ = await found { view.window!.isKeyWindow && NSApplication.shared.isActive ? true : nil }
+        return view
+    }
+
+    private func post(_ event: CGEvent?, _ flags: CGEventFlags = []) async {
+        event?.flags = flags
+        event?.post(tap: .cghidEventTap)
+        try? await Task.sleep(for: .milliseconds(40))
+    }
+
+    func mouse(_ type: CGEventType, _ x: CGFloat, _ y: CGFloat) async {
+        let point = CGPoint(x: table.frame.minX + x, y: CGDisplayBounds(CGMainDisplayID()).height - table.frame.minY - y)
+        await post(CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left))
+    }
+
+    func drag(from start: CGPoint, to end: CGPoint) async {
+        for step in 1...10 {
+            let part = CGFloat(step) / 10
+            await mouse(.leftMouseDragged, start.x + (end.x - start.x) * part, start.y + (end.y - start.y) * part)
+        }
+    }
+
+    func click(_ control: NSView) async {
+        let frame = control.window!.convertToScreen(control.convert(control.bounds, to: nil))
+        for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+            await mouse(type, frame.midX - table.frame.minX, frame.midY - table.frame.minY)
+        }
+    }
+
+    func key(_ code: UInt16, down: Bool, _ flags: CGEventFlags = []) async {
+        await post(CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down), flags)
+    }
+
+    func press(_ code: UInt16, _ flags: CGEventFlags = []) async {
+        await key(code, down: true, flags)
+        await key(code, down: false, flags)
+    }
+
+    func type(_ text: String) async {
+        for unit in text.utf16 {
+            for down in [true, false] {
+                let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down)
+                event?.keyboardSetUnicodeString(stringLength: 1, unicodeString: [unit])
+                await post(event)
+            }
+        }
+    }
+
+    func photograph(_ name: String) async throws {
+        try? await Task.sleep(for: .milliseconds(200))
+        let frame = RegionGeometry.pointsRect(global: table.frame, primaryHeight: CGDisplayBounds(CGMainDisplayID()).height)
+        let camera = Process()
+        camera.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        camera.arguments = ["-x", "-C", "-R", RegionGeometry.screencaptureArgument(frame), try snapshotURL(name).path]
+        try camera.run()
+        while camera.isRunning { try await Task.sleep(for: .milliseconds(20)) }
+    }
+
+    /// The selector does not snap to windows of its own program, so a script shows one.
+    func showWindowOfAnotherProgram(at area: CGRect) async throws -> Process {
+        let frame = area.offsetBy(dx: table.frame.minX, dy: table.frame.minY)
+        let program = Process()
+        program.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        program.arguments = ["-l", "JavaScript", "-e", """
+            ObjC.import('Cocoa');
+            const app = $.NSApplication.sharedApplication;
+            app.setActivationPolicy(1);
+            const frame = $.NSMakeRect(\(frame.minX), \(frame.minY), \(frame.width), \(frame.height));
+            const window = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer(frame, 0, 2, false);
+            window.backgroundColor = $.NSColor.systemTealColor;
+            window.orderFrontRegardless;
+            app.performSelectorWithObjectAfterDelay('terminate:', null, 20);
+            app.run;
+            """]
+        try program.run()
+        let isUp = await found {
+            (CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]])?
+                .contains { ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == program.processIdentifier }
+                == true ? true : nil
+        }
+        expect(isUp == true, "The other program must show its window")
+        return program
     }
 }
 
