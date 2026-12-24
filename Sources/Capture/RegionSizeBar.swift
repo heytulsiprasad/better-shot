@@ -50,7 +50,6 @@ final class RegionSizeBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
         let content = NSStackView(views: [controls, hintLabel])
         content.orientation = .vertical
         content.spacing = 6
-        content.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
         content.translatesAutoresizingMaskIntoConstraints = false
 
         let surface = NSHostingView(rootView: Color.clear.glassSurface(cornerRadius: 12, depth: .raised))
@@ -59,10 +58,10 @@ final class RegionSizeBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
         addSubview(surface)
         addSubview(content)
         NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: trailingAnchor),
-            content.topAnchor.constraint(equalTo: topAnchor),
-            content.bottomAnchor.constraint(equalTo: bottomAnchor),
+            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            content.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            content.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            content.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
         ])
 
         widthField.delegate = self

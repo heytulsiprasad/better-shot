@@ -37,7 +37,7 @@ struct RegionLoupe {
 
     func draw(in frame: CGRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        NSColor.black.withAlphaComponent(0.75).setFill()
+        NSColor.black.withAlphaComponent(0.9).setFill()
         NSBezierPath(roundedRect: frame, xRadius: 8, yRadius: 8).fill()
 
         let side = CGFloat(Self.count) * Self.cell
