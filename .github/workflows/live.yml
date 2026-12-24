@@ -1,0 +1,38 @@
+name: Live proof
+on:
+  push:
+    branches: ["proof/pr1-live"]
+permissions:
+  contents: read
+jobs:
+  live:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: base, ref: 0e005e9ce4bcf0c35f6672367e659039bbb85f90 }
+          - { label: head, ref: sync/upstream-0.5.9 }
+    name: ${{ matrix.label }}
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}", path: src, fetch-depth: 0 }
+      - run: git -C src log -1 --format='%H %s'
+      - name: Install XcodeGen
+        run: |
+          curl -fsSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.45.4/xcodegen.zip
+          echo "090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef  /tmp/xcodegen.zip" | shasum -a 256 -c
+          unzip -q /tmp/xcodegen.zip -d /tmp && echo /tmp/xcodegen/bin >> "$GITHUB_PATH"
+      - name: Build
+        working-directory: src
+        run: |
+          set -o pipefail
+          make generate
+          xcodebuild -quiet -project BetterShot.xcodeproj -scheme BetterShot -configuration Debug -derivedDataPath ../dd \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= COMPILER_INDEX_STORE_ENABLE=NO build
+      - run: bash proof/live.sh ${{ matrix.label }} "$PWD/dd/Build/Products/Debug/BetterShot.app"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "live-${{ matrix.label }}", path: evidence, retention-days: 5 }
