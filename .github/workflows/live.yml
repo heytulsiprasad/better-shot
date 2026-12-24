@@ -22,6 +22,14 @@ jobs:
       - run: git -C src log -1 --format='%H %s'
       - run: echo "tree=$(git -C src rev-parse HEAD^{tree})" >> "$GITHUB_OUTPUT"
         id: src
+      # The way back: after this branch the stock 0.5.9 build opens the same library.
+      - run: echo "tree=$(git -C src rev-parse 0e005e9ce4bcf0c35f6672367e659039bbb85f90^{tree})" >> "$GITHUB_OUTPUT"
+        id: stock
+      - uses: actions/cache/restore@v4
+        if: matrix.label == 'head'
+        with: { path: dd/Build/Products/Debug/BetterShot.app, key: "app-${{ steps.stock.outputs.tree }}", fail-on-cache-miss: true }
+      - run: mkdir stock && mv dd/Build/Products/Debug/BetterShot.app stock/
+        if: matrix.label == 'head'
       - id: app
         uses: actions/cache@v4
         with: { path: dd/Build/Products/Debug/BetterShot.app, key: "app-${{ steps.src.outputs.tree }}" }
@@ -39,7 +47,7 @@ jobs:
           make generate
           xcodebuild -quiet -project BetterShot.xcodeproj -scheme BetterShot -configuration Debug -derivedDataPath ../dd \
             CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= COMPILER_INDEX_STORE_ENABLE=NO build
-      - run: bash proof/live.sh ${{ matrix.label }} "$PWD/dd/Build/Products/Debug/BetterShot.app"
+      - run: bash proof/live.sh ${{ matrix.label }} "$PWD/dd/Build/Products/Debug/BetterShot.app" ${{ matrix.label == 'head' && '"$PWD/stock/BetterShot.app"' || '' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "live-${{ matrix.label }}", path: evidence, retention-days: 5 }
