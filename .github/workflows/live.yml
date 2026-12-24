@@ -2,6 +2,7 @@ name: Live proof
 on:
   push:
     branches: ["proof/pr1-live"]
+    paths: ["proof/live.sh"]
 permissions:
   contents: read
 jobs:
