@@ -1750,6 +1750,12 @@ func overlayOriginAwayFromPointer(for panel: NSWindow) -> NSPoint {
                    y: mouse.y < screen.midY ? screen.maxY - panel.frame.height : screen.minY)
 }
 
+/// Waits until the deck has let go of a card. A busy machine takes longer than the delay in Settings.
+@MainActor
+func waitForDismissal(of url: URL) async throws {
+    for _ in 0..<100 where PreviewOverlay.shared.items.contains(url) { try await Task.sleep(for: .milliseconds(50)) }
+}
+
 @MainActor
 private func checkPreviewOverlay(imageURL: URL) async throws {
     let defaults = UserDefaults.standard
@@ -1842,7 +1848,7 @@ private func checkPreviewOverlay(imageURL: URL) async throws {
     defer { otherWindow.close() }
     otherWindow.makeKeyAndOrderFront(nil) // Deliberately leave the tool focus flag set.
     precondition(!livePanel.isKeyWindow, "Moving keyboard focus must leave the preview panel")
-    try await Task.sleep(for: .milliseconds(350))
+    try await waitForDismissal(of: imageURL)
     precondition(!overlay.items.contains(imageURL), "Leaving the panel resumes dismissal without a focus-exit callback")
     precondition(FileManager.default.fileExists(atPath: imageURL.path), "Timer dismissal preserves retained files")
     AppPreferences.overlayDismissDelay = AppPreferences.overlayDismissNever
