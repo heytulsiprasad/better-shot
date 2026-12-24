@@ -83,6 +83,7 @@ struct ExportIntegration {
         if ProcessInfo.processInfo.environment["BETTERSHOT_CHECK_VIDEO_EXPORTS"] == "1" {
             let movie = directory.appendingPathComponent("source.mov")
             try await makeMovie(at: movie, image: image)
+            try FileManager.default.createDirectory(atPath: ".build/editor-snapshots", withIntermediateDirectories: true)
             try checkFrameReuse(image: image)
             try await checkVideoExports(movie: movie, directory: directory)
             return
@@ -1313,7 +1314,7 @@ private func checkScreenshotCopyAndSave(source: URL, directory: URL) async throw
         let privateCapture = try await capture()
         let panel = NSApp.windows.first { $0.identifier?.rawValue == "BetterShot.CaptureOverlay" && $0.isVisible }!
         panel.setFrameOrigin(overlayOriginAwayFromPointer(for: panel))
-        try await Task.sleep(for: .milliseconds(250))
+        if keep { try await Task.sleep(for: .milliseconds(250)) } else { try await waitForDismissal(of: privateCapture) }
         precondition(PreviewOverlay.shared.items.contains(privateCapture) == keep,
                      "Only staged captures with Keep enabled bypass Hide After")
         precondition(FileManager.default.fileExists(atPath: privateCapture.path))
@@ -1329,7 +1330,7 @@ private func checkScreenshotCopyAndSave(source: URL, directory: URL) async throw
         // Keep the native panel visible, with the live pointer outside it.
         let panel = NSApp.windows.first { $0.identifier?.rawValue == "BetterShot.CaptureOverlay" && $0.isVisible }!
         panel.setFrameOrigin(overlayOriginAwayFromPointer(for: panel))
-        try await Task.sleep(for: .milliseconds(250))
+        try await waitForDismissal(of: automaticallySaved)
         precondition(!PreviewOverlay.shared.items.contains(automaticallySaved),
                      "Saved previews must follow Hide After even when Keep is enabled")
         precondition(FileManager.default.fileExists(atPath: automaticallySaved.path),

@@ -160,6 +160,8 @@ private enum HistoryFilter: String, CaseIterable, Identifiable {
 
 struct CaptureHistoryView: View {
     let overlay: CaptureHistoryOverlay
+    /// What a Mac's delete key sends. SwiftUI's `.delete` is U+0008, which no Mac key produces.
+    private static let deleteKey = KeyEquivalent("\u{7F}")
 
     @State private var filter = HistoryFilter.all
     @State private var selection: UUID?
@@ -208,9 +210,9 @@ struct CaptureHistoryView: View {
                             scroller.scrollTo(records[index].id)
                             return .handled
                         }
-                        .onKeyPress(keys: [.return, .space, .delete], phases: .down) { press in
+                        .onKeyPress(keys: [.return, .space, Self.deleteKey], phases: .down) { press in
                             guard let record = records.first(where: { $0.id == selection }) else { return .ignored }
-                            if press.key == .delete { overlay.moveToTrash(record) } else { overlay.openInEditor(record) }
+                            if press.key == Self.deleteKey { overlay.moveToTrash(record) } else { overlay.openInEditor(record) }
                             return .handled
                         }
                     }
