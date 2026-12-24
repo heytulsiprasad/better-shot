@@ -40,6 +40,7 @@ struct ExportIntegration {
             try checkCaptureControlsUI()
             return
         }
+        if ProcessInfo.processInfo.environment["BETTERSHOT_CHECK_SELECTOR"] == "1" { return try await checkLiveSelector() }
         let succeeded = try ScreenCapture.validateCommandResult(status: 0, diagnostic: "")
         let cancelled = try ScreenCapture.validateCommandResult(status: 1, diagnostic: "\n")
         precondition(succeeded && !cancelled)

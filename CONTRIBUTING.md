@@ -160,6 +160,14 @@ Every join redraws the overlap below the pinned header from the newer frame, and
 Stop's final frame refreshes the page end even without further scrolling, so
 content that fades in on scroll is captured settled. The live preview is
 downscaled off the main actor.
+There is one stitcher, and it only grows downwards. When the first clear movement
+goes sideways, `ScrollCaptureController.turned` swaps the rows and columns of every
+frame: pinned columns become the header, a scroll bar at the bottom comes to the
+right edge, and Stop turns the image back. `ScrollFrameAnalyzer.isShifted` must
+confirm a sideways move in the pixels, because registration also answers for frames
+that share nothing. A sideways capture grows to the right, shows its preview as a
+strip above or below the area, and lets Auto Scroll go on that way; before any
+movement Auto Scroll goes down. `frameSource` feeds the checks a synthetic page.
 `ScrollFrameAnalyzer` compares native pixel strides and channel layouts; never
 assume captured rows are packed. Auto Scroll posts continuous pixel-unit scroll
 events sized to the area, which mouse utilities such as Mac Mouse Fix pass
@@ -193,6 +201,18 @@ in Settings > Capture > Region, chooses immediate capture on release or adjustme
 before confirmation in BetterShot's selector, which preserves the remembered
 rectangle on both paths. Native selection always captures on release, so the
 control is disabled there.
+`RegionDrag` holds all rules for a drag in BetterShot's selector (handles, Space, ⇧,
+⌥, ratio, and `RegionSnapping`) without AppKit, and `Tests/RegionDragCheck.swift`
+covers them. A key that goes down or up starts a new leg from the area on screen, so
+nothing jumps. A pointer moved by a program reports no mouse movement, so
+`SelectionView` follows its own arrow keys. `RegionSizeBar` lowers the selector's
+window while its ratio menu is open, because menus open below the selector's level.
+`RegionLoupe` reads the frozen frame, or one ScreenCaptureKit picture per display
+that `RegionPictures` takes after the selector is up and without its windows; the
+selector must never wait for it. Window frames for snapping are read once, when the
+selector opens. The preferences are in `AppPreferences+Selector.swift`, and
+`Tests/Features/SelectorChecks.swift` drives the production selector and both scroll
+directions with made-up events and pages.
 `AppPreferences.freezeScreenDuringRegionCapture`, exposed as Freeze the screen
 while selecting, snapshots every display with `FrozenScreenCapture` before the
 selector appears. `RegionSelectionOverlay` shows each frame behind its selection
@@ -462,7 +482,8 @@ with `make test` when production code changes.
 
 | Area | Command |
 | --- | --- |
-| Live scroll capture, automatic page-end detection, and ordered pixels (requires existing Screen Recording and Accessibility permissions) | `BETTERSHOT_CHECK_SCROLL_CAPTURE=1 bash Tests/run-exports.sh` |
+| Live scroll capture down and sideways, automatic page-end detection, and ordered pixels (requires existing Screen Recording and Accessibility permissions) | `BETTERSHOT_CHECK_SCROLL_CAPTURE=1 bash Tests/run-exports.sh` |
+| BetterShot's region selector with real mouse and key events: magnifier picture, size bar, ratio menu, frozen screen, and snapping (requires the same permissions) | `BETTERSHOT_CHECK_SELECTOR=1 bash Tests/run-exports.sh` |
 | Interactive native window selection, pixels, staging, preview, and Escape (requires existing Screen Recording permission) | `BETTERSHOT_CHECK_WINDOW_CAPTURE=1 bash Tests/run-exports.sh` |
 | Screenshot Copy/Save and private storage | `BETTERSHOT_CHECK_SCREENSHOT_SAVING=1 bash Tests/run-exports.sh` |
 | Video compositing and encoded exports | `BETTERSHOT_CHECK_VIDEO_EXPORTS=1 bash Tests/run-exports.sh` |

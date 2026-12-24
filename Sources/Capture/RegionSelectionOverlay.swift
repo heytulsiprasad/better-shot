@@ -44,6 +44,7 @@ final class RegionSelectionOverlay {
     private var continuation: CheckedContinuation<RegionSelectionOutcome, Never>?
     private var previousApp: NSRunningApplication?
     private var frozenFrames: [CGDirectDisplayID: FrozenScreenFrame] = [:]
+    private var pictureTask: Task<Void, Never>?
 
     /// Returns once the app that was frontmost is active again, so captures show its windows as focused.
     func selectRegion(allowsWindowSelection: Bool = true, frozenFrames: [CGDirectDisplayID: FrozenScreenFrame] = [:]) async -> RegionSelectionOutcome {
@@ -68,6 +69,7 @@ final class RegionSelectionOverlay {
     private func showOverlays() {
         let crosshair = NSCursor.crosshair
         let capturesOnRelease = controlScreen != nil || AppPreferences.captureRegionOnRelease
+        let windowFrames = AppPreferences.snapRegionToWindows ? Self.windowFrames() : nil
 
         for screen in controlScreen.map({ [$0] }) ?? NSScreen.screens {
             let window = OverlayWindow(
@@ -85,7 +87,7 @@ final class RegionSelectionOverlay {
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenPrimary]
 
             let previousRegion = (controlScreen == nil && AppPreferences.preselectPreviousRegion ? AppPreferences.lastRegionRect : nil)
-                .flatMap { screen.frame.contains($0) ? RegionGeometry.localRect(global: $0, screenFrame: screen.frame) : nil }
+                .flatMap { screen.frame.contains($0) ? RegionGeometry.localRect(global: RegionGeometry.whole($0), screenFrame: screen.frame) : nil }
             let overlayView = SelectionView(
                 screen: screen,
                 cursor: crosshair,
@@ -102,10 +104,16 @@ final class RegionSelectionOverlay {
             overlayView.onBeginSelection = { [weak self, weak overlayView] in
                 self?.selectionViews.forEach { if $0 !== overlayView { $0.clearSelection() } }
             }
+            overlayView.peers = { [weak self] in self?.selectionViews ?? [] }
+            overlayView.snapping = windowFrames.map { frames in
+                RegionSnapping(bounds: CGRect(origin: .zero, size: screen.frame.size),
+                               windows: frames.map { RegionGeometry.localRect(global: $0, screenFrame: screen.frame) })
+            }
             if let frozenImage = ActiveDisplayResolver.displayID(for: screen).flatMap({ frozenFrames[$0]?.image }) {
                 let backdrop = FrozenBackdropView(image: frozenImage, frame: NSRect(origin: .zero, size: screen.frame.size))
                 overlayView.frame = backdrop.bounds
                 overlayView.autoresizingMask = [.width, .height]
+                overlayView.picture = frozenImage
                 backdrop.addSubview(overlayView)
                 window.contentView = backdrop
             } else {
@@ -123,6 +131,30 @@ final class RegionSelectionOverlay {
         }
         crosshair.push()
         crosshair.set()
+        if frozenFrames.isEmpty, AppPreferences.regionMagnifier != .off { takePictures() }
+    }
+
+    /// Runs beside the selector, which is already up and never waits for it.
+    private func takePictures() {
+        let ids = Set(overlayWindows.map { CGWindowID($0.windowNumber) })
+        pictureTask = Task { [weak self] in
+            guard let pictures = try? await RegionPictures.capture(without: ids), !Task.isCancelled, let self else { return }
+            for view in selectionViews { view.picture = ActiveDisplayResolver.displayID(for: view.screen).flatMap { pictures[$0] } }
+        }
+    }
+
+    /// The normal windows of other apps, front to back, in global AppKit coordinates.
+    private static func windowFrames() -> [CGRect] {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        let primaryHeight = CGDisplayBounds(CGMainDisplayID()).height
+        return (windows ?? []).compactMap { window in
+            guard (window[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1 > 0,
+                  (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value != ProcessInfo.processInfo.processIdentifier,
+                  let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds) else { return nil }
+            return RegionGeometry.pointsRect(global: frame, primaryHeight: primaryHeight)
+        }
     }
 
     private func finishSelection(rect: CGRect, screen: NSScreen) {
@@ -138,6 +170,8 @@ final class RegionSelectionOverlay {
     }
 
     private func finish(_ outcome: RegionSelectionOutcome) {
+        pictureTask?.cancel()
+        pictureTask = nil
         NSCursor.pop()
         closeOverlays()
         continuation?.resume(returning: outcome)
@@ -190,19 +224,28 @@ private final class FrozenBackdropView: NSView {
 
 // MARK: - Selection View
 
-private final class SelectionView: NSView {
-    private var dragStart: NSPoint?
-    private var dragCurrent: NSPoint?
+final class SelectionView: NSView {
+    private var drag: RegionDrag?
     private var mouseLocation: NSPoint?
-    private var selection: CGRect?
+    private(set) var selection: CGRect?
     private var movesSelection: Bool
     var hasSelection: Bool { selection != nil }
-    private var activeHandle: RegionHandle?
-    private var handleDragOrigin: NSPoint?
-    private var handleDragRect: CGRect?
+    private var isDragging: Bool { drag != nil }
+    private var modifiers: NSEvent.ModifierFlags = []
+    /// The keys of the shortcut that opened the selector mean nothing here until they went up once.
+    private var staleModifiers = NSEvent.modifierFlags
+    private var spaceIsDown = false
     var onBeginSelection: () -> Void = {}
+    /// The views of all displays. Only the key window hears the keyboard, also when the pointer is elsewhere.
+    var peers: () -> [SelectionView] = { [] }
+    private var sizeBar: RegionSizeBar?
+    /// nil draws and resizes freely.
+    var snapping: RegionSnapping?
+    /// This display without the selector, for the magnifier.
+    var picture: CGImage? { didSet { needsDisplay = true } }
+    private let magnifier = AppPreferences.regionMagnifier
     private var trackingArea: NSTrackingArea?
-    private let screen: NSScreen
+    let screen: NSScreen
     private let crosshairCursor: NSCursor
     private let capturesOnRelease: Bool
     private let onSelect: (CGRect) -> Void
@@ -240,6 +283,7 @@ private final class SelectionView: NSView {
         super.viewDidMoveToWindow()
         window?.makeFirstResponder(self)
         updateTrackingAreas()
+        if window != nil { refresh() }
     }
 
     override func updateTrackingAreas() {
@@ -272,13 +316,22 @@ private final class SelectionView: NSView {
         NSColor.black.withAlphaComponent(0.3).setFill()
         bounds.fill()
 
-        if let start = dragStart, let current = dragCurrent {
-            drawSelection(start: start, current: current)
+        if let drag, drag.handle == nil {
+            drawSelection(drag.rect)
         } else if let selection {
             drawAdjustableSelection(selection)
         } else if let mouse = mouseLocation {
             drawGuideLines(at: mouse)
         }
+        drawLoupe()
+    }
+
+    private func drawLoupe() {
+        guard magnifier == .always || magnifier == .command && modifiers.contains(.command),
+              let picture, let pointer, !isOverSizeBar(pointer),
+              let loupe = RegionLoupe(picture: picture, at: pointer, in: bounds) else { return }
+        // The gap keeps it clear of the crosshair.
+        loupe.draw(in: RegionGeometry.frame(of: RegionLoupe.size, beside: pointer, gap: 20, within: bounds))
     }
 
     private func drawGuideLines(at point: NSPoint) {
@@ -299,8 +352,7 @@ private final class SelectionView: NSView {
         path.stroke()
     }
 
-    private func drawSelection(start: NSPoint, current: NSPoint) {
-        let selectionRect = rectFromPoints(start, current)
+    private func drawSelection(_ selectionRect: CGRect) {
         guard selectionRect.width > 2, selectionRect.height > 2 else { return }
 
         NSColor.clear.setFill()
@@ -333,13 +385,19 @@ private final class SelectionView: NSView {
             dot.stroke()
         }
 
-        let hint = movesSelection ? "drag to adjust" : "drag the edges to resize, or draw a new area"
-        drawLabel("\(pixelSize(rect))  ·  ↩ to capture  ·  \(hint)  ·  esc", below: rect)
+        // The size bar takes the place of the label.
+        if capturesOnRelease { drawLabel("\(pixelSize(rect))  ·  \(hint)", below: rect) }
+    }
+
+    private var hint: String {
+        "↩ to capture  ·  \(movesSelection ? "drag to adjust" : "drag the edges to resize, or draw a new area")  ·  esc"
     }
 
     private func pixelSize(_ rect: CGRect) -> String {
-        "\(Int(rect.width * screen.backingScaleFactor)) × \(Int(rect.height * screen.backingScaleFactor))"
+        "\(pixels(rect.width)) × \(pixels(rect.height))"
     }
+
+    private func pixels(_ points: CGFloat) -> Int { Int(points * screen.backingScaleFactor) }
 
     private func drawLabel(_ text: String, below rect: CGRect) {
         let label = text as NSString
@@ -361,11 +419,62 @@ private final class SelectionView: NSView {
         label.draw(at: NSPoint(x: labelRect.minX + 6, y: labelRect.minY + 2), withAttributes: attrs)
     }
 
+    // MARK: - Size and Ratio
+
+    /// Redraws after a change of the area, with the size bar beside it. The bar is away while a new area is drawn,
+    /// and there is nothing to adjust when letting go of the mouse captures.
+    private func refresh() {
+        needsDisplay = true
+        guard let selection, !capturesOnRelease, drag == nil || drag?.handle != nil else {
+            sizeBar?.isHidden = true
+            return
+        }
+        let bar = sizeBar ?? makeSizeBar()
+        sizeBar = bar
+        bar.show(width: pixels(selection.width), height: pixels(selection.height), ratio: AppPreferences.regionRatio, hint: hint)
+        var room = bounds
+        room.size.height -= screen.safeAreaInsets.top
+        bar.frame = RegionGeometry.frame(of: bar.fittingSize, for: selection, gap: 10, within: room)
+        bar.isHidden = false
+        if bar.superview == nil { addSubview(bar) }
+    }
+
+    private func makeSizeBar() -> RegionSizeBar {
+        let bar = RegionSizeBar()
+        bar.onSize = { [weak self] pixels, axis in
+            guard let self, var size = selection?.size else { return }
+            let points = pixels / screen.backingScaleFactor
+            if axis == .x { size.width = points } else { size.height = points }
+            resize(to: size, leads: axis)
+        }
+        bar.onRatio = { [weak self] in self?.choose($0) }
+        bar.onKeepRatio = { [weak self] in
+            guard let size = self?.selection?.size else { return }
+            self?.choose(RegionRatio(width: Int(size.width), height: Int(size.height)))
+        }
+        bar.onConfirm = { [weak self] in self?.confirm() }
+        return bar
+    }
+
+    /// Without the bar nobody could see or free a ratio, so it holds only where the bar is.
+    private var ratio: CGFloat? { capturesOnRelease ? nil : AppPreferences.regionRatio?.value }
+
+    private func choose(_ ratio: RegionRatio?) {
+        AppPreferences.regionRatio = ratio
+        if let selection { resize(to: selection.size, leads: .x) }
+    }
+
+    private func resize(to size: CGSize, leads: RegionAxis) {
+        guard let selection else { return }
+        self.selection = RegionGeometry.resized(selection, to: size, leads: leads, ratio: ratio, within: bounds)
+        refresh()
+    }
+
     // MARK: - Mouse Events
 
     func clearSelection() {
         selection = nil
-        needsDisplay = true
+        refresh()
     }
 
     /// The previous area only resizes from its edges, so a drag inside it can draw a new area.
@@ -374,7 +483,15 @@ private final class SelectionView: NSView {
         return handle == .move && !movesSelection ? nil : handle
     }
 
+    private func isOverSizeBar(_ point: NSPoint) -> Bool {
+        sizeBar.map { !$0.isHidden && $0.frame.contains(point) } ?? false
+    }
+
     private func updateCursor(at point: NSPoint) {
+        if let sizeBar, isOverSizeBar(point) {
+            sizeBar.cursor(at: convert(point, to: sizeBar)).set()
+            return
+        }
         guard let handle = adjustmentHandle(at: point) else {
             crosshairCursor.set()
             return
@@ -412,100 +529,183 @@ private final class SelectionView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         let loc = convert(event.locationInWindow, from: nil)
+        // The key window also hears about moves on the other displays.
+        guard NSMouseInRect(loc, bounds, false) else { return }
         mouseLocation = loc
         updateCursor(at: loc)
         needsDisplay = true
     }
 
+    override func mouseExited(with event: NSEvent) {
+        guard drag == nil else { return }
+        mouseLocation = nil
+        needsDisplay = true
+    }
+
     override func mouseDown(with event: NSEvent) {
+        setModifiers(event.modifierFlags)
         beginDrag(at: convert(event.locationInWindow, from: nil), clickCount: event.clickCount)
     }
 
     func beginDrag(at loc: CGPoint, clickCount: Int = 1) {
-        mouseLocation = nil
+        mouseLocation = loc
         if clickCount == 2, let selection, selection.contains(loc) {
             onSelect(selection)
             return
         }
-        if let selection, let handle = adjustmentHandle(at: loc) {
-            activeHandle = handle
-            handleDragOrigin = loc
-            handleDragRect = selection
-            Self.cursor(for: handle, dragging: true).set()
-            return
-        }
-        crosshairCursor.set()
-        dragStart = loc
-        dragCurrent = loc
-        needsDisplay = true
+        let handle = adjustmentHandle(at: loc)
+        drag = RegionDrag(handle, of: selection, from: loc, within: bounds, ratio: ratio, snapping: snapping, keys: dragKeys)
+        (handle.map { Self.cursor(for: $0, dragging: true) } ?? crosshairCursor).set()
+        refresh()
     }
 
     override func mouseDragged(with event: NSEvent) {
+        setModifiers(event.modifierFlags)
         updateDrag(at: convert(event.locationInWindow, from: nil))
     }
 
     func updateDrag(at loc: CGPoint) {
-        if let handle = activeHandle, let origin = handleDragOrigin, let base = handleDragRect {
-            let delta = CGSize(width: loc.x - origin.x, height: loc.y - origin.y)
-            selection = RegionAdjustment.apply(handle, delta: delta, to: base, within: bounds)
-        } else {
-            crosshairCursor.set()
-            dragCurrent = loc
-        }
-        needsDisplay = true
+        guard drag != nil else { return }
+        drag?.move(to: loc)
+        mouseLocation = drag?.pointer
+        showDrag()
+    }
+
+    private func showDrag() {
+        if let drag, drag.handle != nil { selection = drag.rect } else { crosshairCursor.set() }
+        refresh()
     }
 
     override func mouseUp(with event: NSEvent) {
+        setModifiers(event.modifierFlags)
         endDrag(at: convert(event.locationInWindow, from: nil))
     }
 
     func endDrag(at end: CGPoint) {
-        if activeHandle != nil {
-            activeHandle = nil
-            handleDragOrigin = nil
-            handleDragRect = nil
+        updateDrag(at: end)
+        guard let drag else { return }
+        self.drag = nil
+        spaceIsDown = false
+        mouseLocation = NSMouseInRect(end, bounds, false) ? end : nil
+        if drag.handle != nil {
             updateCursor(at: end)
-            return
-        }
-        guard let start = dragStart else { return }
-        dragStart = nil
-        dragCurrent = nil
-        let rect = rectFromPoints(start, end)
-
-        if rect.width > 3, rect.height > 3 {
+        } else if drag.hasArea {
             if capturesOnRelease {
-                onSelect(rect)
+                onSelect(drag.rect)
                 return
             }
             onBeginSelection()
-            selection = rect
+            selection = drag.rect
             movesSelection = true
             updateCursor(at: end)
         } else if selection == nil {
             onCancel()
+            return
         }
-        needsDisplay = true
+        refresh()
+    }
+
+    // MARK: - Keyboard
+
+    private var dragKeys: Set<RegionDrag.Key> {
+        var keys: Set<RegionDrag.Key> = spaceIsDown ? [.space] : []
+        if modifiers.contains(.shift) { keys.insert(.shift) }
+        if modifiers.contains(.option) { keys.insert(.option) }
+        if modifiers.contains(.command) { keys.insert(.command) }
+        return keys
+    }
+
+    private func setModifiers(_ flags: NSEvent.ModifierFlags) {
+        staleModifiers.formIntersection(flags)
+        let current = flags.subtracting(staleModifiers)
+        guard current != modifiers else { return }
+        modifiers = current
+        drag?.press(dragKeys)
+        if isDragging { showDrag() } else { needsDisplay = true }
+    }
+
+    private func setSpace(_ isDown: Bool) {
+        spaceIsDown = isDown
+        drag?.press(dragKeys)
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        for view in peers() { view.setModifiers(event.modifierFlags) }
     }
 
     override func keyDown(with event: NSEvent) {
+        let dragging = peers().first(where: \.isDragging)
         switch event.keyCode {
         case 53:
             onCancel()
         case 49:
-            onWindow()
+            // Space moves the area during a drag. Still held when the drag ends, it must not switch to windows.
+            guard !event.isARepeat else { break }
+            if let dragging { dragging.setSpace(true) } else { onWindow() }
         case 36, 76:
-            if let selection { onSelect(selection) }
+            confirm()
+        case 48:
+            if let sizeBar, !sizeBar.isHidden { window?.makeFirstResponder(sizeBar.widthField) }
+        case 123...126:
+            stepArrow(event, dragging: dragging)
         default:
             break
         }
     }
 
-    private func rectFromPoints(_ a: NSPoint, _ b: NSPoint) -> CGRect {
-        CGRect(
-            x: min(a.x, b.x),
-            y: min(a.y, b.y),
-            width: abs(b.x - a.x),
-            height: abs(b.y - a.y)
-        )
+    override func keyUp(with event: NSEvent) {
+        if event.keyCode == 49 { peers().first(where: \.isDragging)?.setSpace(false) }
+    }
+
+    private func confirm() {
+        guard let selection, !selection.isEmpty else { return }
+        onSelect(selection)
+    }
+
+    /// Arrow keys move the area and resize it with ⌘. Without an area, or while one is drawn, they move the pointer.
+    private func stepArrow(_ event: NSEvent, dragging: SelectionView?) {
+        let length: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
+        let (dx, dy): (CGFloat, CGFloat) = switch event.keyCode {
+        case 123: (-length, 0)
+        case 124: (length, 0)
+        case 125: (0, -length)
+        default: (0, length)
+        }
+        guard dragging == nil, let selection else {
+            (dragging ?? peers().first { $0.pointer != nil })?.movePointer(dx: dx, dy: dy)
+            return
+        }
+        if event.modifierFlags.contains(.command) {
+            resize(to: CGSize(width: selection.width + dx, height: selection.height - dy), leads: dx != 0 ? .x : .y)
+        } else {
+            self.selection = RegionAdjustment.moved(selection, by: CGSize(width: dx, height: dy), within: bounds)
+            refresh()
+        }
+    }
+
+    /// Where the pointer is on this display, also before it moved for the first time.
+    private var pointer: NSPoint? {
+        if let mouseLocation { return mouseLocation }
+        let point = NSEvent.mouseLocation
+        guard NSMouseInRect(point, screen.frame, false) else { return nil }
+        return NSPoint(x: point.x - screen.frame.minX, y: point.y - screen.frame.minY)
+    }
+
+    /// The system reports no movement for a pointer that a program moves, so the view follows by itself.
+    private func movePointer(dx: CGFloat, dy: CGFloat) {
+        guard let pointer else { return }
+        let point = RegionGeometry.nudged(pointer, dx: dx, dy: dy, within: bounds)
+        CGWarpMouseCursorPosition(CGPoint(x: screen.frame.minX + point.x,
+                                          y: CGDisplayBounds(CGMainDisplayID()).height - screen.frame.minY - point.y))
+        // Without this the mouse stays frozen for a moment after the jump.
+        CGAssociateMouseAndMouseCursorPosition(1)
+        mouseLocation = point
+        if isDragging {
+            drag?.nudge(dx: dx, dy: dy, pointer: point)
+            showDrag()
+        } else {
+            updateCursor(at: point)
+            needsDisplay = true
+        }
     }
 }

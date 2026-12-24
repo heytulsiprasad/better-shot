@@ -114,6 +114,21 @@ a PR unless explicitly requested.
   use of the selector without forgetting the area. Its edges resize it,
   and a drag anywhere, even inside it, draws a new area. OCR keeps macOS's native `screencapture` selector. Do not describe the
   recording selector as Apple's system recording picker.
+- Keys in BetterShot's selector mean the same for screenshots, scrolling capture,
+  and recording areas. During a drag, Space moves the area, ⇧ keeps to one axis,
+  and ⌥ grows it from where the drag began; pressing or releasing a key never
+  makes the area jump. Without a drag, Space switches to window selection. Arrow
+  keys move the area by 1 point, or 10 with ⇧; with ⌘ they resize it from its lower
+  right corner; without an area they move the pointer. Areas are whole points and
+  stay on their display.
+- An area that is up for adjustment has one size bar beside it: width and height in
+  pixels, a remembered ratio, and a confirm button. Return in a field applies the
+  value, and Escape only leaves the field. Capture on release has no bar and
+  ignores the ratio. Magnifier (Off, While ⌘ is held, Always; ⌘ by default) and Snap
+  to windows (off by default, ⌘ pauses it) are in Settings > Capture > Region. The
+  selector never opens later because of the magnifier, and never appears in it.
+- Scrolling capture takes its direction, down or to the right, from the first clear
+  movement and keeps it. Pinned columns, Auto Scroll, and the live preview follow.
 - Preserve capture-window exclusion, correct display/coordinate conversion,
   cancellation, and focus restoration. Never start a recording after cancellation.
   Check Screen Recording access at capture time through `ScreenCapturePermission`,

@@ -1,6 +1,12 @@
 import CoreGraphics
 
-enum RegionGeometry {
+nonisolated enum RegionAxis: CaseIterable {
+    case x, y
+
+    var other: RegionAxis { self == .x ? .y : .x }
+}
+
+nonisolated enum RegionGeometry {
     static func globalRect(local: CGRect, screenFrame: CGRect) -> CGRect {
         local.offsetBy(dx: screenFrame.minX, dy: screenFrame.minY)
     }
@@ -17,9 +23,55 @@ enum RegionGeometry {
     static func screencaptureArgument(_ rect: CGRect) -> String {
         [rect.minX, rect.minY, rect.width, rect.height].map { String(Int($0.rounded())) }.joined(separator: ",")
     }
+
+    /// Captures work in whole points.
+    static func whole(_ rect: CGRect) -> CGRect {
+        CGRect(x: rect.minX.rounded(), y: rect.minY.rounded(), width: rect.width.rounded(), height: rect.height.rounded())
+    }
+
+    /// The size that fits into the room. With a ratio, the side that leads stays exact and the other one follows it.
+    static func fitted(_ size: CGSize, leads: RegionAxis?, ratio: CGFloat?, room: CGSize) -> CGSize {
+        guard let ratio else { return CGSize(width: min(size.width, room.width), height: min(size.height, room.height)) }
+        // The tolerance keeps 900 points at 16:9 from becoming 1599 points wide.
+        func whole(_ value: CGFloat) -> CGFloat { (value + 0.001).rounded(.down) }
+        func follower(_ value: CGFloat, of leader: CGFloat) -> CGFloat { leader > 0 ? max(1, value.rounded()) : 0 }
+        if (leads ?? (size.width >= size.height * ratio ? .x : .y)) == .x {
+            let width = min(size.width, room.width, whole(room.height * ratio))
+            return CGSize(width: width, height: follower(width / ratio, of: width))
+        }
+        let height = min(size.height, room.height, whole(room.width / ratio))
+        return CGSize(width: follower(height * ratio, of: height), height: height)
+    }
+
+    /// A typed or stepped size: whole points, on the display, and with the upper left corner where it was.
+    static func resized(_ rect: CGRect, to size: CGSize, leads: RegionAxis, ratio: CGFloat?, within bounds: CGRect) -> CGRect {
+        let size = fitted(CGSize(width: max(1, size.width.rounded()), height: max(1, size.height.rounded())), leads: leads,
+                          ratio: ratio, room: CGSize(width: bounds.maxX - rect.minX, height: rect.maxY - bounds.minY))
+        return CGRect(x: rect.minX, y: rect.maxY - size.height, width: size.width, height: size.height)
+    }
+
+    /// The pointer after an arrow key. A display ends one point before its right and lower edge.
+    static func nudged(_ point: CGPoint, dx: CGFloat, dy: CGFloat, within bounds: CGRect) -> CGPoint {
+        CGPoint(x: min(max(point.x + dx, bounds.minX), bounds.maxX - 1), y: min(max(point.y + dy, bounds.minY + 1), bounds.maxY))
+    }
+
+    /// Right of the pointer and below it, or on the other side where the display ends.
+    static func frame(of size: CGSize, beside point: CGPoint, gap: CGFloat, within bounds: CGRect) -> CGRect {
+        let right = point.x + gap, below = point.y - gap - size.height
+        return CGRect(x: right + size.width <= bounds.maxX ? right : point.x - gap - size.width,
+                      y: below >= bounds.minY ? below : point.y + gap, width: size.width, height: size.height)
+    }
+
+    /// Below the area, else above it, else inside it.
+    static func frame(of size: CGSize, for area: CGRect, gap: CGFloat, within bounds: CGRect) -> CGRect {
+        let below = area.minY - gap - size.height, above = area.maxY + gap
+        let y = below >= bounds.minY + gap ? below : above + size.height <= bounds.maxY - gap ? above : area.minY + gap
+        let x = min(max(area.midX - size.width / 2, bounds.minX + gap), bounds.maxX - gap - size.width)
+        return CGRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
+    }
 }
 
-enum RegionHandle: CaseIterable {
+nonisolated enum RegionHandle: CaseIterable {
     case topLeft, top, topRight, right, bottomRight, bottom, bottomLeft, left, move
 
     var movesLeft: Bool { [.topLeft, .left, .bottomLeft].contains(self) }
@@ -34,7 +86,7 @@ enum RegionHandle: CaseIterable {
     }
 }
 
-enum RegionAdjustment {
+nonisolated enum RegionAdjustment {
     static let handleRadius: CGFloat = 8
 
     static func handle(at point: CGPoint, in rect: CGRect) -> RegionHandle? {
@@ -46,23 +98,14 @@ enum RegionAdjustment {
         return rect.contains(point) ? .move : nil
     }
 
-    static func apply(_ handle: RegionHandle, delta: CGSize, to rect: CGRect, within bounds: CGRect) -> CGRect {
-        if handle == .move {
-            return CGRect(
-                x: min(max(rect.minX + delta.width, bounds.minX), bounds.maxX - rect.width),
-                y: min(max(rect.minY + delta.height, bounds.minY), bounds.maxY - rect.height),
-                width: rect.width,
-                height: rect.height
-            )
-        }
-        let x0 = clamp(rect.minX + (handle.movesLeft ? delta.width : 0), bounds.minX, bounds.maxX)
-        let x1 = clamp(rect.maxX + (handle.movesRight ? delta.width : 0), bounds.minX, bounds.maxX)
-        let y0 = clamp(rect.minY + (handle.movesBottom ? delta.height : 0), bounds.minY, bounds.maxY)
-        let y1 = clamp(rect.maxY + (handle.movesTop ? delta.height : 0), bounds.minY, bounds.maxY)
-        return CGRect(x: min(x0, x1), y: min(y0, y1), width: abs(x1 - x0), height: abs(y1 - y0))
+    static func moved(_ rect: CGRect, by delta: CGSize, within bounds: CGRect) -> CGRect {
+        CGRect(
+            x: min(max(rect.minX + delta.width, bounds.minX), bounds.maxX - rect.width),
+            y: min(max(rect.minY + delta.height, bounds.minY), bounds.maxY - rect.height),
+            width: rect.width,
+            height: rect.height
+        )
     }
-
-    private static func clamp(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat { min(max(v, lo), hi) }
 
     private static func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
 }
