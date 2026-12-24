@@ -80,23 +80,31 @@ enum AfterCaptureAction: String, CaseIterable, Identifiable {
 }
 
 enum AfterCaptureActions {
-    /// Builds before 0.5 saved every screenshot, opened each recording in the editor, and stayed
-    /// quiet at launch, without storing any of it as a preference. Write those choices down, so
-    /// the update does not stop saving. Run before `OnboardingState.prepareForLaunch` sets its marker.
-    static func keepEarlierBehavior(defaults: UserDefaults = .standard, pictures: URL = .picturesDirectory) {
-        guard OnboardingState.isUnmarkedUpgrade(defaults: defaults) else { return }
-        var choices: [String: Any] = [
+    /// The fork's own 0.3.7 build saved every screenshot to Pictures/BetterShot as "BetterShot <date> at <time>",
+    /// opened each recording in the editor, and stayed quiet at launch, without storing any of it as a preference.
+    /// Write those choices down, so the update does not stop saving. The file names in its history tell that build
+    /// apart from every upstream one. Run before `OnboardingState.prepareForLaunch` sets its marker.
+    static func keepEarlierBehavior(defaults: UserDefaults = .standard, library: URL = ScreenshotHistoryStore.applicationSupportDirectory,
+                                    pictures: URL = .picturesDirectory) {
+        guard OnboardingState.isUnmarkedUpgrade(defaults: defaults),
+              let data = try? Data(contentsOf: library.appendingPathComponent("history.json")),
+              let entries = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              entries.contains(where: {
+                  ($0["beautifiedPath"] as? String)?.contains(#//BetterShot \d{4}-\d\d-\d\d at \d\d-\d\d-\d\d[^/]*$/#) == true
+              }) else { return }
+        let choices: [String: Any] = [
             AfterCaptureAction.save.storageKey(for: .screenshot): true,
-            AppPreferences.openEditorAfterRecordingKey: true,
+            AppPreferences.openEditorAfterRecordingKey: defaults.object(forKey: "bs_recordingOpenEditor") ?? true,
             AppPreferences.showCaptureBarAtLaunchKey: false,
+            "bs_saveDirectory": pictures.appendingPathComponent("BetterShot", isDirectory: true).path,
+            ScreenshotFileNaming.templateKey: "BetterShot {date} at {time}",
         ]
-        // The fork's last 0.3.7 build saved here, under these names, instead of on the Desktop.
-        let folder = pictures.appendingPathComponent("BetterShot", isDirectory: true)
-        if FileManager.default.fileExists(atPath: folder.path) {
-            choices["bs_saveDirectory"] = folder.path
-            choices[ScreenshotFileNaming.templateKey] = "BetterShot {date} at {time}"
-        }
         for (key, value) in choices where defaults.object(forKey: key) == nil { defaults.set(value, forKey: key) }
+        // It also stored its history shortcut under the number that now belongs to Recording Options.
+        if let shortcut = defaults.data(forKey: "bs_hotkey_7") {
+            defaults.set(shortcut, forKey: "bs_hotkey_\(ShortcutService.Action.history.rawValue)")
+            defaults.removeObject(forKey: "bs_hotkey_7")
+        }
     }
 
     /// Pin the previous default off on upgrades, including installs that never

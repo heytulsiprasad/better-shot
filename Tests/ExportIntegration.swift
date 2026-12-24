@@ -1101,20 +1101,23 @@ private func checkScreenshotSavingDefaults() {
     }
     precondition(AfterCaptureAction.save.defaultValue(for: .screenshot), "Restore Defaults enables screenshot saving")
 
-    // A 0.3.7 install that never stored a choice keeps saving, where and how it did before.
-    let pictures = FileManager.default.temporaryDirectory.appendingPathComponent("BetterShotPictures-\(UUID().uuidString)")
-    let folder = pictures.appendingPathComponent("BetterShot")
+    // The fork's 0.3.7 build never stored how it saves. Its upgrade keeps saving, where and how it did before.
+    let library = FileManager.default.temporaryDirectory.appendingPathComponent("BetterShotUpgrade-\(UUID().uuidString)")
+    let folder = library.appendingPathComponent("BetterShot")
     try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: pictures) }
-    func upgrade(_ stored: [String: Any], pictures: URL) {
+    defer { try? FileManager.default.removeItem(at: library) }
+    func upgrade(_ stored: [String: Any], savedAs name: String = "BetterShot 2026-08-09 at 21-04-11.png") {
         defaults.removePersistentDomain(forName: suite)
         for (key, value) in stored { defaults.set(value, forKey: key) }
-        AfterCaptureActions.keepEarlierBehavior(defaults: defaults, pictures: pictures)
+        try! JSONSerialization.data(withJSONObject: [["beautifiedPath": folder.appendingPathComponent(name).path]])
+            .write(to: library.appendingPathComponent("history.json"))
+        AfterCaptureActions.keepEarlierBehavior(defaults: defaults, library: library, pictures: library)
         AfterCaptureActions.prepareForLaunch(
             isNewInstall: OnboardingState.prepareForLaunch(defaults: defaults), defaults: defaults)
+        AppPreferences.storeHistoryLimit(defaults: defaults)
     }
     let legacy = ["bs_defaultBeautifierConfig": Data()]
-    upgrade(legacy, pictures: pictures)
+    upgrade(legacy)
     precondition(defaults.bool(forKey: key) && defaults.string(forKey: "bs_saveDirectory") == folder.path
         && defaults.bool(forKey: AppPreferences.openEditorAfterRecordingKey)
         && defaults.object(forKey: AppPreferences.showCaptureBarAtLaunchKey) as? Bool == false,
@@ -1122,15 +1125,23 @@ private func checkScreenshotSavingDefaults() {
     let date = DateComponents(calendar: .current, year: 2026, month: 12, day: 25, hour: 2, minute: 32, second: 47).date!
     precondition(ScreenshotFileNaming.fileName(template: ScreenshotFileNaming.template(in: defaults), extension: "png",
         context: .init(date: date)) == "BetterShot 2026-12-25 at 02-32-47.png", "New files keep the old name pattern")
+    precondition(defaults.object(forKey: "bs_historyRetentionLimit") as? Int == 0,
+                 "Upstream builds read a missing limit as 100, so unlimited must be stored")
     defaults.set(false, forKey: key)
-    AfterCaptureActions.keepEarlierBehavior(defaults: defaults, pictures: pictures)
+    AfterCaptureActions.keepEarlierBehavior(defaults: defaults, library: library, pictures: library)
     precondition(!defaults.bool(forKey: key), "The step runs once; later choices win")
-    upgrade(legacy, pictures: pictures.appendingPathComponent("none"))
-    precondition(defaults.bool(forKey: key) && defaults.string(forKey: "bs_saveDirectory") == nil
-        && defaults.string(forKey: ScreenshotFileNaming.templateKey) == nil, "Without that folder the Desktop stays the default")
-    upgrade(["bs_saveDirectory": "/chosen", key: false, "bs_defaultBeautifierConfig": Data()], pictures: pictures)
-    precondition(defaults.string(forKey: "bs_saveDirectory") == "/chosen" && !defaults.bool(forKey: key), "Stored choices win")
-    upgrade([:], pictures: pictures)
+    let shortcut = Data("shortcut".utf8)
+    upgrade(["bs_saveDirectory": "/chosen", key: false, "bs_recordingOpenEditor": false, "bs_hotkey_7": shortcut, "bs_historyRetentionLimit": 250])
+    precondition(defaults.string(forKey: "bs_saveDirectory") == "/chosen" && !defaults.bool(forKey: key)
+        && !defaults.bool(forKey: AppPreferences.openEditorAfterRecordingKey)
+        && defaults.integer(forKey: "bs_historyRetentionLimit") == 250, "Stored choices win")
+    precondition(defaults.data(forKey: "bs_hotkey_60") == shortcut && defaults.data(forKey: "bs_hotkey_7") == nil,
+                 "The history shortcut follows its action to the new number")
+    upgrade(["bs_keepInDeckUntilSaved": true, "bs_hotkey_7": shortcut], savedAs: "bettershot_1786284251.png")
+    precondition(!defaults.bool(forKey: key) && defaults.string(forKey: "bs_saveDirectory") == nil
+        && defaults.string(forKey: ScreenshotFileNaming.templateKey) == nil && defaults.data(forKey: "bs_hotkey_7") == shortcut,
+        "Upstream installs keep upstream's upgrade")
+    upgrade([:])
     precondition(defaults.string(forKey: "bs_saveDirectory") == nil, "A new install is not an upgrade")
     print("PASS screenshot saving defaults: new installs, upgrades, unfinished setup, legacy keys, explicit choices, and relaunch")
 }
@@ -1427,6 +1438,18 @@ private func checkEarlierLibrarySurvives(source: URL, directory: URL) throws {
     try write(entries)
     precondition(HistoryStore(storageDirectory: library).records.count == count - 1, "One damaged entry must not hide the others")
     precondition(putAside().count == 1, "The entry that did not load stays on disk")
+
+    // A manifest that cannot be read now may be readable later. Until then nothing may replace it.
+    try write(entries)
+    try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: manifest.path)
+    let locked = HistoryStore(storageDirectory: library)
+    _ = locked.importCapture(from: source, deleteSource: false)
+    try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: manifest.path)
+    let untouched = try JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as! [Any]
+    precondition(untouched.count == count, "An unreadable manifest must stay as it is")
+    _ = locked.importCapture(from: source, deleteSource: false)
+    precondition(locked.records.count == count + 1 && HistoryStore(storageDirectory: library).records.count == count + 1,
+                 "Once readable, its entries join the captures taken since")
 
     let broken = Data("[{\"id\":".utf8)
     try broken.write(to: manifest)
