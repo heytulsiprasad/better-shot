@@ -1467,7 +1467,7 @@ private func checkPrinting(directory: URL) {
 
 /// Opens a library in the 0.3.7 format that is larger than every retention choice. No launch may cost a file.
 @MainActor
-private func checkEarlierLibrarySurvives(source: URL, directory: URL) throws {
+private func checkEarlierLibrarySurvives(source: URL, directory: URL) async throws {
     let fm = FileManager.default
     let library = directory.appendingPathComponent("earlier-library")
     let exports = directory.appendingPathComponent("earlier-exports")
@@ -1529,11 +1529,36 @@ private func checkEarlierLibrarySurvives(source: URL, directory: URL) throws {
     precondition(files.allSatisfy { fm.fileExists(atPath: $0.path) },
                  "Launches, new captures, and damaged manifests must keep every original, export, and base image")
     print("PASS a 0.3.7 library of \(count) captures keeps all \(files.count) files across launches and damaged manifests")
+
+    // The limit by age is off until somebody chooses one. Then it takes the originals, and only once they are old enough.
+    entries[7]["kind"] = "screenshot"
+    entries[3]["shareURL"] = "https://cdn.example.com/s/kept"
+    try write(entries)
+    let aging = HistoryStore(storageDirectory: library)
+    precondition(AppPreferences.historyMaximumAgeDays == 0 && aging.expired(after: AppPreferences.historyMaximumAgeDays).isEmpty,
+                 "Without a choice no capture is too old")
+    precondition(aging.expired(after: 1, edits: [], projects: []).isEmpty, "A file that changed today keeps its capture")
+    let start = Date()
+    let expired = aging.expired(after: 30, edits: [], projects: [], now: Date().addingTimeInterval(31 * 86_400))
+    let seconds = Date().timeIntervalSince(start)
+    precondition(expired.count == count, "Every capture is old by then, got \(expired.count)")
+    let bin = directory.appendingPathComponent("earlier-trash")
+    try fm.createDirectory(at: bin, withIntermediateDirectories: true)
+    let failures = await aging.remove(expired) { try FileManager.default.moveItem(at: $0, to: bin.appendingPathComponent($0.lastPathComponent)) }
+    precondition(failures == 0)
+    for file in files {
+        let isOriginal = file.deletingLastPathComponent().lastPathComponent == library.lastPathComponent
+        precondition(fm.fileExists(atPath: (isOriginal ? bin.appendingPathComponent(file.lastPathComponent) : file).path),
+                     "Originals go to the Trash, and everything outside the library stays: \(file.lastPathComponent)")
+    }
+    precondition(HistoryStore(storageDirectory: library).records.map(\.shareURL) == ["https://cdn.example.com/s/kept"],
+                 "Only a capture with a cloud link keeps its entry")
+    print("PASS an age limit moves \(count) originals to the Trash and nothing else; found them in \(String(format: "%.2f", seconds))s")
 }
 
 @MainActor
 private func checkCaptureStorage(image: CGImage, source: URL, directory: URL) async throws {
-    try checkEarlierLibrarySurvives(source: source, directory: directory)
+    try await checkEarlierLibrarySurvives(source: source, directory: directory)
     let history = HistoryStore(storageDirectory: directory.appendingPathComponent("history"))
     let first = history.importCapture(from: source, deleteSource: false)!
     let second = history.importCapture(from: source, deleteSource: false)!

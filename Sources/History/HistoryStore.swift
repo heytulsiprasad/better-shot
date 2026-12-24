@@ -9,7 +9,7 @@ final class HistoryStore {
     static let shared = HistoryStore()
 
     private(set) var records: [CaptureRecord] = []
-    private let storageDir: URL
+    let storageDir: URL
     private let manifestURL: URL
     /// The manifest on disk has entries that are neither loaded nor backed up, so replacing it would lose them.
     private var isManifestAtRisk = false

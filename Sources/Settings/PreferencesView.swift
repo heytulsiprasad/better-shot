@@ -363,6 +363,7 @@ struct GeneralSettingsTab: View {
                     .labelsHidden()
                     .fixedSize()
                 }
+                HistoryAgeSettingRow()
                 SettingsDivider()
                 SettingRow("Media Gallery", caption: "Browse saved screenshots, videos, and cloud share links.") {
                     Button("Open") { MediaGalleryWindowController.shared.open() }
