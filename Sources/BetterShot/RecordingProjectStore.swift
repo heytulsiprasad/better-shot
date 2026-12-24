@@ -77,6 +77,7 @@ final class RecordingProjectStore {
         ScreenshotPreviewStack.shared.dismissRecordingSession(session.directoryURL)
         ScreenshotHistoryStore.shared.deleteRecordingSession(session)
         RecordingSessionStore.deleteSession(session)
+        HistoryStore.shared.removeRecords(underDirectory: session.directoryURL)
         reload()
     }
 
@@ -199,6 +200,11 @@ final class StudioProjectRegistry {
 
     func unregister(_ model: RecordingStudioModel) {
         models.removeValue(forKey: ObjectIdentifier(model))
+    }
+
+    /// Whether an editor still works on this recording package. Edits made after its files are gone cannot be saved.
+    func isOpen(_ package: URL) -> Bool {
+        models.values.contains { $0.model?.session?.directoryURL.standardizedFileURL == package.standardizedFileURL }
     }
 
     var unsavedProjectCount: Int {

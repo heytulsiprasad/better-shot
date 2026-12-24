@@ -37,7 +37,11 @@ final class AppUpdater {
 
     private init() {}
 
+    /// A local build has no team to compare an update with, and a development build would turn into the released app, with its library.
+    private static let canUpdate = teamID(of: Bundle.main.bundleURL) != nil && Bundle.main.bundleIdentifier == "com.bettershot.app"
+
     func checkForUpdatesQuietly() async {
+        guard Self.canUpdate else { return }
         let urlString = "https://api.github.com/repos/\(owner)/\(repo)/releases/latest"
         guard let url = URL(string: urlString) else { return }
 
@@ -76,6 +80,10 @@ final class AppUpdater {
     }
 
     func checkForUpdates() async {
+        guard Self.canUpdate else {
+            state = .failed("This is a local build. It cannot update itself.")
+            return
+        }
         state = .checking
 
         let urlString = "https://api.github.com/repos/\(owner)/\(repo)/releases/latest"
@@ -242,19 +250,17 @@ final class AppUpdater {
             && url.path.hasPrefix("/\(owner)/\(repo)/releases/download/")
     }
 
-    /// The team that signed the running app. A build without one, such as a local one, installs no updates.
-    nonisolated private static var ownTeamID: String? {
-        var code: SecCode?
-        var staticCode: SecStaticCode?
+    /// The team that signed an app. Nil for one that is unsigned or signed ad hoc.
+    nonisolated static func teamID(of bundle: URL) -> String? {
+        var code: SecStaticCode?
         var info: CFDictionary?
-        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
-              SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
-              SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess else { return nil }
+        guard SecStaticCodeCreateWithPath(bundle as CFURL, [], &code) == errSecSuccess, let code,
+              SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess else { return nil }
         return (info as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String
     }
 
     /// Returns a failure message when the downloaded bundle is not signed by the team that signed this app.
-    nonisolated static func signatureRejection(for bundle: URL, team: String? = ownTeamID) -> String? {
+    nonisolated static func signatureRejection(for bundle: URL, team: String? = teamID(of: Bundle.main.bundleURL)) -> String? {
         guard let team else { return "Update rejected: this build is not signed with a Developer ID, so it cannot verify updates." }
         let developerIDRequirement = "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\""
 
