@@ -55,12 +55,7 @@ enum BetterShotPreferences {
     /// Format, quality, and destination all mirror the choices made in
     /// Settings > General, so editor exports and fresh captures always land
     /// in the same folder as the same kind of file.
-    static var exportFormat: ScreenshotExportFormat {
-        switch AppPreferences.exportFormat {
-        case .jpeg: .jpeg
-        case .png: .png
-        }
-    }
+    static var exportFormat: ExportFormat { AppPreferences.exportFormat }
 
     static var compressionQuality: Double {
         min(max(AppPreferences.exportQuality, 0.1), 1)
@@ -187,14 +182,10 @@ enum BetterShotPreferences {
         return UserDefaults.standard.bool(forKey: revealExportInFinderKey)
     }
 
-    /// Whether fullscreen captures on notched displays trim the empty black
-    /// menu-bar strip at the top. The strip is only removed when it's solid
-    /// black (menu bar hidden); a revealed menu bar is preserved. Defaults to on.
+    /// Whether fullscreen captures leave out the menu bar and, while it is
+    /// hidden, the black strip beside a notch. Defaults to off.
     static var trimFullscreenMenuBar: Bool {
-        if UserDefaults.standard.object(forKey: trimFullscreenMenuBarKey) == nil {
-            return true
-        }
-        return UserDefaults.standard.bool(forKey: trimFullscreenMenuBarKey)
+        UserDefaults.standard.bool(forKey: trimFullscreenMenuBarKey)
     }
 }
 
@@ -212,65 +203,11 @@ enum PreviewOverlayPosition: String, CaseIterable, Identifiable {
     }
 }
 
-enum ScreenshotExportFormat: String, CaseIterable, Identifiable {
-    case png
-    case jpeg
-    case heic
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .png:
-            "PNG"
-        case .jpeg:
-            "JPEG"
-        case .heic:
-            "HEIC"
-        }
-    }
-
-    var fileExtension: String {
-        switch self {
-        case .png:
-            "png"
-        case .jpeg:
-            "jpg"
-        case .heic:
-            "heic"
-        }
-    }
-
-    var contentType: UTType {
-        switch self {
-        case .png:
-            .png
-        case .jpeg:
-            .jpeg
-        case .heic:
-            .heic
-        }
-    }
-
-    var usesLossyQuality: Bool {
-        self != .png
-    }
-}
-
 enum ScreenshotFileActions {
     /// `captureURL` names the pasted file when `url` is a rendering of it.
     static func copyImageToClipboard(from url: URL, of captureURL: URL? = nil) throws {
-        let contentType = UTType(filenameExtension: url.pathExtension)
-        let dataType: NSPasteboard.PasteboardType
-        if contentType?.conforms(to: .jpeg) == true {
-            dataType = NSPasteboard.PasteboardType(UTType.jpeg.identifier)
-        } else if contentType?.conforms(to: .webP) == true {
-            dataType = NSPasteboard.PasteboardType(UTType.webP.identifier)
-        } else {
-            dataType = .png
-        }
-
-        try copyImageToClipboard(from: url, of: captureURL ?? url, dataType: dataType)
+        let contentType = UTType(filenameExtension: url.pathExtension) ?? .png
+        try copyImageToClipboard(from: url, of: captureURL ?? url, dataType: .init(contentType.identifier))
     }
 
     static func copyPNGToClipboard(from url: URL, of captureURL: URL? = nil, text: String? = nil,
@@ -293,7 +230,8 @@ enum ScreenshotFileActions {
         // - `.fileURL`: terminals and apps that "paste a file" (e.g. opencode's
         //   terminal, editors, Slack) read the file reference from disk.
         // - image data / `.tiff`: rich-text and web targets (Gmail, Notes, Mail,
-        //   image editors) read raw pixels directly.
+        //   image editors) read raw pixels directly. Few of them take WebP, AVIF,
+        //   or HEIC, so the TIFF goes along with every format.
         //
         // Only providing image data is why pasting worked in Gmail but not in
         // terminal apps - those read the file URL flavor instead.
@@ -314,9 +252,18 @@ enum ScreenshotFileActions {
     
     @discardableResult
     static func saveToDefaultLocation(from url: URL, suggestedFileName: String? = nil) throws -> URL {
-        let destinationURL = try exportDestination(named: suggestedFileName ?? exportFileName(for: url))
-        try save(from: url, to: destinationURL)
-        return destinationURL
+        let fileName = suggestedFileName ?? exportFileName(for: url)
+        let destinationURL = try exportDestination(named: fileName)
+        do {
+            try save(from: url, to: destinationURL)
+            return destinationURL
+        } catch let error as ImageFileWriter.FormatError where error.type != .png {
+            // Some formats have a size limit, and a long scrolling capture can exceed it. PNG takes every picture.
+            let pngURL = try exportDestination(
+                named: ScreenshotFileNaming.fileName(of: URL(fileURLWithPath: fileName), extension: "png"))
+            try save(from: url, to: pngURL)
+            return pngURL
+        }
     }
 
     /// A free path for `fileName` in the save folder, creating the folder if
@@ -358,18 +305,19 @@ enum ScreenshotFileActions {
     /// Updates an already-associated export without changing its file format.
     /// The replacement is staged beside the destination and atomically swapped
     /// in only after encoding succeeds, so the last good export is never deleted
-    /// first. Pixel dimensions are preserved; PNG-to-PNG updates copy bytes.
+    /// first. Pixel dimensions are preserved; a source in the destination's own
+    /// format is copied byte for byte, so a lossy one loses nothing more.
     nonisolated static func replaceExistingExport(from sourceURL: URL, at destinationURL: URL, compressionQuality: Double) throws {
-        guard let destinationType = exportContentType(for: destinationURL) else {
+        guard let destinationType = exportType(matching: UTType(filenameExtension: destinationURL.pathExtension)) else {
             throw CocoaError(.fileWriteUnknown)
         }
 
         let stagingURL = destinationURL
             .deletingLastPathComponent()
-            .appendingPathComponent(".BetterShot-\(UUID().uuidString)-\(destinationURL.lastPathComponent)")
+            .appendingPathComponent(".BetterShot-\(UUID().uuidString).\(destinationURL.pathExtension)")
         defer { try? FileManager.default.removeItem(at: stagingURL) }
 
-        if destinationType == .png, actualImageContentType(at: sourceURL) == .png {
+        if destinationType == exportType(matching: actualImageContentType(at: sourceURL)) {
             try FileManager.default.copyItem(at: sourceURL, to: stagingURL)
         } else {
             try exportImage(from: sourceURL, to: stagingURL, contentType: destinationType, compressionQuality: compressionQuality)
@@ -427,24 +375,28 @@ enum ScreenshotFileActions {
     }
     
     nonisolated private static func exportImage(from sourceURL: URL, to destinationURL: URL, contentType: UTType, compressionQuality: Double) throws {
-        if FileManager.default.fileExists(atPath: destinationURL.path) {
-            try FileManager.default.removeItem(at: destinationURL)
-        }
-        
         guard let source = CGImageSourceCreateWithURL(
             sourceURL as CFURL,
             [kCGImageSourceShouldCache: false] as CFDictionary
         ) else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        
+
+        if contentType == .webP {
+            guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            try ImageFileWriter.write(image, to: destinationURL, as: contentType, quality: compressionQuality)
+            return
+        }
+
         guard let destination = CGImageDestinationCreateWithURL(
             destinationURL as CFURL,
             contentType.identifier as CFString,
             1,
             nil
         ) else {
-            throw CocoaError(.fileWriteUnknown)
+            throw ImageFileWriter.FormatError(type: contentType)
         }
         
         let options: [CFString: Any] = contentType == .png ? [:] : [
@@ -454,16 +406,13 @@ enum ScreenshotFileActions {
         CGImageDestinationAddImageFromSource(destination, source, 0, options as CFDictionary)
         
         guard CGImageDestinationFinalize(destination) else {
-            throw CocoaError(.fileWriteUnknown)
+            throw ImageFileWriter.FormatError(type: contentType)
         }
     }
 
-    nonisolated private static func exportContentType(for url: URL) -> UTType? {
-        guard let type = UTType(filenameExtension: url.pathExtension) else { return nil }
-        if type.conforms(to: .png) { return .png }
-        if type.conforms(to: .jpeg) { return .jpeg }
-        if type.conforms(to: .heic) { return .heic }
-        return nil
+    /// The export format that a type belongs to, or nil for a file that BetterShot does not write.
+    nonisolated private static func exportType(matching type: UTType?) -> UTType? {
+        type.flatMap { type in ExportFormat.allCases.map(\.contentType).first { type.conforms(to: $0) } }
     }
 
     nonisolated private static func actualImageContentType(at url: URL) -> UTType? {
@@ -474,10 +423,6 @@ enum ScreenshotFileActions {
             return nil
         }
 
-        guard let type = UTType(identifier as String) else { return nil }
-        if type.conforms(to: .png) { return .png }
-        if type.conforms(to: .jpeg) { return .jpeg }
-        if type.conforms(to: .heic) { return .heic }
-        return type
+        return UTType(identifier as String)
     }
 }
