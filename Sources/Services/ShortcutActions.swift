@@ -39,10 +39,10 @@ extension ShortcutService {
         case .restoreLastCapture, .pinLastCapture, .editClipboard:
             if action == .editClipboard {
                 do {
-                    if let url = try ClipboardImage.fileURL(fileName: {
+                    if let url = try ClipboardImage.fileURL(fileTypes: [.image, .movie], fileName: {
                         ScreenshotFileNaming.currentFileName(extension: $0)
                     }) {
-                        PreviewPanelPresenter.shared.openEditor(for: url)
+                        await OpenedFile.open(url)
                         return
                     }
                 } catch {
@@ -57,7 +57,7 @@ extension ShortcutService {
                 ?? HistoryStore.shared.records.first.map { HistoryStore.shared.displayURLForRecord($0) }
             guard let url, FileManager.default.fileExists(atPath: url.path) else {
                 let message = action == .editClipboard
-                    ? "Copy an image or take a screenshot first."
+                    ? "Copy an image or a movie, or take a screenshot first."
                     : "Take a screenshot or open Media Gallery to find a saved capture."
                 ToastWindow.shared.show(isError: true, title: "No capture available", message: message, systemIcon: "photo", on: screen)
                 return
@@ -87,6 +87,8 @@ extension ShortcutService {
             if panel.runModal() == .OK {
                 panel.urls.forEach { PreviewPanelPresenter.shared.openEditor(for: $0) }
             }
+        case .ocrFile:
+            await FileTextRecognition.chooseFiles(on: screen)
         case .togglePreviews:
             PreviewOverlay.shared.toggleVisibility()
         case .savePreviews:

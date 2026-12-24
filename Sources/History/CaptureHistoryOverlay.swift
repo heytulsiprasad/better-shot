@@ -67,7 +67,10 @@ final class CaptureHistoryOverlay {
     /// Brings a capture back as if it had just been taken: on the clipboard and in the preview deck.
     func restore(_ record: CaptureRecord) {
         withFile(of: record) { url, screen in
-            if record.kind == .screenshot { try? ScreenshotFileActions.copyImageToClipboard(from: url) }
+            if record.kind == .screenshot {
+                do { try ScreenshotFileActions.copyImageToClipboard(from: url) }
+                catch { report("Couldn’t copy", error.localizedDescription, on: screen) }
+            }
             PreviewOverlay.shared.show(url: url, on: screen, automaticallyDismiss: false)
         }
     }
@@ -82,14 +85,31 @@ final class CaptureHistoryOverlay {
 
     /// Moves the original, the saved copy, and the edit files to the Trash, the way Media Gallery does.
     func moveToTrash(_ record: CaptureRecord) {
-        let items = MediaGalleryItem.collect(history: HistoryStore.shared, edits: ScreenshotHistoryStore.shared.items,
-                                             projects: RecordingProjectStore.shared.projects)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = MediaGalleryItem.trashQuestion
+        alert.informativeText = MediaGalleryItem.trashWarning(record.displayName)
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Move to Trash").hasDestructiveAction = true
+        PreviewWindowCaptureExclusion.shared.register(window: alert.window)
+        NSApp.activate(ignoringOtherApps: true)
+        let isConfirmed = alert.runModal() == .alertSecondButtonReturn
+        panel?.makeKey()
+        guard isConfirmed else { return }
+
+        // Collecting a library of thousands takes about a second. Only a recording can have a second entry of its own.
+        let history = HistoryStore.shared
+        let records = record.kind == .recording ? history.records.filter { $0.kind == .recording } : [record]
         do {
-            try items.first { $0.captureIDs.contains(record.id) }?.deleteLocal()
+            try MediaGalleryItem.collect(history: history, records: records, edits: ScreenshotHistoryStore.shared.items, projects: [])
+                .first { $0.captureIDs.contains(record.id) }?.deleteLocal()
         } catch {
-            ToastWindow.shared.show(isError: true, title: "Couldn’t move to Trash", message: error.localizedDescription,
-                systemIcon: "exclamationmark.triangle", on: panel?.screen)
+            report("Couldn’t move to Trash", error.localizedDescription, on: panel?.screen)
         }
+    }
+
+    private func report(_ title: String, _ message: String, on screen: NSScreen?) {
+        ToastWindow.shared.show(isError: true, title: title, message: message, systemIcon: "exclamationmark.triangle", on: screen)
     }
 
     private func withFile(of record: CaptureRecord, perform action: (URL, NSScreen?) -> Void) {
@@ -97,8 +117,7 @@ final class CaptureHistoryOverlay {
         let screen = panel?.screen
         dismiss()
         guard FileManager.default.fileExists(atPath: url.path) else {
-            ToastWindow.shared.show(isError: true, title: "Capture unavailable", message: "This file has been moved or deleted.",
-                systemIcon: "exclamationmark.triangle", on: screen)
+            report("Capture unavailable", "This file has been moved or deleted.", on: screen)
             return
         }
         action(url, screen)
@@ -108,27 +127,28 @@ final class CaptureHistoryOverlay {
 
     private func installDismissMonitors() {
         let escape: UInt16 = 53
-        // A local monitor only sees keys while BetterShot has the focus, so a global one covers the rest.
+        let events: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown]
+        // Not driven by didResignKey: macOS hands the key status of an accessory app back to
+        // the previous app on its own, which would close the panel a moment after it opened.
         monitors = [
-            NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard event.keyCode == escape else { return event }
+            // BetterShot's own events. A selector or an editor in front of the panel still gets its key or click.
+            NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
+                guard let panel = self?.panel, NSApp.modalWindow == nil else { return event }
+                let isInPanel = event.window === panel
+                guard event.type == .keyDown ? event.keyCode == escape : !isInPanel else { return event }
                 DispatchQueue.main.async { self?.dismiss() }
-                return nil
+                return isInPanel ? nil : event
             },
-            NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard event.keyCode == escape else { return }
-                DispatchQueue.main.async { self?.dismiss() }
-            },
-            // Not driven by didResignKey: macOS hands the key status of an accessory app back to
-            // the previous app on its own, which would close the panel a moment after it opened.
-            NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            // The events of every other app.
+            NSEvent.addGlobalMonitorForEvents(matching: events) { [weak self] event in
+                guard event.type != .keyDown || event.keyCode == escape else { return }
                 DispatchQueue.main.async { self?.dismiss() }
             },
         ].compactMap { $0 }
     }
 }
 
-/// Borderless panels refuse key status by default, which would block Escape.
+/// Borderless panels refuse key status by default, which would block the keyboard.
 private final class HistoryPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
@@ -153,8 +173,12 @@ private enum HistoryFilter: String, CaseIterable, Identifiable {
 
 struct CaptureHistoryView: View {
     let overlay: CaptureHistoryOverlay
+    /// What a Mac's delete key sends. SwiftUI's `.delete` is U+0008, which no Mac key produces.
+    private static let deleteKey = KeyEquivalent("\u{7F}")
 
     @State private var filter = HistoryFilter.all
+    @State private var selection: UUID?
+    @FocusState private var isFocused: Bool
 
     private var records: [CaptureRecord] {
         // A shared capture stays in history for its link after its files are gone; there is nothing to show for it here.
@@ -178,15 +202,33 @@ struct CaptureHistoryView: View {
                     .frame(maxHeight: .infinity)
             } else {
                 GeometryReader { geometry in
-                    ScrollView(.horizontal) {
-                        LazyHStack(alignment: .top, spacing: 14) {
-                            ForEach(records) { CaptureHistoryCard(record: $0, overlay: overlay) }
+                    ScrollViewReader { scroller in
+                        ScrollView(.horizontal) {
+                            LazyHStack(alignment: .top, spacing: 14) {
+                                ForEach(records) { CaptureHistoryCard(record: $0, overlay: overlay, isSelected: $0.id == selection) }
+                            }
+                            .padding(.horizontal, 22)
+                            // Centers a short row; a longer one scrolls.
+                            .frame(minWidth: geometry.size.width)
                         }
-                        .padding(.horizontal, 22)
-                        // Centers a short row; a longer one scrolls.
-                        .frame(minWidth: geometry.size.width)
+                        .scrollIndicators(.never)
+                        .focusable()
+                        .focusEffectDisabled()
+                        .focused($isFocused)
+                        .onAppear { isFocused = true }
+                        .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+                            let step = press.key == .leftArrow ? -1 : 1
+                            let index = records.firstIndex { $0.id == selection }.map { min(max($0 + step, 0), records.count - 1) } ?? 0
+                            selection = records[index].id
+                            scroller.scrollTo(records[index].id)
+                            return .handled
+                        }
+                        .onKeyPress(keys: [.return, .space, Self.deleteKey], phases: .down) { press in
+                            guard let record = records.first(where: { $0.id == selection }) else { return .ignored }
+                            if press.key == Self.deleteKey { overlay.moveToTrash(record) } else { overlay.openInEditor(record) }
+                            return .handled
+                        }
                     }
-                    .scrollIndicators(.never)
                 }
                 .padding(.bottom, 18)
             }
@@ -225,10 +267,13 @@ struct CaptureHistoryView: View {
 private struct CaptureHistoryCard: View {
     let record: CaptureRecord
     let overlay: CaptureHistoryOverlay
+    let isSelected: Bool
 
     @State private var thumbnail: NSImage?
     @State private var isUnreadable = false
     @State private var isHovered = false
+
+    private var isActive: Bool { isHovered || isSelected }
 
     private static let thumbnails: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
@@ -242,7 +287,7 @@ private struct CaptureHistoryCard: View {
                 .frame(width: 176, height: 116)
                 .background(.white.opacity(0.1))
                 .overlay {
-                    if isHovered {
+                    if isActive {
                         Color.black.opacity(0.45)
                         Button { overlay.restore(record) } label: {
                             Label("Restore", systemImage: "arrow.uturn.backward")
@@ -251,12 +296,12 @@ private struct CaptureHistoryCard: View {
                                 .padding(.vertical, 4)
                                 .background(Color.accentColor, in: Capsule())
                         }
-                        .help("Copy it and show it in the preview deck again")
+                        .help(record.kind == .screenshot ? "Copy it and show it in the preview deck again" : "Show it in the preview deck again")
                     }
                 }
                 .overlay(alignment: .topTrailing) {
-                    if isHovered {
-                        Button("Move to Trash", systemImage: "xmark.circle.fill") { overlay.moveToTrash(record) }
+                    if isActive {
+                        Button("Move to Trash…", systemImage: "xmark.circle.fill") { overlay.moveToTrash(record) }
                             .labelStyle(.iconOnly)
                             .symbolRenderingMode(.palette)
                             .foregroundStyle(.white, .black.opacity(0.55))
@@ -270,7 +315,7 @@ private struct CaptureHistoryCard: View {
                 .clipShape(.rect(cornerRadius: 8))
                 .overlay {
                     RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(isHovered ? Color.accentColor : .white.opacity(0.14), lineWidth: isHovered ? 2 : 1)
+                        .strokeBorder(isActive ? Color.accentColor : .white.opacity(0.14), lineWidth: isActive ? 2 : 1)
                 }
 
             Text(record.createdAt.formatted(.relative(presentation: .named)))
@@ -286,13 +331,13 @@ private struct CaptureHistoryCard: View {
             Button("Open in Editor") { overlay.openInEditor(record) }
             Button("Reveal in Finder") { overlay.revealInFinder(record) }
             Divider()
-            Button("Move to Trash", role: .destructive) { overlay.moveToTrash(record) }
+            Button("Move to Trash…", role: .destructive) { overlay.moveToTrash(record) }
         }
         .help(record.displayName)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(record.displayName)
         .accessibilityValue(record.createdAt.formatted(.relative(presentation: .named)))
-        .accessibilityAddTraits(.isButton)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { overlay.openInEditor(record) }
         .accessibilityAction(named: "Restore") { overlay.restore(record) }
         .accessibilityAction(named: "Move to Trash") { overlay.moveToTrash(record) }

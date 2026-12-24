@@ -43,7 +43,7 @@ final class CloudUploader {
         itemID: UUID,
         fileURL: URL,
         named name: String,
-        title: String? = nil
+        options: CloudUploadOptions = CloudUploadOptions()
     ) async throws -> CloudUploadResult {
         try Task.checkCancellation()
         let stagingDir = FileManager.default.temporaryDirectory
@@ -51,17 +51,22 @@ final class CloudUploader {
         try? FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: stagingDir) }
 
-        let uploadFile = await Self.prepareUpload(of: fileURL, named: name, into: stagingDir)
+        var uploadFile = await Self.prepareUpload(of: fileURL, named: name, into: stagingDir)
+        try Task.checkCancellation()
+        if let password = options.password {
+            uploadFile = try await Self.protectedPage(for: uploadFile, title: options.trimmedTitleOrNil, password: password, in: stagingDir)
+        }
 
         try Task.checkCancellation()
         let pageURL = try await R2Uploader.shared.uploadShare(
             itemID: itemID,
             fileURL: uploadFile,
-            title: title
+            title: options.trimmedTitleOrNil,
+            delivery: options.delivery
         )
 
         return CloudUploadResult(
-            id: ShareBundle.slug(for: itemID),
+            id: R2Uploader.slug(fromShareLink: pageURL.absoluteString) ?? "",
             url: pageURL.absoluteString,
             filename: uploadFile.lastPathComponent,
             size: Self.fileSize(of: uploadFile)
@@ -70,6 +75,15 @@ final class CloudUploader {
 
     func cancelUpload(for itemID: UUID) {
         R2Uploader.shared.cancel(itemID: itemID)
+    }
+
+    /// Encrypts `file` into a page of its own. The page's name says nothing about the capture.
+    @concurrent
+    nonisolated private static func protectedPage(for file: URL, title: String?, password: String, in directory: URL) async throws -> URL {
+        let page = directory.appendingPathComponent(ProtectedPage.fileName)
+        let header = ProtectedPage.Header(name: file.lastPathComponent, type: ShareBundle.mimeType(for: file), title: title)
+        try ProtectedPage.write(file, header: header, password: password, to: page)
+        return page
     }
 
     // MARK: - Local compression

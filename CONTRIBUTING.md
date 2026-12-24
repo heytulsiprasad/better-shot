@@ -117,14 +117,14 @@ changes do not need README or changelog edits unless explicitly requested.
 
 | Location | Start here for |
 | --- | --- |
-| [Sources/App/](Sources/App/) | App lifecycle, onboarding, and URL actions |
+| [Sources/App/](Sources/App/) | App lifecycle, onboarding, links, opened files, and Services |
 | [Sources/Capture/](Sources/Capture/) | Screenshot orchestration, selection, OCR, and color picking |
 | [Sources/Preview/](Sources/Preview/) | Floating capture deck, private staging, and pinned images |
 | [Sources/History/](Sources/History/) | Capture records, retention, and source/export path resolution |
 | [Sources/Models/](Sources/Models/) | Preferences, capture models, backgrounds, and onboarding state |
 | [Sources/Services/](Sources/Services/) | Shortcut catalog and dispatch, image framing, and updater |
 | [Sources/Settings/](Sources/Settings/) | Native settings and preference bindings |
-| [Sources/Sharing/](Sources/Sharing/) | R2 credentials, signed requests, uploads, and share manifests |
+| [Sources/Sharing/](Sources/Sharing/) | R2 credentials, signed requests, uploads, share manifests, and password pages |
 | [Sources/Views/](Sources/Views/) | Menu tray, onboarding views, shared surfaces, and status toasts |
 | [Sources/BetterShot/](Sources/BetterShot/) | Image editor, recording, video studio, and rendering |
 | [Resources/](Resources/) | App/menu icons, backgrounds, entitlements, and onboarding media |
@@ -206,7 +206,9 @@ native mode must never snapshot displays.
 Window screenshots use `/usr/sbin/screencapture -i -w`, retaining cancellation,
 shadow options, native pixel dimensions, and private PNG staging.
 OCR and color results copy through `CaptureOrchestrator.completeTextCapture`;
-empty OCR must not erase the clipboard.
+empty OCR must not erase the clipboard. `FileTextRecognition` reads image files and PDF
+pages and ends there too. `RecognizedText` joins wrapped lines and finds a web or mail
+link, which the toast offers with its host in view; never open one without a click.
 Recording areas use BetterShot's adjustable AppKit selector.
 `RecordingPickerControls` owns the compact `RecordingOptionsView`. Keep the 0.5.4 Display/Window/Area and Camera/Mic/Audio/Script strip in the floating bar.
 Discard and Start Over, including their shortcuts, use
@@ -251,6 +253,37 @@ extension without stripping another dotted suffix. Video saves stage the complet
 copy/remux before replacing an export, and choose collision-free default names
 after asynchronous conversion. Keep the naming and failed-save regressions in
 `Tests/ExportIntegration.swift` against these production paths.
+
+### History and upgrades
+
+`HistoryStore` never loses the list of captures. Without a chosen retention limit it
+keeps everything, and `AppPreferences.storeHistoryLimit` stores that choice, because
+upstream builds read a missing limit as 100 and delete the rest. A manifest with a
+damaged entry is copied to `history-unreadable.json` before it is replaced, and one
+that cannot be read or copied is not replaced at all. `AfterCaptureActions.keepEarlierBehavior`
+writes down what the fork's 0.3.7 build did without a setting; it recognizes that build by
+the file names in its history. `MediaGalleryItem.deleteLocal` serves both Media Gallery and
+the history bar (`CaptureHistoryOverlay`): it leaves files that belong to another capture
+and refuses a recording that is open in the editor. `checkEarlierLibrarySurvives`,
+`checkScreenshotSavingDefaults`, and `checkGalleryDeletion` cover these rules.
+
+Remove captures older than, in Settings > General > Recent Captures, defaults to Never.
+`HistoryAgeRule` decides what goes, and `HistoryStore.remove(_:trash:)` moves only files
+inside the library to the Trash. Captures on screen, recordings with unsaved or unreadable
+edits, and entries with a cloud link stay, and nothing moves while an editor is open. A new
+place that shows a library file belongs in `HistoryStore.expired(after:edits:projects:now:)`.
+`Tests/HistoryRetentionCheck.swift` and `checkAgeLimit` cover the rule.
+
+### Share links
+
+`ShareDelivery` names what an upload becomes; without a choice it stays the viewer page. A link
+that ends is a presigned URL (`R2SigV4.presignedURL`, seven days at most). Its file goes to the
+private bucket, because the public address would keep serving it. `ProtectedPage` encrypts the
+file, its name, type, and title on this Mac with PBKDF2-HMAC-SHA256 and AES-256-GCM, and writes
+one HTML page whose policy allows its own script and no connection. Never upload, log, or store
+the password. `Tests/ProtectedPageCheck.swift` decrypts the page with its own script in Node,
+`checkProtectedPage` opens it in WebKit, and `Tests/ShareDeliveryCheck.swift` checks each kind
+of upload without a network.
 
 ### Editing, rendering, and persistence
 
@@ -315,9 +348,18 @@ and the recording overlay's existing special-key style. Input-source changes
 refresh labels without changing stored key codes. Number-row labels stay digits,
 and printable keypad keys still pass through the recording modifier guard.
 
-[CaptureURLAction.swift](Sources/App/CaptureURLAction.swift) parses the supported
-`bettershot://` routes. The app delegate dispatches them. Preserve malformed-URL
-rejection and the guard against starting a second recording session.
+[CaptureURLAction.swift](Sources/App/CaptureURLAction.swift) parses the plain
+`bettershot://` routes, which always work. Any web page can open a link, so
+[CaptureURLCommand.swift](Sources/App/CaptureURLCommand.swift) checks every value of the
+others, and `LinkCommands` runs them only after the user has allowed it, through the same
+`CaptureRequest` as every capture. An upload from a link always asks. The app delegate
+dispatches both. Preserve malformed-URL rejection and the guard against starting a second
+recording session.
+
+`OpenedFile` opens what Finder, links, Services, and the clipboard hand over: an image in the
+image editor, a movie as a copy in the studio. The original never changes. `NSServices` in
+`Resources/Info.plist` names the methods of `ServicesProvider`, and BetterShot stays an
+`Alternate` handler for its document types, so it never becomes the default app.
 
 ### 3D video shots
 
@@ -531,9 +573,10 @@ Use short, descriptive commit messages, such as
 reviewer understand the problem, change, and validation without reading the
 original conversation.
 
-[CI](.github/workflows/build.yml) currently runs `make release` and checks that the
-app exists. It does **not** run the full regression suite, so a green CI build
-alone does not replace local validation.
+CI runs the standalone and integration checks on every push
+([checks.yml](.github/workflows/checks.yml)) and `make release` for `main` and pull
+requests ([build.yml](.github/workflows/build.yml)). Neither covers live capture,
+permissions, or global shortcuts, so test those by hand.
 
 [version.json](version.json) is the version source. Do not bump a version or
 publish release binaries as part of a routine contribution. `make ship` is a

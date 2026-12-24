@@ -144,6 +144,13 @@ struct MenuBarContentView: View {
                 }
             }
 
+            TrayGridButton(title: "Recognize Text in Image\u{2026}", icon: "text.viewfinder", action: .ocrFile) {
+                let screen = originScreen
+                dismissPopover()
+                Task { await FileTextRecognition.chooseFiles(on: screen) }
+            }
+            .help("Images and PDF documents. You can also drop a PDF on the menu bar icon, or an image while you hold Option.")
+
             TrayGridButton(title: "History", icon: "clock.arrow.circlepath", action: .history) {
                 let screen = originScreen
                 dismissPopover()

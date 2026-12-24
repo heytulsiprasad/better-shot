@@ -33,6 +33,9 @@ final class EditorCloseGuard: NSObject, NSWindowDelegate {
     /// Waits for that Save and returns false when it failed, keeping the window open for Retry.
     var finishSave: () async -> Bool = { true }
 
+    /// Whether an image or video editor is open, minimized ones included.
+    static var isEditorOpen: Bool { NSApp.windows.contains { $0.delegate is EditorCloseGuard } }
+
     private weak var attachedWindow: NSWindow?
     private nonisolated(unsafe) weak var previousDelegate: NSWindowDelegate?
     private var isPrompting = false

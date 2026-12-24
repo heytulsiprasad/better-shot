@@ -113,6 +113,7 @@ extension ShortcutService {
         case videoPixelate = 216
         case videoInspector = 217
         case videoAddZoom = 218
+        case ocrFile = 31
 
         var title: String {
             switch self {
@@ -123,7 +124,7 @@ extension ShortcutService {
             case .openImage: "Open Image from File"
             case .openSettings: "Open Settings"
             case .unpinAll: "Unpin All Captures"
-            case .editClipboard: "Edit Clipboard Image or Last Capture"
+            case .editClipboard: "Edit Clipboard or Last Capture"
             case .region: "Capture Region"
             case .fullscreen: "Capture Fullscreen"
             case .window: "Capture Window"
@@ -198,6 +199,7 @@ extension ShortcutService {
             case .videoPixelate: "Pixelate Mask"
             case .videoInspector: "Show / Hide Inspector"
             case .videoAddZoom: "Add Zoom at Playhead"
+            case .ocrFile: "Recognize Text in Image File"
             }
         }
 
@@ -205,7 +207,7 @@ extension ShortcutService {
             switch self {
             case .recording, .history, .mediaGallery, .restoreLastCapture, .pinLastCapture, .openImage, .openSettings, .unpinAll, .editClipboard: .general
             case .region, .fullscreen, .window, .previousRegion, .timedRegion, .regionCopy, .regionSave, .regionEdit, .regionPin, .scrollCapture: .screenshots
-            case .ocr, .ocrSingleLine, .colorPicker: .ocr
+            case .ocr, .ocrSingleLine, .colorPicker, .ocrFile: .ocr
             case .recordingOptions, .recordArea, .stopRecording, .pauseRecording, .restartRecording, .discardRecording: .recording
             case .togglePreviews, .savePreviews, .closePreviews: .preview
             case .imageBackground, .imageSelect, .imageCrop, .imageRectangle, .imageFilledRectangle, .imageEllipse, .imageLine, .imageArrow, .imageFreehand, .imageCounter, .imageText, .imageHighlight, .imagePixelate, .imageBlur: .imageTools

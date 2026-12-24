@@ -53,6 +53,19 @@ enum ClipboardImageCheck {
         pasteboard.writeObjects([file as NSURL])
         assert(read()?.standardizedFileURL == file.standardizedFileURL, "a copied image file should be returned as-is")
 
+        // MARK: - A copied movie counts only where movies are welcome, and wins over its Finder icon
+
+        let movie = dir.appendingPathComponent("copied.mov")
+        try! Data([0]).write(to: movie)
+        pasteboard.clearContents()
+        let copiedMovie = NSPasteboardItem()
+        copiedMovie.setString(movie.absoluteString, forType: .fileURL)
+        copiedMovie.setData(source, forType: .png)
+        pasteboard.writeObjects([copiedMovie])
+        let opened = try! ClipboardImage.fileURL(from: pasteboard, fileTypes: [.image, .movie], in: dir) { "x.\($0)" }
+        assert(opened?.standardizedFileURL == movie.standardizedFileURL, "a copied movie should be returned as-is, got \(String(describing: opened))")
+        assert(read()?.pathExtension == "png", "a movie is not an image")
+
         // MARK: - A deleted file reference falls back to the image data
 
         pasteboard.clearContents()
@@ -86,7 +99,7 @@ enum ClipboardImageCheck {
         do { _ = try ClipboardImage.fileURL(from: pasteboard, in: unwritable) { "x.\($0)" } } catch { threw = true }
         assert(threw, "write failure must throw")
 
-        print("ClipboardImageCheck: PNG/JPEG bytes kept, TIFF to PNG, file references, fallbacks, and write failures verified")
+        print("ClipboardImageCheck: PNG/JPEG bytes kept, TIFF to PNG, image and movie file references, fallbacks, and write failures verified")
     }
 
     static func pngImage(width: Int, height: Int) -> Data {

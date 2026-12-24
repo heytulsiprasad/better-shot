@@ -9,6 +9,7 @@ struct SharingSettingsTab: View {
     @State private var secretAccessKey = ""
     @State private var bucket = ""
     @State private var publicBaseURL = ""
+    @State private var privateBucket = ""
     @State private var useDirectLinks = false
 
     @FocusState private var publicURLFocused: Bool
@@ -54,16 +55,18 @@ struct SharingSettingsTab: View {
                 credentialField("Bucket", text: $bucket, prompt: "my-bucket", saving: \.bucket)
                 SettingsDivider()
                 publicURLField
+                SettingsDivider()
+                privateBucketField
             } accessory: {
                 Link("Open R2 Dashboard", destination: Self.dashboardURL)
                     .font(.callout)
             } footer: {
-                Text("In the dashboard, create a bucket, turn on public access or bind a custom domain to it, then create an API token under R2 \u{203A} Manage API Tokens with Object Read & Write. Public Bucket URL is that public address. Your files are served from there, and it is the only place they are stored. Keys are saved to your login Keychain and never leave this Mac.")
+                Text("In the dashboard, create a bucket, turn on public access or bind a custom domain to it, then create an API token under R2 \u{203A} Manage API Tokens with Object Read & Write. Public Bucket URL is that public address. Your files are served from there, and your buckets are the only place they are stored. Keys are saved to your login Keychain and never leave this Mac.")
             }
 
             SettingsGroup("Sharing") {
                 VStack(alignment: .leading, spacing: 0) {
-                    SettingRow("Connection", caption: store.isConfigured ? "Checks that BetterShot can upload to this bucket." : "Fill in all five fields first.") {
+                    SettingRow("Connection", caption: store.isConfigured ? "Checks that BetterShot can upload to \(privateBucket.isEmpty ? "this bucket" : "both buckets")." : "Fill in the fields above first. The private bucket is optional.") {
                         Button {
                             Task { await testConnection() }
                         } label: {
@@ -98,7 +101,7 @@ struct SharingSettingsTab: View {
                     }
                 }
             } footer: {
-                Text("A successful test turns uploads on for you. With uploads off, everything stays on this Mac. A viewer link shows the title, a poster and a download button, and hides the filename behind a random ID; a direct link is the raw file, filename and all.")
+                Text("A successful test turns uploads on for you. With uploads off, everything stays on this Mac. A viewer link shows the title, a poster and a download button, and hides the filename behind a random ID; a direct link is the raw file, filename and all. A link that ends is also the raw file, or a page that asks for the password. The file itself stays in the private bucket until you delete the cloud share in Media Gallery.")
             }
         }
         .onAppear { loadFromStore() }
@@ -201,6 +204,22 @@ struct SharingSettingsTab: View {
         }
     }
 
+    private var privateBucketField: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SettingRow("Private Bucket", caption: "Optional, for links that stop working. Create a second bucket without public access, and let the same API token write to it.") {
+                TextField("Private Bucket", text: $privateBucket, prompt: Text("my-private-bucket"))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 280)
+                    .onChange(of: privateBucket) { _, value in save(value, to: \.privateBucket) }
+            }
+
+            if !privateBucket.isEmpty, let problem = store.snapshot().endDateBlocker {
+                problemLabel(problem)
+            }
+        }
+    }
+
     @ViewBuilder
     private var testStatusLabel: some View {
         switch testStatus {
@@ -296,6 +315,7 @@ struct SharingSettingsTab: View {
         secretAccessKey = store.secretAccessKey
         bucket = store.bucket
         publicBaseURL = store.publicBaseURL
+        privateBucket = store.privateBucket
         useDirectLinks = store.useDirectLinks
 
         // Nothing changes on appear, so no handler would fire: reconcile the stored value here.
