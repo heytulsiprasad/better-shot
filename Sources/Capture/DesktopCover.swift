@@ -70,7 +70,7 @@ final class DesktopCover {
 
     /// A picture of what the desktop shows now, which also covers dynamic, video, and per-Space
     /// wallpapers. The wallpaper's file is the fallback.
-    private static func wallpaper(of screen: NSScreen, in content: SCShareableContent?) async -> CGImage? {
+    static func wallpaper(of screen: NSScreen, in content: SCShareableContent?) async -> CGImage? {
         let bounds = ActiveDisplayResolver.displayID(for: screen).map(CGDisplayBounds) ?? .null
         // macOS 27 keeps the wallpaper one level below the desktop level; the plain backstop sits lower still.
         let desktop = content?.windows.first {

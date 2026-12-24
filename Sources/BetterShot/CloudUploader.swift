@@ -128,6 +128,8 @@ final class CloudUploader {
             return url
         }
 
+        // Most browsers cannot show HEIC, so there the copy goes up even when it is larger.
+        if UTType(filenameExtension: url.pathExtension)?.conforms(to: .heic) == true { return compressed }
         return ShareImageCompressor.smaller(compressed, orOriginal: url)
     }
 

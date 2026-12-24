@@ -162,6 +162,12 @@ struct MenuBarContentView: View {
                 dismissPopover()
                 DispatchQueue.main.async { MediaGalleryWindowController.shared.open(on: screen) }
             }
+
+            TrayGridButton(title: DesktopCover.shared.isShown(for: .user) ? "Show Desktop Icons" : "Hide Desktop Icons",
+                           icon: DesktopCover.shared.isShown(for: .user) ? "eye" : "eye.slash", action: .toggleDesktopIcons) {
+                dismissPopover()
+                Task { await ShortcutService.shared.performGlobal(.toggleDesktopIcons) }
+            }
         }
     }
 

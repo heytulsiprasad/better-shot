@@ -178,10 +178,12 @@ final class AnnotationEditorModel {
         } else {
             renderSourceURL = url
             let presetStore = AnnotationBackgroundPresetStore.shared
-            let activePreset = presetStore.activePreset
+            // A capture that got its own background opens with that one.
+            let look = HistoryStore.shared.record(matching: url)?.look
+            let activePreset = look == nil ? presetStore.activePreset : nil
             backgroundSettings = document?.backgroundSettings
                 ?? activePreset?.settings
-                ?? AppPreferences.defaultBeautifierConfig.annotationBackgroundSettings
+                ?? (look ?? AppPreferences.defaultBeautifierConfig).annotationBackgroundSettings
             appliedBackgroundPresetID = document == nil ? activePreset?.id : nil
         }
 

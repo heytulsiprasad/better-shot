@@ -35,6 +35,7 @@ enum AnnotationRenderer {
             guard let data = try? Data(contentsOf: wallpaper.url, options: .mappedIfSafe) else { return nil }
             digest.update(data: data)
         }
+        digest.update(data: Data("\(AppPreferences.captureFinish(for: sourceURL))".utf8))
         return Data(digest.finalize()) as NSData
     }
 
@@ -102,12 +103,14 @@ enum AnnotationRenderer {
             .appendingPathComponent(".BetterShot-\(UUID().uuidString).\(destinationURL.pathExtension)")
         defer { try? FileManager.default.removeItem(at: stagingURL) }
 
+        // Settings may ask for it, so a picture leaves the editor the way it left the capture.
+        let finish = AppPreferences.captureFinish(for: sourceURL)
         let cacheKey = contentType == .png && (!shapes.isEmpty || backgroundSettings.hasRenderableContent)
             ? pngCacheKey(sourceURL: sourceURL, shapes: shapes, background: backgroundSettings) : nil
         if let cacheKey, let data = pngCache.object(forKey: cacheKey) {
             try Data(referencing: data).write(to: stagingURL)
         } else if shapes.isEmpty, !backgroundSettings.hasRenderableContent,
-           contentType == .png,
+           contentType == .png, !finish.isActive,
            let source = CGImageSourceCreateWithURL(sourceURL as CFURL, nil),
            CGImageSourceGetType(source) as String? == UTType.png.identifier {
             try FileManager.default.copyItem(at: sourceURL, to: stagingURL)
@@ -147,27 +150,11 @@ enum AnnotationRenderer {
                     renderedImage = try renderAnnotatedImage(sourceImage, shapes: shapes, colorSpace: colorSpace)
                 }
 
-                guard let destination = CGImageDestinationCreateWithURL(
-                    stagingURL as CFURL,
-                    contentType.identifier as CFString,
-                    1,
-                    nil
-                ) else {
+                guard let finishedImage = finish.apply(to: renderedImage) else {
                     throw CocoaError(.fileWriteUnknown)
                 }
-
-                var options: CFDictionary?
-                if contentType != .png {
-                    options = [
-                        kCGImageDestinationLossyCompressionQuality: BetterShotPreferences.compressionQuality
-                    ] as CFDictionary
-                }
-
-                CGImageDestinationAddImage(destination, renderedImage, options)
-
-                guard CGImageDestinationFinalize(destination) else {
-                    throw CocoaError(.fileWriteUnknown)
-                }
+                try ImageFileWriter.write(finishedImage, to: stagingURL, as: contentType,
+                                          quality: BetterShotPreferences.compressionQuality, dpi: finish.dpi)
             }
         }
         if let cacheKey, pngCache.object(forKey: cacheKey) == nil,

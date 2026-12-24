@@ -398,7 +398,7 @@ nonisolated enum AnnotationBackgroundRenderer {
         return CGSize(width: width, height: height)
     }
 
-    private static func aspectFillRect(imageSize: CGSize, fillRect: CGRect) -> CGRect {
+    static func aspectFillRect(imageSize: CGSize, fillRect: CGRect) -> CGRect {
         guard imageSize.width > 0, imageSize.height > 0, fillRect.width > 0, fillRect.height > 0 else {
             return fillRect
         }

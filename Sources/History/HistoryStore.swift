@@ -30,9 +30,10 @@ final class HistoryStore {
     /// was given when it was taken; defaults to the source file's own name.
     /// The stored copy keeps the source's extension, since that is its format.
     /// `companion` maps a storage URL to a file that will be written beside it;
-    /// the chosen name leaves that path free too.
+    /// the chosen name leaves that path free too. `look` is what the editor opens the capture with.
     func importCapture(from tempURL: URL, named fileName: String? = nil, deleteSource: Bool = true,
-                       kind: CaptureKind = .screenshot, companion: ((URL) -> URL)? = nil) -> CaptureRecord? {
+                       kind: CaptureKind = .screenshot, look: BeautifierConfig? = nil,
+                       companion: ((URL) -> URL)? = nil) -> CaptureRecord? {
         let kind = CaptureKind.resolved(for: tempURL, fallback: kind)
         let name = fileName ?? tempURL.lastPathComponent
         let storedName = ScreenshotFileNaming.fileName(of: URL(fileURLWithPath: name), extension: tempURL.pathExtension)
@@ -49,13 +50,14 @@ final class HistoryStore {
         }
 
         let size = Self.pixelSize(of: destURL, kind: kind)
-        let record = CaptureRecord(
+        var record = CaptureRecord(
             filename: destURL.lastPathComponent,
             name: name,
             pixelWidth: size.width,
             pixelHeight: size.height,
             kind: kind
         )
+        record.look = look
         insert(record)
 
         if deleteSource {
