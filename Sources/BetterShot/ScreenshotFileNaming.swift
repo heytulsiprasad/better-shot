@@ -25,16 +25,24 @@ nonisolated enum ScreenshotFileNaming {
         case recording = "Recording"
     }
 
+    /// The app in front and its window's title when the capture was taken. Text from other apps, so not trusted.
+    struct Subject: Equatable, Sendable {
+        var app = ""
+        var window = ""
+    }
+
     /// Everything a template is allowed to ask about the capture it names.
     struct Context {
         var date: Date
         var kind: Kind
         var counter: Int
+        var subject: Subject
 
-        init(date: Date = Date(), kind: Kind = .screenshot, counter: Int = 1) {
+        init(date: Date = Date(), kind: Kind = .screenshot, counter: Int = 1, subject: Subject = Subject()) {
             self.date = date
             self.kind = kind
             self.counter = counter
+            self.subject = subject
         }
     }
 
@@ -66,6 +74,8 @@ nonisolated enum ScreenshotFileNaming {
         extension pathExtension: String,
         kind: Kind = .screenshot,
         date: Date = Date(),
+        subject: Subject = Subject(),
+        suffix: String = "",
         in defaults: UserDefaults = .standard
     ) -> String {
         let template = template(in: defaults)
@@ -73,7 +83,8 @@ nonisolated enum ScreenshotFileNaming {
         let name = fileName(
             template: template,
             extension: pathExtension,
-            context: Context(date: date, kind: kind, counter: counter)
+            suffix: suffix,
+            context: Context(date: date, kind: kind, counter: counter, subject: subject)
         )
         if usesCounter(template) { defaults.set(counter + 1, forKey: counterKey) }
         return name
@@ -128,19 +139,30 @@ nonisolated enum ScreenshotFileNaming {
 
     /// The finished name, sanitised and carrying `pathExtension`. An empty or
     /// all-punctuation template falls back to `defaultTemplate` rather than
-    /// producing a file called `.png`.
+    /// producing a file called `.png`. `suffix`, such as `@2x`, goes before the extension.
     static func fileName(
         template: String,
         extension pathExtension: String,
+        suffix: String = "",
         context: Context = Context()
     ) -> String {
         let rendered = sanitized(render(template, context: context))
         let base = rendered.isEmpty ? sanitized(render(defaultTemplate, context: context)) : rendered
+        return finished(base, suffix: suffix, extension: pathExtension)
+    }
+
+    /// The name a person typed for one capture, or nil when nothing usable is left of it. Tokens are not looked up.
+    static func fileName(typed name: String, extension pathExtension: String) -> String? {
+        let base = sanitized(name)
+        return base.isEmpty ? nil : finished(base, suffix: "", extension: pathExtension)
+    }
+
+    private static func finished(_ base: String, suffix: String, extension pathExtension: String) -> String {
         let ext = sanitized(pathExtension)
-        guard !ext.isEmpty else { return base }
         // `{ext}` is a token, so a template may already end with the extension.
-        guard !base.lowercased().hasSuffix(".\(ext.lowercased())") else { return base }
-        return "\(base).\(ext)"
+        let hasExtension = !ext.isEmpty && base.lowercased().hasSuffix(".\(ext.lowercased())")
+        let ending = hasExtension ? String(base.suffix(ext.count + 1)) : ext.isEmpty ? "" : ".\(ext)"
+        return "\(base.dropLast(hasExtension ? ending.count : 0))\(suffix)\(ending)"
     }
 
     /// Substitutes tokens without sanitising or appending an extension. Settings
@@ -216,11 +238,15 @@ nonisolated enum ScreenshotFileNaming {
         switch name {
         case "date": return formatted(context.date, pattern: argument ?? "yyyy-MM-dd")
         case "time": return formatted(context.date, pattern: argument ?? "HH-mm-ss")
+        case "utcdate": return formatted(context.date, pattern: argument ?? "yyyy-MM-dd", timeZone: .gmt)
+        case "utctime": return formatted(context.date, pattern: argument ?? "HH-mm-ss", timeZone: .gmt)
         case "hex": return randomString(from: hexAlphabet, count: count(argument, fallback: 8))
         case "base62": return randomString(from: base62Alphabet, count: count(argument, fallback: 6))
         case "digits": return randomString(from: digitAlphabet, count: count(argument, fallback: 4))
         case "uuid": return UUID().uuidString.lowercased()
         case "counter": return padded(context.counter, width: count(argument, fallback: 1))
+        case "app": return label(context.subject.app, context.kind.rawValue)
+        case "window": return label(context.subject.window, context.subject.app, context.kind.rawValue)
         case "kind": return context.kind.rawValue
         case "ext": return pathExtension
         default: return nil
@@ -246,11 +272,18 @@ nonisolated enum ScreenshotFileNaming {
         return String(repeating: "0", count: width - digits.count) + digits
     }
 
-    private static func formatted(_ date: Date, pattern: String) -> String {
+    private static func formatted(_ date: Date, pattern: String, timeZone: TimeZone = .current) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
         formatter.dateFormat = pattern
         return formatter.string(from: date)
+    }
+
+    /// The first of these texts that still says something once it is cleaned like a whole name. At most 80
+    /// characters, and few enough bytes to leave room for the rest of the name.
+    private static func label(_ texts: String...) -> String {
+        texts.lazy.map { sanitized(String(sanitized($0).prefix(80)), bytes: 120) }.first { !$0.isEmpty } ?? ""
     }
 
     // MARK: - Sanitising
@@ -258,13 +291,15 @@ nonisolated enum ScreenshotFileNaming {
     /// A template is free text, so it can contain a path separator, a colon that
     /// Finder still shows as a slash, or enough characters to blow past the
     /// 255-byte name limit. None of those may reach the file system.
-    private static func sanitized(_ name: String) -> String {
+    private static func sanitized(_ name: String, bytes: Int = 200) -> String {
         let illegal = CharacterSet(charactersIn: "/\\:*?\"<>|")
             .union(.controlCharacters)
             .union(.newlines)
         let cleaned = String(String.UnicodeScalarView(name.unicodeScalars.filter { !illegal.contains($0) }))
-        let trimmed = cleaned.drop { $0 == "." || $0 == " " }
-        return String(trimmed.prefix(200)).trimmingCharacters(in: CharacterSet(charactersIn: " ."))
+        var trimmed = String(cleaned.drop { $0 == "." || $0 == " " }.prefix(200))
+        // The limit counts bytes, and a character in Hindi or Japanese needs three or more of them.
+        while trimmed.utf8.count > bytes { trimmed.removeLast() }
+        return trimmed.trimmingCharacters(in: CharacterSet(charactersIn: " ."))
     }
 
     // MARK: - Insert menu
@@ -289,6 +324,8 @@ nonisolated enum ScreenshotFileNaming {
             MenuItem(title: "Date, dotted", token: "{date:yyyy.MM.dd}"),
             MenuItem(title: "Time", token: "{time}"),
             MenuItem(title: "Time, compact", token: "{time:HHmmss}"),
+            MenuItem(title: "Date, UTC", token: "{utcdate}"),
+            MenuItem(title: "Time, UTC", token: "{utctime}"),
         ]),
         MenuGroup(title: "Random", items: [
             MenuItem(title: "Hex, 8 characters", token: "{hex:8}"),
@@ -302,6 +339,8 @@ nonisolated enum ScreenshotFileNaming {
             MenuItem(title: "Counter, 3 digits", token: "{counter:3}"),
         ]),
         MenuGroup(title: "Capture", items: [
+            MenuItem(title: "App in front", token: "{app}"),
+            MenuItem(title: "Window title", token: "{window}"),
             MenuItem(title: "Screenshot or Recording", token: "{kind}"),
             MenuItem(title: "File extension", token: "{ext}"),
         ]),
