@@ -1,5 +1,8 @@
 import AppKit
 import CoreGraphics
+import CryptoKit
+import ScreenCaptureKit
+import UniformTypeIdentifiers
 
 @MainActor
 @Observable
@@ -7,6 +10,14 @@ final class ScreenCapture {
     static let shared = ScreenCapture()
 
     private(set) var isCapturing = false
+
+    /// What belongs to a window capture besides its picture.
+    struct WindowDetails {
+        /// Nil keeps the look for new captures.
+        var look: BeautifierConfig?
+        var subject: ScreenshotFileNaming.Subject?
+    }
+    private var windowDetails: WindowDetails?
 
     private init() {}
 
@@ -44,9 +55,25 @@ final class ScreenCapture {
         }
         args.append(tempPath)
 
+        let strip = BetterShotPreferences.trimFullscreenMenuBar ? targetDisplayID.flatMap(Self.topStrip(of:)) : nil
         let success = try await runScreencapture(args, output: tempPath)
         guard success, FileManager.default.fileExists(atPath: tempPath) else { return nil }
-        return URL(fileURLWithPath: tempPath)
+        let url = URL(fileURLWithPath: tempPath)
+        guard let strip else { return url }
+        return await Self.rewriting(url) { image in
+            CapturePixels.withoutTop(Int((strip.share * CGFloat(image.height)).rounded()), of: image, onlyIfBlack: strip.isBlack)
+        }
+    }
+
+    /// The part of a display's height that holds the menu bar. While that is hidden, a display with a notch
+    /// can still have a black strip beside it.
+    private static func topStrip(of display: CGDirectDisplayID) -> (share: CGFloat, isBlack: Bool)? {
+        let bounds = CGDisplayBounds(display)
+        if let menuBar = OnScreenWindow.menuBarHeight(on: bounds, in: OnScreenWindow.all()) {
+            return (menuBar / bounds.height, false)
+        }
+        let notch = ActiveDisplayResolver.screen(for: display)?.safeAreaInsets.top ?? 0
+        return notch > 0 ? (notch / bounds.height, true) : nil
     }
 
     // MARK: - Region
@@ -61,13 +88,14 @@ final class ScreenCapture {
             return try await interactiveShot(window: false, includeShadow: false)
         }
 
-        var frozenFrames = AppPreferences.freezeScreenDuringRegionCapture ? try await FrozenScreenCapture.capture() : [:]
+        var frozenFrames = AppPreferences.freezeScreenDuringRegionCapture
+            ? try await FrozenScreenCapture.capture(showsCursor: AppPreferences.includesPointer) : [:]
         switch await RegionSelectionOverlay().selectRegion(frozenFrames: frozenFrames) {
         case .cancelled:
             return nil
         case .window:
             frozenFrames.removeAll()
-            return try await interactiveShot(window: true, includeShadow: false)
+            return try await windowShot()
         case .region(let selection):
             if !frozenFrames.isEmpty {
                 guard let frame = frozenFrames[selection.displayID], frame.pointsRect == CGDisplayBounds(selection.displayID) else {
@@ -107,11 +135,130 @@ final class ScreenCapture {
 
     // MARK: - Window
 
-    func captureWindow(includeShadow: Bool = false) async throws -> URL? {
+    func captureWindow() async throws -> URL? {
         guard !isCapturing else { return nil }
         isCapturing = true
         defer { isCapturing = false }
-        return try await interactiveShot(window: true, includeShadow: includeShadow)
+        return try await windowShot()
+    }
+
+    /// The details of the window capture that just returned, or nil after any other capture. They are handed
+    /// out once.
+    func takeWindowDetails() -> WindowDetails? {
+        defer { windowDetails = nil }
+        return windowDetails
+    }
+
+    /// macOS's window picker, with the shadow and the background from Settings.
+    private func windowShot() async throws -> URL? {
+        let background = AppPreferences.windowBackground
+        let keepsShadow = BetterShotPreferences.captureWindowShadow
+        var hasShadow = keepsShadow || background == .wallpaper
+        let picker = Task { await Self.lastClick() }
+        defer { picker.cancel() }
+        guard var url = try await interactiveShot(window: true, includeShadow: hasShadow) else { return nil }
+        picker.cancel()
+        let click = await picker.value
+        let point = click?.location ?? CGEvent(source: nil)?.location ?? .zero
+        let window = OnScreenWindow.clicked(at: point, in: OnScreenWindow.all())
+
+        var look = AppPreferences.defaultBeautifierConfig
+        if click?.isShiftHeld == true || background == .none {
+            look.style = .none
+            if hasShadow, !keepsShadow, let window, let plain = try? await shot(ofWindow: window.id) {
+                try? FileManager.default.removeItem(at: url)
+                url = plain
+                hasShadow = false
+            }
+        } else if background == .wallpaper, let wallpaper = await Self.wallpaperFile(at: point) {
+            look.style = .wallpaper(WallpaperSource(path: wallpaper.path))
+            look.alignment = .center
+            look.aspectRatio = .auto
+        }
+        if hasShadow {
+            // The picture has the window's own corners and shadow already.
+            look.cornerRadius = 0
+            look.shadowStrength = 0
+            if look.style != .none { url = await Self.rewriting(url, CapturePixels.withEvenMargins) }
+        }
+        windowDetails = WindowDetails(
+            look: look == AppPreferences.defaultBeautifierConfig ? nil : look,
+            subject: window.map {
+                .init(app: NSRunningApplication(processIdentifier: $0.ownerPID)?.localizedName ?? $0.app, window: $0.title)
+            })
+        return url
+    }
+
+    private func shot(ofWindow id: CGWindowID) async throws -> URL? {
+        let tempPath = makeTempPath()
+        let success = try await runScreencapture(["-x", "-o", "-t", "png", "-l", String(id), tempPath], output: tempPath)
+        guard success, FileManager.default.fileExists(atPath: tempPath) else { return nil }
+        return URL(fileURLWithPath: tempPath)
+    }
+
+    /// The last click until this task is cancelled. The picker is another process and tells neither where it was
+    /// clicked nor which key was held. This reads only how many clicks there were, and watches no events.
+    private static func lastClick() async -> (location: CGPoint, isShiftHeld: Bool)? {
+        func clicks() -> UInt32 { CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown) }
+        var count = clicks()
+        var click: (location: CGPoint, isShiftHeld: Bool)?
+        while true {
+            let isLastLook = Task.isCancelled
+            if clicks() != count {
+                count = clicks()
+                click = (CGEvent(source: nil)?.location ?? .zero,
+                         CGEventSource.flagsState(.combinedSessionState).contains(.maskShift))
+            }
+            if isLastLook { return click }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    /// A picture of the wallpaper behind `point`, in a file that the editor can go on using as a background.
+    // ponytail: one file for each different picture, so a moving wallpaper leaves one per capture; delete
+    // them along with their captures if that ever takes much space.
+    private static func wallpaperFile(at point: CGPoint) async -> URL? {
+        let screen = NSScreen.screens.first {
+            ActiveDisplayResolver.displayID(for: $0).map(CGDisplayBounds)?.contains(point) == true
+        } ?? NSScreen.main
+        let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let screen, let picture = await DesktopCover.wallpaper(of: screen, in: content) else { return nil }
+        let folder = ScreenshotHistoryStore.applicationSupportDirectory.appendingPathComponent("Wallpapers", isDirectory: true)
+        return await Task.detached(priority: .userInitiated) { () -> URL? in
+            let scratch = ScreenshotFileNaming.scratchURL("Desktop", extension: "jpg")
+            defer { try? FileManager.default.removeItem(at: scratch) }
+            do {
+                try ImageFileWriter.write(picture, to: scratch, as: .jpeg, quality: 0.9)
+                let digest = SHA256.hash(data: try Data(contentsOf: scratch))
+                let name = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+                let file = folder.appendingPathComponent("Desktop-\(name).jpg")
+                if !FileManager.default.fileExists(atPath: file.path) {
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    try FileManager.default.moveItem(at: scratch, to: file)
+                }
+                return file
+            } catch {
+                return nil
+            }
+        }.value
+    }
+
+    /// The capture with changed pixels, or the capture as it is when `change` has nothing to do or fails.
+    private nonisolated static func rewriting(_ url: URL, _ change: @escaping @Sendable (CGImage) -> CGImage?) async -> URL {
+        await Task.detached(priority: .userInitiated) { () -> URL in
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+                  let changed = change(image) else { return url }
+            let output = ScreenshotFileNaming.scratchURL("Capture", extension: "png")
+            do {
+                try ImageFileWriter.write(changed, to: output, as: .png, quality: 1, dpi: ImageFileWriter.dpi(of: source))
+                try? FileManager.default.removeItem(at: url)
+                return output
+            } catch {
+                try? FileManager.default.removeItem(at: output)
+                return url
+            }
+        }.value
     }
 
     private func interactiveShot(window: Bool, includeShadow: Bool) async throws -> URL? {
@@ -141,11 +288,7 @@ final class ScreenCapture {
 
     func playShutterSound() {
         guard AppPreferences.playSound else { return }
-        let path = "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Screen Capture.aif"
-        let url = URL(fileURLWithPath: path)
-        if let sound = NSSound(contentsOf: url, byReference: true) {
-            sound.play()
-        }
+        NSSound(contentsOf: AppPreferences.shutterSoundURL, byReference: true)?.play()
     }
 
     // MARK: - Helpers
