@@ -473,11 +473,7 @@ extension PointerTravelSample {
 
 nonisolated enum RecordingSessionStore {
     static var recordingsDirectory: URL {
-        let baseURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
-        return baseURL
-            .appendingPathComponent("BetterShot", isDirectory: true)
-            .appendingPathComponent("Recordings", isDirectory: true)
+        ScreenshotHistoryStore.applicationSupportDirectory.appendingPathComponent("Recordings", isDirectory: true)
     }
 
     static func createSession() throws -> RecordingSession {

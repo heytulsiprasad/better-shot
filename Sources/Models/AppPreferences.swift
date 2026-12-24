@@ -288,9 +288,10 @@ enum AppPreferences {
     }
 
     // MARK: - History
-    /// How many captures history keeps. 0 means unlimited.
+    /// How many captures history keeps. 0 means unlimited, the default: a limit deletes
+    /// original captures, so it applies only after the user has chosen one.
     static var historyRetentionLimit: Int {
-        get { UserDefaults.standard.object(forKey: historyRetentionKey) as? Int ?? 100 }
+        get { UserDefaults.standard.integer(forKey: historyRetentionKey) }
         set { UserDefaults.standard.set(newValue, forKey: historyRetentionKey) }
     }
 

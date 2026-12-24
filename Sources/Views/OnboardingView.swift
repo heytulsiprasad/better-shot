@@ -331,9 +331,8 @@ struct OnboardingView: View {
             return
         }
         do {
-            let directory = try FileManager.default.url(for: .applicationSupportDirectory,
-                in: .userDomainMask, appropriateFor: nil, create: true)
-                .appendingPathComponent("BetterShot/Practice", isDirectory: true)
+            let directory = ScreenshotHistoryStore.applicationSupportDirectory
+                .appendingPathComponent("Practice", isDirectory: true)
             let url = try sample.makeWorkingCopy(in: directory, bundle: resourceBundle)
             OnboardingWindowController.shared.finish()
             openEditor(url)

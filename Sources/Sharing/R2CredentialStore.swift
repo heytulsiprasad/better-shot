@@ -52,7 +52,7 @@ final class R2CredentialStore {
     static let shared = R2CredentialStore()
 
     private let defaults = UserDefaults.standard
-    private static let keychainService = "com.bettershot.app.r2"
+    private static let keychainService = "\(Bundle.main.bundleIdentifier ?? "com.bettershot.app").r2"
     // Editor snapshots run in a freshly linked executable, which must never open the user's keys.
     private static let isRunningTests = ProcessInfo.processInfo.environment["BETTERSHOT_TESTING"] == "1"
 

@@ -145,7 +145,7 @@ struct GeneralSettingsTab: View {
     @AppStorage("bs_playSound") private var playSound = true
     @AppStorage("bs_exportFormat") private var exportFormatRaw: String = ExportFormat.png.rawValue
     @AppStorage("bs_exportQuality") private var exportQuality: Double = 0.9
-    @AppStorage("bs_historyRetentionLimit") private var historyRetentionLimit = 100
+    @AppStorage("bs_historyRetentionLimit") private var historyRetentionLimit = HistoryRetention.unlimited.rawValue
     @AppStorage(ScreenshotFileNaming.templateKey) private var fileNameTemplate = ScreenshotFileNaming.defaultTemplate
     @AppStorage(ScreenshotFileNaming.counterKey) private var fileNameCounter = 1
     /// Held rather than computed in `body`: `{hex:8}` would otherwise reshuffle

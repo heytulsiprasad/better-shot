@@ -325,8 +325,7 @@ final class CaptureOrchestrator {
 
     /// Legacy home of duplicated raw copies. Nothing writes here any more; kept so old captures still resolve.
     static var baseStorageDir: URL {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return appSupport.appendingPathComponent("BetterShot/bases", isDirectory: true)
+        ScreenshotHistoryStore.applicationSupportDirectory.appendingPathComponent("bases", isDirectory: true)
     }
 
     static func baseImageURL(for url: URL) -> URL {

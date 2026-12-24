@@ -1100,6 +1100,38 @@ private func checkScreenshotSavingDefaults() {
         check([OnboardingState.seenVersionKey: 2, key: enabled], isNewInstall: false, enabled: enabled)
     }
     precondition(AfterCaptureAction.save.defaultValue(for: .screenshot), "Restore Defaults enables screenshot saving")
+
+    // A 0.3.7 install that never stored a choice keeps saving, where and how it did before.
+    let pictures = FileManager.default.temporaryDirectory.appendingPathComponent("BetterShotPictures-\(UUID().uuidString)")
+    let folder = pictures.appendingPathComponent("BetterShot")
+    try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: pictures) }
+    func upgrade(_ stored: [String: Any], pictures: URL) {
+        defaults.removePersistentDomain(forName: suite)
+        for (key, value) in stored { defaults.set(value, forKey: key) }
+        AfterCaptureActions.keepEarlierBehavior(defaults: defaults, pictures: pictures)
+        AfterCaptureActions.prepareForLaunch(
+            isNewInstall: OnboardingState.prepareForLaunch(defaults: defaults), defaults: defaults)
+    }
+    let legacy = ["bs_defaultBeautifierConfig": Data()]
+    upgrade(legacy, pictures: pictures)
+    precondition(defaults.bool(forKey: key) && defaults.string(forKey: "bs_saveDirectory") == folder.path
+        && defaults.bool(forKey: AppPreferences.openEditorAfterRecordingKey)
+        && defaults.object(forKey: AppPreferences.showCaptureBarAtLaunchKey) as? Bool == false,
+        "A 0.3.7 install must keep saving to its folder after the update")
+    let date = DateComponents(calendar: .current, year: 2026, month: 12, day: 25, hour: 2, minute: 32, second: 47).date!
+    precondition(ScreenshotFileNaming.fileName(template: ScreenshotFileNaming.template(in: defaults), extension: "png",
+        context: .init(date: date)) == "BetterShot 2026-12-25 at 02-32-47.png", "New files keep the old name pattern")
+    defaults.set(false, forKey: key)
+    AfterCaptureActions.keepEarlierBehavior(defaults: defaults, pictures: pictures)
+    precondition(!defaults.bool(forKey: key), "The step runs once; later choices win")
+    upgrade(legacy, pictures: pictures.appendingPathComponent("none"))
+    precondition(defaults.bool(forKey: key) && defaults.string(forKey: "bs_saveDirectory") == nil
+        && defaults.string(forKey: ScreenshotFileNaming.templateKey) == nil, "Without that folder the Desktop stays the default")
+    upgrade(["bs_saveDirectory": "/chosen", key: false, "bs_defaultBeautifierConfig": Data()], pictures: pictures)
+    precondition(defaults.string(forKey: "bs_saveDirectory") == "/chosen" && !defaults.bool(forKey: key), "Stored choices win")
+    upgrade([:], pictures: pictures)
+    precondition(defaults.string(forKey: "bs_saveDirectory") == nil, "A new install is not an upgrade")
     print("PASS screenshot saving defaults: new installs, upgrades, unfinished setup, legacy keys, explicit choices, and relaunch")
 }
 
@@ -1352,8 +1384,63 @@ private func checkScreenshotCopyAndSave(source: URL, directory: URL) async throw
     print("PASS screenshot auto-save default, private opt-out, persistent previews, shortcut overrides, source/export associations, and failure retry")
 }
 
+/// Opens a library in the 0.3.7 format that is larger than every retention choice. No launch may cost a file.
+@MainActor
+private func checkEarlierLibrarySurvives(source: URL, directory: URL) throws {
+    let fm = FileManager.default
+    let library = directory.appendingPathComponent("earlier-library")
+    let exports = directory.appendingPathComponent("earlier-exports")
+    for folder in [library, exports, CaptureOrchestrator.baseStorageDir] {
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+    let manifest = library.appendingPathComponent("history.json")
+    let count = 2_261
+    var entries: [[String: Any]] = []
+    var files: [URL] = []
+    for index in 0..<count {
+        let export = exports.appendingPathComponent("BetterShot \(index).png")
+        let original = library.appendingPathComponent("bettershot_\(index).png")
+        for url in [original, export, CaptureOrchestrator.baseImageURL(for: export)] {
+            fm.createFile(atPath: url.path, contents: Data("x".utf8))
+            files.append(url)
+        }
+        entries.append(["id": UUID().uuidString, "createdAt": 800_000_000 - Double(index), "filename": original.lastPathComponent,
+                        "pixelWidth": 1, "pixelHeight": 1, "kind": "screenshot", "hasAnnotations": false, "beautifiedPath": export.path])
+    }
+    func write(_ entries: [[String: Any]]) throws {
+        try JSONSerialization.data(withJSONObject: entries).write(to: manifest)
+    }
+    func putAside() -> [Data] {
+        try! fm.contentsOfDirectory(at: library, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("history-unreadable") }.map { try Data(contentsOf: $0) }
+    }
+    precondition(UserDefaults.standard.object(forKey: "bs_historyRetentionLimit") == nil, "This check needs an unset limit")
+
+    try write(entries)
+    let store = HistoryStore(storageDirectory: library)
+    precondition(store.records.count == count, "Every 0.3.7 entry must load, got \(store.records.count)")
+    _ = store.importCapture(from: source, deleteSource: false)
+    precondition(HistoryStore(storageDirectory: library).records.count == count + 1, "A new capture must not push out an old one")
+    precondition(putAside().isEmpty, "A healthy manifest stays in place")
+
+    entries[7]["kind"] = "hologram"
+    try write(entries)
+    precondition(HistoryStore(storageDirectory: library).records.count == count - 1, "One damaged entry must not hide the others")
+    precondition(putAside().count == 1, "The entry that did not load stays on disk")
+
+    let broken = Data("[{\"id\":".utf8)
+    try broken.write(to: manifest)
+    _ = HistoryStore(storageDirectory: library).importCapture(from: source, deleteSource: false)
+    precondition(HistoryStore(storageDirectory: library).records.count == 1, "History keeps working after a damaged manifest")
+    precondition(putAside().contains(broken), "A damaged manifest is put aside, never overwritten")
+    precondition(files.allSatisfy { fm.fileExists(atPath: $0.path) },
+                 "Launches, new captures, and damaged manifests must keep every original, export, and base image")
+    print("PASS a 0.3.7 library of \(count) captures keeps all \(files.count) files across launches and damaged manifests")
+}
+
 @MainActor
 private func checkCaptureStorage(image: CGImage, source: URL, directory: URL) async throws {
+    try checkEarlierLibrarySurvives(source: source, directory: directory)
     let history = HistoryStore(storageDirectory: directory.appendingPathComponent("history"))
     let first = history.importCapture(from: source, deleteSource: false)!
     let second = history.importCapture(from: source, deleteSource: false)!

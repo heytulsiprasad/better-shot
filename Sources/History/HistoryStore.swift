@@ -18,9 +18,6 @@ final class HistoryStore {
 
         try? FileManager.default.createDirectory(at: storageDir, withIntermediateDirectories: true)
         loadRecords()
-        if storageDirectory == nil, ProcessInfo.processInfo.environment["BETTERSHOT_TESTING"] != "1" {
-            pruneOrphanedBases()
-        }
     }
 
     // MARK: - Import
@@ -287,26 +284,26 @@ final class HistoryStore {
         saveRecords()
     }
 
-    /// Removes leftovers from when every capture kept a duplicated raw copy under `BetterShot/bases`.
-    private func pruneOrphanedBases() {
-        let dir = CaptureOrchestrator.baseStorageDir
-        guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
-
-        var referenced = Set(records.map { CaptureOrchestrator.baseImageURL(for: urlForRecord($0)).path })
-        referenced.formUnion(records.compactMap { $0.beautifiedPath }.map {
-            CaptureOrchestrator.baseImageURL(for: URL(fileURLWithPath: $0)).path
-        })
-
-        for file in files where !referenced.contains(file.path) {
-            try? FileManager.default.removeItem(at: file)
-        }
-    }
-
     // MARK: - Persistence
 
+    /// A history entry that may be damaged, so one bad record does not take the others with it.
+    private struct StoredRecord: Decodable {
+        let record: CaptureRecord?
+        init(from decoder: Decoder) { record = try? CaptureRecord(from: decoder) }
+    }
+
     private func loadRecords() {
-        guard let data = try? Data(contentsOf: manifestURL) else { return }
-        let decoded = (try? JSONDecoder().decode([CaptureRecord].self, from: data)) ?? []
+        guard FileManager.default.fileExists(atPath: manifestURL.path) else { return }
+        let stored = (try? Data(contentsOf: manifestURL))
+            .flatMap { try? JSONDecoder().decode([StoredRecord].self, from: $0) }
+        let decoded = stored?.compactMap(\.record) ?? []
+        let isDamaged = stored?.count != decoded.count
+        if isDamaged {
+            // The next save replaces the manifest, and with it the only list of the files
+            // behind the entries that did not decode. Put the original aside first.
+            let aside = ScreenshotFileNaming.uniqueURL(for: "history-unreadable.json", in: storageDir, separator: "-")
+            try? FileManager.default.moveItem(at: manifestURL, to: aside)
+        }
         // Filter out records whose files no longer exist
         records = decoded.map { record in
             var record = record
@@ -316,7 +313,7 @@ final class HistoryStore {
             FileManager.default.fileExists(atPath: urlForRecord($0).path) || $0.shareURL != nil
         }
         trimToRetentionLimit()
-        if records.count != decoded.count { saveRecords() }
+        if isDamaged || records.count != decoded.count { saveRecords() }
     }
 
     /// Drops the oldest records past the retention limit, deleting only files BetterShot owns.

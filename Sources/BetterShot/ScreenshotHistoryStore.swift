@@ -104,14 +104,17 @@ struct ScreenshotHistoryItem: Identifiable, Codable, Equatable {
 final class ScreenshotHistoryStore {
     static let shared = ScreenshotHistoryStore()
 
-    private static let testingDirectory = FileManager.default.temporaryDirectory
+    nonisolated private static let testingDirectory = FileManager.default.temporaryDirectory
         .appendingPathComponent("BetterShotHistoryTests-\(UUID().uuidString)", isDirectory: true)
 
-    static var applicationSupportDirectory: URL {
+    /// The root of everything BetterShot stores. A build with its own bundle id, such as a
+    /// development copy, gets its own folder, so it can never touch the installed app's library.
+    nonisolated static var applicationSupportDirectory: URL {
         if ProcessInfo.processInfo.environment["BETTERSHOT_TESTING"] == "1" { return testingDirectory }
         let baseURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
-        return baseURL.appendingPathComponent("BetterShot", isDirectory: true)
+        let bundleID = Bundle.main.bundleIdentifier ?? "com.bettershot.app"
+        return baseURL.appendingPathComponent(bundleID == "com.bettershot.app" ? "BetterShot" : "BetterShot-\(bundleID)", isDirectory: true)
     }
 
     static var historyDirectory: URL {

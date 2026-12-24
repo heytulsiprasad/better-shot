@@ -6,8 +6,7 @@ enum DeckStaging {
         if ProcessInfo.processInfo.environment["BETTERSHOT_TESTING"] == "1" {
             return FileManager.default.temporaryDirectory.appendingPathComponent("BetterShotDeckTests-\(UUID().uuidString)")
         }
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return appSupport.appendingPathComponent("BetterShot/deck", isDirectory: true)
+        return ScreenshotHistoryStore.applicationSupportDirectory.appendingPathComponent("deck", isDirectory: true)
     }()
 
     private static var savedCopies: [URL: URL] = [:]

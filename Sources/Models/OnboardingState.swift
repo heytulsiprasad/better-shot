@@ -6,14 +6,19 @@ enum OnboardingState {
     static let seenVersionKey = "bs_onboardingSeenVersion"
     static let stepKey = "bs_onboardingStep"
 
+    /// An install that predates onboarding: it has preferences but no marker.
+    static func isUnmarkedUpgrade(defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: seenVersionKey) == nil && defaults.dictionaryRepresentation().keys.contains {
+            $0.hasPrefix("bs_") || $0.hasPrefix("recordingStudio.")
+        }
+    }
+
     /// Run before launch migrations create preferences. Returns true only for a new install,
     /// not a permission restart or an upgrade with unfinished setup.
     @discardableResult
     static func prepareForLaunch(defaults: UserDefaults = .standard) -> Bool {
         guard defaults.object(forKey: seenVersionKey) == nil else { return false }
-        let existingUser = defaults.dictionaryRepresentation().keys.contains {
-            $0.hasPrefix("bs_") || $0.hasPrefix("recordingStudio.")
-        }
+        let existingUser = isUnmarkedUpgrade(defaults: defaults)
         defaults.set(existingUser ? currentVersion : 0, forKey: seenVersionKey)
         return !existingUser
     }

@@ -80,6 +80,25 @@ enum AfterCaptureAction: String, CaseIterable, Identifiable {
 }
 
 enum AfterCaptureActions {
+    /// Builds before 0.5 saved every screenshot, opened each recording in the editor, and stayed
+    /// quiet at launch, without storing any of it as a preference. Write those choices down, so
+    /// the update does not stop saving. Run before `OnboardingState.prepareForLaunch` sets its marker.
+    static func keepEarlierBehavior(defaults: UserDefaults = .standard, pictures: URL = .picturesDirectory) {
+        guard OnboardingState.isUnmarkedUpgrade(defaults: defaults) else { return }
+        var choices: [String: Any] = [
+            AfterCaptureAction.save.storageKey(for: .screenshot): true,
+            AppPreferences.openEditorAfterRecordingKey: true,
+            AppPreferences.showCaptureBarAtLaunchKey: false,
+        ]
+        // The fork's last 0.3.7 build saved here, under these names, instead of on the Desktop.
+        let folder = pictures.appendingPathComponent("BetterShot", isDirectory: true)
+        if FileManager.default.fileExists(atPath: folder.path) {
+            choices["bs_saveDirectory"] = folder.path
+            choices[ScreenshotFileNaming.templateKey] = "BetterShot {date} at {time}"
+        }
+        for (key, value) in choices where defaults.object(forKey: key) == nil { defaults.set(value, forKey: key) }
+    }
+
     /// Pin the previous default off on upgrades, including installs that never
     /// touched the toggle. Explicit choices always win; dormant legacy keys do not.
     static func prepareForLaunch(isNewInstall: Bool, defaults: UserDefaults = .standard) {
