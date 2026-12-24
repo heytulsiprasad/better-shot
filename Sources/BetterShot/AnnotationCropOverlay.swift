@@ -22,18 +22,94 @@ struct AnnotationCropOverlay: View {
     let imageFrame: CGRect
 
     var body: some View {
-        CropAdjustmentOverlay(
-            imageFrame: imageFrame,
-            coordinateSpaceName: AnnotationCanvasCoordinateSpace.name,
-            cropRect: model.cropRect.standardized,
-            showsEdgeHandles: !model.cropAspect.locksAspect,
-            onResize: { handle, point in
-                model.updateCrop(handle: handle, toNormalized: point)
-            },
-            onMove: { start, delta in
-                model.cropRect = CropRectEditor.move(start, by: delta)
+        ZStack(alignment: .topLeading) {
+            if !model.cropGrowingSides.isEmpty {
+                addedArea
             }
-        )
+            CropAdjustmentOverlay(
+                imageFrame: imageFrame,
+                coordinateSpaceName: AnnotationCanvasCoordinateSpace.name,
+                cropRect: model.cropRect.standardized,
+                showsEdgeHandles: !model.cropAspect.locksAspect,
+                onResize: { handle, point in
+                    model.updateCrop(handle: handle, toNormalized: point)
+                },
+                onMove: { start, delta in
+                    model.moveCrop(from: start, byNormalized: delta)
+                },
+                onEnded: model.updateCropExtent
+            )
+        }
+    }
+
+    /// What the crop puts beside the picture.
+    private var addedArea: some View {
+        ZStack {
+            if let color = model.cropFillColor {
+                Color(cgColor: color)
+            } else {
+                TransparencyGrid()
+            }
+        }
+        .mask {
+            Path { path in
+                let crop = model.cropRect.standardized
+                let frame = CGRect(
+                    x: imageFrame.minX + crop.minX * imageFrame.width,
+                    y: imageFrame.minY + crop.minY * imageFrame.height,
+                    width: crop.width * imageFrame.width,
+                    height: crop.height * imageFrame.height
+                )
+                path.addRect(frame)
+                path.addRect(frame.intersection(imageFrame))
+            }
+            .fill(style: FillStyle(eoFill: true))
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Chooses what goes into the area that the crop frame adds around the picture.
+struct AnnotationCropFillMenu: View {
+    @Bindable var model: AnnotationEditorModel
+
+    var body: some View {
+        Menu {
+            Picker("Fill", selection: $model.cropFill) {
+                Text("Automatic").tag(CropFill.automatic)
+                Text("Transparent").tag(CropFill.transparent)
+                Text("Color").tag(CropFill.color(swatch))
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            Label(title, systemImage: "paintbrush").labelStyle(.titleAndIcon)
+        }
+        .help("What fills the canvas around the image. Automatic takes the color at the image’s edges when it is even there.")
+        .disabled(model.cropGrowingSides.isEmpty)
+
+        if case .color = model.cropFill {
+            ColorPicker("Fill color", selection: Binding(
+                get: { swatch.color },
+                set: { model.cropFill = .color(.custom(from: $0)) }
+            ), supportsOpacity: false)
+            .labelsHidden()
+            .disabled(model.cropGrowingSides.isEmpty)
+        }
+    }
+
+    private var swatch: AnnotationSwatch {
+        if case .color(let swatch) = model.cropFill { return swatch }
+        return .white
+    }
+
+    private var title: String {
+        switch model.cropFill {
+        case .automatic: "Automatic Fill"
+        case .transparent: "Transparent Fill"
+        case .color: "Color Fill"
+        }
     }
 }
 
@@ -45,6 +121,7 @@ struct CropAdjustmentOverlay: View {
     var showsChrome: Bool = true
     let onResize: (CropHandle, CGPoint) -> Void
     let onMove: (CGRect, CGSize) -> Void
+    var onEnded: () -> Void = {}
 
     @State private var moveStartCrop: CGRect?
 
@@ -75,7 +152,7 @@ struct CropAdjustmentOverlay: View {
     private var dimmedExterior: some View {
         Path { path in
             path.addRect(imageFrame)
-            path.addRect(cropViewRect)
+            path.addRect(cropViewRect.intersection(imageFrame))
         }
         .fill(Color.black.opacity(0.55), style: FillStyle(eoFill: true))
         .allowsHitTesting(false)
@@ -138,7 +215,10 @@ struct CropAdjustmentOverlay: View {
                 )
                 onMove(start, delta)
             }
-            .onEnded { _ in moveStartCrop = nil }
+            .onEnded { _ in
+                moveStartCrop = nil
+                onEnded()
+            }
     }
 
     private func handleGesture(_ handle: CropHandle) -> some Gesture {
@@ -146,6 +226,7 @@ struct CropAdjustmentOverlay: View {
             .onChanged { value in
                 onResize(handle, normalized(value.location))
             }
+            .onEnded { _ in onEnded() }
     }
 
     // MARK: Geometry

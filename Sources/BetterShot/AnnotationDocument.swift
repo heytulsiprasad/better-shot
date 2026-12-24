@@ -26,11 +26,16 @@ struct AnnotationDocument: Codable, Equatable {
     var shapes: [AnnoShape]
     var bindings: [ArrowBinding]
     var background: StoredBackground
+    /// The files of the pictures among the shapes, each one once, by hash.
+    var pictures: [String: Data]?
+    /// The size the base image is shown at after it was resized. The base itself keeps every pixel.
+    var imageSize: CGSize?
 
     init(
         shapes: [AnnoShape],
         bindings: [ArrowBinding] = [],
         background: AnnotationBackgroundSettings,
+        imageSize: CGSize? = nil,
         baseImageFileName: String = "",
         version: Int = AnnotationDocument.currentVersion
     ) {
@@ -39,6 +44,8 @@ struct AnnotationDocument: Codable, Equatable {
         self.shapes = shapes
         self.bindings = bindings
         self.background = StoredBackground(background)
+        self.imageSize = imageSize
+        pictures = shapes.pictureFiles
     }
 
     init(from decoder: Decoder) throws {
@@ -46,9 +53,14 @@ struct AnnotationDocument: Codable, Equatable {
         version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
         baseImageFileName = try container.decodeIfPresent(String.self, forKey: .baseImageFileName) ?? ""
         background = try container.decode(StoredBackground.self, forKey: .background)
+        // A project keeps the pictures in files of their own.
+        pictures = try container.decodeIfPresent([String: Data].self, forKey: .pictures)
+            ?? decoder.userInfo[.annotationPictures] as? [String: Data]
+        imageSize = try container.decodeIfPresent(CGSize.self, forKey: .imageSize)
         // A v1 document's annotations can't be expressed in the shape model, so only its
         // background survives.
-        shapes = version >= 2 ? (try container.decodeIfPresent([AnnoShape].self, forKey: .shapes) ?? []) : []
+        shapes = version >= 2
+            ? (try container.decodeIfPresent([AnnoShape].self, forKey: .shapes) ?? []).withPictures(from: pictures) : []
         bindings = version >= 2 ? (try container.decodeIfPresent([ArrowBinding].self, forKey: .bindings) ?? []) : []
     }
 

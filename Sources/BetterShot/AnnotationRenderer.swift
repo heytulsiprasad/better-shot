@@ -212,7 +212,7 @@ enum AnnotationRenderer {
         return cgImage
     }
 
-    nonisolated private static func exportColorSpace(for image: CGImage) -> CGColorSpace {
+    nonisolated static func exportColorSpace(for image: CGImage) -> CGColorSpace {
         // Fall back to device RGB unless the source space can actually back
         // the 8-bit premultiplied contexts the render pipeline creates -
         // otherwise an exotic embedded profile would fail the whole export.
@@ -326,7 +326,8 @@ enum AnnotationRenderer {
                 return snapshot.cropping(to: flipped)
             },
             spotlightClip: highlightClipPath,
-            isFlippedContext: false
+            isFlippedContext: false,
+            replacesPixels: true
         )
 
         _ = canvasSize
