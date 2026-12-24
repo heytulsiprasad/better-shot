@@ -245,11 +245,6 @@ enum AppPreferences {
         }
     }
 
-    static var openEditorAfterRecording: Bool {
-        UserDefaults.standard.object(forKey: openEditorAfterRecordingKey) as? Bool
-            ?? openEditorAfterCapture
-    }
-
     // MARK: - Screenshot
     static var openEditorAfterCapture: Bool {
         get { UserDefaults.standard.object(forKey: openEditorAfterCaptureKey) as? Bool ?? false }

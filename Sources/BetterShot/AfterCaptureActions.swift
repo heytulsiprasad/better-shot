@@ -8,11 +8,20 @@
 //  their previous saving behavior.
 //
 
-import Foundation
+import AppKit
 
-enum AfterCaptureType: String {
+enum AfterCaptureType: String, CaseIterable, Identifiable {
     case screenshot
     case recording
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .screenshot: "Screenshot"
+        case .recording: "Recording"
+        }
+    }
 }
 
 enum AfterCaptureAction: String, CaseIterable, Identifiable {
@@ -40,13 +49,13 @@ enum AfterCaptureAction: String, CaseIterable, Identifiable {
 
     var subtitle: String {
         switch self {
-        case .showOverlay: "Show the floating preview card after capturing."
-        case .copy: "Copy the capture to the clipboard."
-        case .save: "Automatically save the capture to the export folder."
-        case .upload: "Upload to your cloud and copy the share link."
-        case .annotate: "Jump straight into the annotation editor."
-        case .pin: "Pin the screenshot on top of everything for reference."
-        case .openVideoEditor: "Edit the clip, background, camera, audio, and zooms in one place."
+        case .showOverlay: "Floats in a corner of the screen with its tools."
+        case .copy: "Ready to paste anywhere."
+        case .save: "Otherwise choose Save or Export when you want a file."
+        case .upload: "Needs your cloud account in Sharing."
+        case .annotate: "Takes the place of the preview."
+        case .pin: "Stays on top of every window."
+        case .openVideoEditor: "Takes the place of the preview."
         }
     }
 
@@ -70,6 +79,8 @@ enum AfterCaptureAction: String, CaseIterable, Identifiable {
             return "bs_openEditorAfterCapture"
         case (.save, .screenshot):
             return "afterCapture.screenshot.save"
+        case (.openVideoEditor, .recording):
+            return AppPreferences.openEditorAfterRecordingKey
         default:
             return "afterCapture.\(type.rawValue).\(rawValue)"
         }
@@ -77,7 +88,7 @@ enum AfterCaptureAction: String, CaseIterable, Identifiable {
 
     /// New-install defaults. Screenshot saving does not enable recording exports.
     func defaultValue(for type: AfterCaptureType) -> Bool {
-        self == .showOverlay || self == .openVideoEditor || (type == .screenshot && (self == .save || self == .copy))
+        self == .showOverlay || (type == .screenshot && (self == .save || self == .copy))
     }
 }
 
@@ -112,7 +123,7 @@ enum AfterCaptureActions {
     /// What a new screenshot goes through. The "Capture Region & ..." shortcuts name one result that replaces
     /// the list in Settings; Annotate and Pin still copy when copying is on.
     static func screenshotActions(for action: ShortcutService.Action) -> Set<AfterCaptureAction> {
-        let enabled = Set(AfterCaptureAction.actions(for: .screenshot).filter { isEnabled($0, for: .screenshot) })
+        let enabled = enabledActions(for: .screenshot)
         return switch action {
         case .regionCopy: [.showOverlay, .copy]
         case .regionSave: [.save]
@@ -122,9 +133,60 @@ enum AfterCaptureActions {
         }
     }
 
+    /// What a finished recording goes through. It reaches History first, so nothing is lost when no action is on.
+    /// Save, Copy, and Upload need the rendered video; one after the other, they share a single render.
+    static func finishRecording(_ session: RecordingSession, actions: Set<AfterCaptureAction>,
+                                displayID: CGDirectDisplayID?) async {
+        let url = await ScreenshotHistoryStore.shared.importRecordingSession(session)
+        RecordingProjectStore.shared.reload()
+        if actions.contains(.openVideoEditor) {
+            PreviewPanelPresenter.shared.onEditVideo?(url)
+        } else if actions.contains(.showOverlay) {
+            PreviewOverlay.shared.show(url: url)
+        }
+        if actions.contains(.save) {
+            do {
+                _ = try await RecordingDeliverable.saveToDefaultLocation(for: url)
+                ToastWindow.shared.show(message: "Recording saved!", on: ActiveDisplayResolver.screen(for: displayID))
+            } catch {
+                showFailure("Couldn't save recording", error, displayID: displayID)
+            }
+        }
+        if actions.contains(.copy) {
+            do {
+                try VideoFileActions.copyToClipboard(from: await RecordingDeliverable.resolve(for: url))
+                if !actions.contains(.save) {
+                    ToastWindow.shared.show(title: "Copied", message: "Recording copied to clipboard",
+                        systemIcon: "doc.on.doc", on: ActiveDisplayResolver.screen(for: displayID))
+                }
+            } catch {
+                showFailure("Couldn't copy recording", error, displayID: displayID)
+            }
+        }
+        if actions.contains(.upload) { PreviewOverlay.shared.share(url) }
+    }
+
+    private static func showFailure(_ title: String, _ error: Error, displayID: CGDirectDisplayID?) {
+        ToastWindow.shared.show(isError: true, title: title, message: error.localizedDescription,
+            systemIcon: "exclamationmark.triangle", on: ActiveDisplayResolver.screen(for: displayID))
+    }
+
+    static func enabledActions(for type: AfterCaptureType) -> Set<AfterCaptureAction> {
+        Set(AfterCaptureAction.actions(for: type).filter { isEnabled($0, for: type) })
+    }
+
     static func isEnabled(_ action: AfterCaptureAction, for type: AfterCaptureType,
                           defaults: UserDefaults = .standard) -> Bool {
         let key = action.storageKey(for: type)
         return defaults.object(forKey: key) as? Bool ?? action.defaultValue(for: type)
+    }
+
+    /// Every choice as on a new install. The values are written: `prepareForLaunch` reads a missing one as an upgrade.
+    static func restoreDefaults(defaults: UserDefaults = .standard) {
+        for type in AfterCaptureType.allCases {
+            for action in AfterCaptureAction.actions(for: type) {
+                defaults.set(action.defaultValue(for: type), forKey: action.storageKey(for: type))
+            }
+        }
     }
 }

@@ -203,7 +203,7 @@ struct ExportIntegration {
         defaults.set(false, forKey: "bs_openEditorAfterCapture")
         AppPreferences.migrateEditorPreferences()
         precondition(
-            AppPreferences.openEditorAfterRecording && !AppPreferences.openEditorAfterCapture)
+            AfterCaptureActions.isEnabled(.openVideoEditor, for: .recording) && !AppPreferences.openEditorAfterCapture)
         defaults.set(false, forKey: "bs_playSound")
         precondition(!BetterShotPreferences.playSounds)
         defaults.removeObject(forKey: AppPreferences.editorOpensFullScreenKey)
