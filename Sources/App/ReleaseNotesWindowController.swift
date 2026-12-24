@@ -86,7 +86,7 @@ struct ReleaseNotesView: View {
                             } else {
                                 Text((try? AttributedString(markdown: paragraph,
                                     options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace),
-                                    baseURL: URL(string: "https://github.com/KartikLabhshetwar/better-shot/blob/main/"))) ?? AttributedString(paragraph))
+                                    baseURL: AppUpdater.repositoryURL.appending(path: "blob/main/"))) ?? AttributedString(paragraph))
                                     .font(.callout).textSelection(.enabled)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -97,7 +97,7 @@ struct ReleaseNotesView: View {
             }.scrollIndicators(.hidden)
             Divider()
             HStack {
-                Link("All Release Notes", destination: URL(string: "https://github.com/KartikLabhshetwar/better-shot/blob/main/CHANGELOG.md")!)
+                Link("All Release Notes", destination: AppUpdater.repositoryURL.appending(path: "blob/main/CHANGELOG.md"))
                 Spacer()
                 Button("Done", action: onClose)
                     .buttonStyle(EditorButtonStyle(selected: true, horizontalPadding: 20))

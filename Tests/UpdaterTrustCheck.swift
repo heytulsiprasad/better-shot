@@ -4,22 +4,23 @@ import Security
 @main
 enum UpdaterTrustCheck {
     static func main() {
+        let team = "ABCDE12345"
         let accepted = [
-            "https://github.com/KartikLabhshetwar/better-shot/releases/download/v0.3.7/BetterShot-0.3.7_arm64.dmg",
-            "https://github.com/KartikLabhshetwar/better-shot/releases/download/v0.4.0/BetterShot-0.4.0_x86_64.dmg",
+            "https://github.com/heytulsiprasad/better-shot/releases/download/v0.3.7/BetterShot-0.3.7_arm64.dmg",
+            "https://github.com/heytulsiprasad/better-shot/releases/download/v0.4.0/BetterShot-0.4.0_x86_64.dmg",
         ]
         for raw in accepted {
             precondition(AppUpdater.isTrustedAssetURL(URL(string: raw)!), "a genuine release asset must be trusted: \(raw)")
         }
 
         let rejected = [
-            "http://github.com/KartikLabhshetwar/better-shot/releases/download/v1/x.dmg",
-            "https://githubb.com/KartikLabhshetwar/better-shot/releases/download/v1/x.dmg",
-            "https://github.com.evil.tld/KartikLabhshetwar/better-shot/releases/download/v1/x.dmg",
-            "https://evil.example/KartikLabhshetwar/better-shot/releases/download/v1/x.dmg",
+            "http://github.com/heytulsiprasad/better-shot/releases/download/v1/x.dmg",
+            "https://githubb.com/heytulsiprasad/better-shot/releases/download/v1/x.dmg",
+            "https://github.com.evil.tld/heytulsiprasad/better-shot/releases/download/v1/x.dmg",
+            "https://evil.example/heytulsiprasad/better-shot/releases/download/v1/x.dmg",
             "https://github.com/attacker/better-shot/releases/download/v1/x.dmg",
-            "https://github.com/KartikLabhshetwar/other-repo/releases/download/v1/x.dmg",
-            "https://github.com/KartikLabhshetwar/better-shot/issues/1/x.dmg",
+            "https://github.com/heytulsiprasad/other-repo/releases/download/v1/x.dmg",
+            "https://github.com/heytulsiprasad/better-shot/issues/1/x.dmg",
             "file:///tmp/x.dmg",
         ]
         for raw in rejected {
@@ -27,15 +28,19 @@ enum UpdaterTrustCheck {
         }
 
         precondition(
-            AppUpdater.signatureRejection(for: URL(fileURLWithPath: "/nonexistent/Nope.app")) != nil,
+            AppUpdater.signatureRejection(for: URL(fileURLWithPath: "/nonexistent/Nope.app"), team: team) != nil,
             "a missing bundle must be rejected, not installed"
         )
 
         let systemApp = URL(fileURLWithPath: "/System/Applications/Calculator.app")
         if FileManager.default.fileExists(atPath: systemApp.path) {
             precondition(
-                AppUpdater.signatureRejection(for: systemApp) != nil,
+                AppUpdater.signatureRejection(for: systemApp, team: team) != nil,
                 "a validly signed app from another team must be rejected: the Team ID pin is what stops a swapped bundle"
+            )
+            precondition(
+                AppUpdater.signatureRejection(for: systemApp, team: nil) != nil,
+                "a build without a team of its own has nothing to compare with, so it must reject every update"
             )
             precondition(satisfies(systemApp, "anchor apple"), "plumbing check: the same API must be able to say yes, or the rejection above proves nothing")
         }

@@ -20,8 +20,9 @@ final class AppUpdater {
 
     private(set) var state: State = .idle
 
-    nonisolated private static let owner = "KartikLabhshetwar"
+    nonisolated private static let owner = "heytulsiprasad"
     nonisolated private static let repo = "better-shot"
+    nonisolated static let repositoryURL = URL(string: "https://github.com/\(owner)/\(repo)")!
 
     private var owner: String { Self.owner }
     private var repo: String { Self.repo }
@@ -241,10 +242,22 @@ final class AppUpdater {
             && url.path.hasPrefix("/\(owner)/\(repo)/releases/download/")
     }
 
-    nonisolated private static let developerIDRequirement = "anchor apple generic and certificate leaf[subject.OU] = \"8JL39GK2DC\""
+    /// The team that signed the running app. A build without one, such as a local one, installs no updates.
+    nonisolated private static var ownTeamID: String? {
+        var code: SecCode?
+        var staticCode: SecStaticCode?
+        var info: CFDictionary?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
+              SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess else { return nil }
+        return (info as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String
+    }
 
-    /// Returns a failure message when the downloaded bundle is not signed by BetterShot's Developer ID.
-    nonisolated static func signatureRejection(for bundle: URL) -> String? {
+    /// Returns a failure message when the downloaded bundle is not signed by the team that signed this app.
+    nonisolated static func signatureRejection(for bundle: URL, team: String? = ownTeamID) -> String? {
+        guard let team else { return "Update rejected: this build is not signed with a Developer ID, so it cannot verify updates." }
+        let developerIDRequirement = "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\""
+
         var staticCode: SecStaticCode?
         guard SecStaticCodeCreateWithPath(bundle as CFURL, [], &staticCode) == errSecSuccess,
               let code = staticCode else {

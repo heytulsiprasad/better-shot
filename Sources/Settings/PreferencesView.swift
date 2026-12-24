@@ -1382,7 +1382,7 @@ struct ShortcutRecorderView: NSViewRepresentable {
 
 struct AboutTab: View {
     private let updater = AppUpdater.shared
-    private static let repository = URL(string: "https://github.com/KartikLabhshetwar/better-shot")!
+    private static let original = URL(string: "https://github.com/KartikLabhshetwar/better-shot")!
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
@@ -1416,11 +1416,11 @@ struct AboutTab: View {
 
             SettingsGroup("Open Source") {
                 SettingRow("Source code", caption: "Browse the code and every release.") {
-                    Link("View on GitHub", destination: Self.repository)
+                    Link("View on GitHub", destination: AppUpdater.repositoryURL)
                 }
                 SettingsDivider()
                 SettingRow("Feedback", caption: "Report a bug or suggest a feature.") {
-                    Link("Open an Issue", destination: Self.repository.appending(path: "issues"))
+                    Link("Open an Issue", destination: Self.original.appending(path: "issues"))
                 }
             } footer: {
                 Text("BetterShot is free and open source under the BSD 3-Clause license. If it saves you time, a star on GitHub helps others find it.")
