@@ -916,6 +916,16 @@ struct CaptureSettingsTab: View {
             : "Select from a still frame to capture video, animations, and other moving content. Window, scrolling, and text capture stay live."
     }
 
+    private var regionHelp: String {
+        if nativeRegionSelector {
+            return "Draw an area with the macOS crosshair and release to capture. Hold Space while dragging to move the area, or press Space before dragging to select a window. Escape cancels. Capture Previous Region keeps the last area chosen with BetterShot’s selector."
+        }
+        let start = preselectPreviousRegion
+            ? "Your last area opens already selected. Press Return to capture it again, drag its handles to adjust it, or draw a new one."
+            : "Draw an area, then press Return to capture it or drag its handles to adjust it."
+        return "\(start) Space switches to window selection, and Escape cancels. While you drag, Space moves the area, ⇧ keeps to one direction, and ⌥ grows it from where you began. Arrow keys move the area or the pointer, ⌘ with them resizes, and ⇧ takes bigger steps."
+    }
+
     private var preselectCaption: String {
         preselectPreviousRegion
             ? "Return captures it again. Scrolling capture and recording areas open with it too."
@@ -980,12 +990,7 @@ struct CaptureSettingsTab: View {
                     }
                 }
             } footer: {
-                Text(nativeRegionSelector
-                    ? "Draw an area with the macOS crosshair and release to capture. Hold Space while dragging to move the area, or press Space before dragging to select a window. Escape cancels. Capture Previous Region keeps the last area chosen with BetterShot’s selector."
-                    : (preselectPreviousRegion
-                        ? "Your last area opens already selected. Press Return to capture it again, drag its handles to adjust it, or draw a new one. "
-                        : "Draw an area, then press Return to capture it or drag its handles to adjust it. ")
-                        + "Space switches to window selection, and Escape cancels. While you drag, Space moves the area, ⇧ keeps to one direction, and ⌥ grows it from where you began. Arrow keys move the area or the pointer, ⌘ with them resizes, and ⇧ takes bigger steps.")
+                Text(regionHelp)
             }
 
             SettingsGroup("After Capture") {
