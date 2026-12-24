@@ -11,6 +11,8 @@ import UniformTypeIdentifiers
 struct ExportIntegration {
     @MainActor static func main() {
         let app = NSApplication.shared
+        // This program has no icon of its own. macOS makes one on request, and on a CI machine that request can wait forever.
+        app.applicationIconImage = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { _ in true }
         Task { @MainActor in
             do {
                 try await runChecks()
