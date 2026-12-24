@@ -514,7 +514,7 @@ struct AnnotationEditorWindow: View {
             let progress = CloudUploader.shared.uploadProgress[itemID]
             return .working(stage: .uploading, progress: (progress ?? 0) > 0 ? progress : nil)
         case .finished(let url):
-            return .linkReady(url: url)
+            return .linkReady(url: url, password: lastUploadOptions?.password)
         case .failed(let message):
             return .failed(
                 headline: "Upload failed",
@@ -657,7 +657,7 @@ struct AnnotationEditorWindow: View {
                     itemID: itemID,
                     fileURL: resultURL,
                     named: ScreenshotFileActions.captureName(for: sourceURL),
-                    title: options.trimmedTitleOrNil
+                    options: options
                 )
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(result.url, forType: .string)

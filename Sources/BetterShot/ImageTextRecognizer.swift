@@ -4,40 +4,67 @@
 //
 
 import Foundation
+import ImageIO
 import Vision
 import VisionKit
 
 /// Reads barcode payloads and text from images without blocking the main actor.
 nonisolated enum ImageTextRecognizer {
+    struct Options: Sendable {
+        /// Language codes, the most important one first. Empty lets macOS detect the language.
+        var languages: [String] = []
+        /// Joins the wrapped lines of a paragraph instead of keeping every line break.
+        var joinsLines = false
+    }
+
     private static let analyzer = ImageAnalyzer()
 
+    /// What recognition can read on this Mac, as codes such as `en-US`.
+    static var supportedLanguages: [String] {
+        (try? VNRecognizeTextRequest().supportedRecognitionLanguages()) ?? []
+    }
+
     /// Returns barcode payloads first, then the recognized text, joined by newlines.
-    static func recognizeContent(at url: URL) async throws -> String {
-        async let barcodes = barcodePayloads(at: url)
-        let text = try await recognizeText(at: url)
+    static func recognizeContent(at url: URL, options: Options = Options()) async throws -> String {
+        let orientation = storedOrientation(of: url)
+        async let barcodes = barcodePayloads(at: url, orientation: orientation)
+        var text = try await recognizeText(at: url, orientation: orientation, languages: options.languages)
+        if options.joinsLines { text = RecognizedText.paragraphs(from: text) }
         return (try await barcodes + [text]).filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
     /// Live Text runs in a system service with precompiled models; Vision's own models compile on first use.
-    private static func recognizeText(at url: URL) async throws -> String {
-        if ImageAnalyzer.isSupported,
-           let analysis = try? await analyzer.analyze(imageAt: url, orientation: .up, configuration: .init(.text)) {
-            return analysis.transcript
+    private static func recognizeText(at url: URL, orientation: CGImagePropertyOrientation, languages: [String]) async throws -> String {
+        if ImageAnalyzer.isSupported, Set(languages).isSubset(of: ImageAnalyzer.supportedTextRecognitionLanguages) {
+            var configuration = ImageAnalyzer.Configuration(.text)
+            if !languages.isEmpty { configuration.locales = languages }
+            if let analysis = try? await analyzer.analyze(imageAt: url, orientation: orientation, configuration: configuration) {
+                return analysis.transcript
+            }
         }
         return try await perform {
             let request = VNRecognizeTextRequest()
-            request.automaticallyDetectsLanguage = true
-            try VNImageRequestHandler(url: url).perform([request])
+            request.automaticallyDetectsLanguage = languages.isEmpty
+            if !languages.isEmpty { request.recognitionLanguages = languages }
+            try VNImageRequestHandler(url: url, orientation: orientation).perform([request])
             return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
         }.joined(separator: "\n")
     }
 
-    private static func barcodePayloads(at url: URL) async throws -> [String] {
+    private static func barcodePayloads(at url: URL, orientation: CGImagePropertyOrientation) async throws -> [String] {
         try await perform {
             let request = VNDetectBarcodesRequest()
-            try VNImageRequestHandler(url: url).perform([request])
+            try VNImageRequestHandler(url: url, orientation: orientation).perform([request])
             return (request.results ?? []).compactMap(\.payloadStringValue)
         }
+    }
+
+    /// A photo can be stored on its side. Captures carry no orientation and are upright.
+    private static func storedOrientation(of url: URL) -> CGImagePropertyOrientation {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let value = properties[kCGImagePropertyOrientation] as? UInt32 else { return .up }
+        return CGImagePropertyOrientation(rawValue: value) ?? .up
     }
 
     private static func perform(_ work: @escaping @Sendable () throws -> [String]) async throws -> [String] {

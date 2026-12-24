@@ -1,5 +1,6 @@
 import AppKit
 import CoreImage
+import ImageIO
 
 @main
 enum TextRecognitionCheck {
@@ -28,6 +29,17 @@ enum TextRecognitionCheck {
         return url
     }
 
+    /// The same picture as a camera stores it: turned by a quarter, with a note that says so.
+    static func turned(_ url: URL) throws -> URL {
+        let image = CIImage(contentsOf: url)!.oriented(.left)
+        let result = url.deletingPathExtension().appendingPathExtension("jpg")
+        let destination = CGImageDestinationCreateWithURL(result as CFURL, "public.jpeg" as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, CIContext().createCGImage(image, from: image.extent)!,
+                                   [kCGImagePropertyOrientation: CGImagePropertyOrientation.right.rawValue] as CFDictionary)
+        assert(CGImageDestinationFinalize(destination))
+        return result
+    }
+
     static func main() async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -38,6 +50,11 @@ enum TextRecognitionCheck {
         let cyrillicImage = try fixture(["Привет мир", "Grüße aus München"])
         let codeImage = try fixture(["Scan me please"], qr: "https://bettershot.app/qr")
         let blankImage = try fixture([])
+        let sidewaysImage = try turned(latinImage)
+        let paragraphLines = ["The quick brown fox jumps over the lazy dog", "and then it runs along the river until it is",
+                              "tired and sleeps."]
+        let paragraphImage = try fixture(paragraphLines)
+        let germanImage = try fixture(["Grüße aus München"])
 
         var longestMainActorStall: TimeInterval = 0
         let heartbeat = Task { @MainActor in
@@ -67,6 +84,16 @@ enum TextRecognitionCheck {
         let blank = try await ImageTextRecognizer.recognizeContent(at: blankImage)
         assert(blank.isEmpty, "a blank image yields no text, got \(blank.debugDescription)")
 
+        let sideways = try await ImageTextRecognizer.recognizeContent(at: sidewaysImage)
+        assert(sideways == latin, "a photo that is stored on its side reads like an upright one, got \(sideways.debugDescription)")
+
+        let paragraph = try await ImageTextRecognizer.recognizeContent(at: paragraphImage, options: .init(joinsLines: true))
+        assert(paragraph == paragraphLines.joined(separator: " "), "wrapped lines become one paragraph, got \(paragraph.debugDescription)")
+
+        assert(ImageTextRecognizer.supportedLanguages.contains("de-DE"), "got \(ImageTextRecognizer.supportedLanguages)")
+        let german = try await ImageTextRecognizer.recognizeContent(at: germanImage, options: .init(languages: ["de-DE", "en-US"]))
+        assert(german.contains("Grüße") && german.contains("München"), "chosen languages are used, got \(german.debugDescription)")
+
         let missing = directory.appendingPathComponent("missing.png")
         do {
             _ = try await ImageTextRecognizer.recognizeContent(at: missing)
@@ -75,6 +102,6 @@ enum TextRecognitionCheck {
 
         heartbeat.cancel()
         assert(longestMainActorStall < 0.5, "recognition must not block the main actor, stalled \(longestMainActorStall)s")
-        print("TextRecognitionCheck: Latin, CJK, Cyrillic, barcode, blank, and missing files; first scan \(String(format: "%.2f", firstScan))s, main actor stall \(String(format: "%.2f", longestMainActorStall))s")
+        print("TextRecognitionCheck: Latin, CJK, Cyrillic, barcode, blank, sideways, paragraph, chosen language, and missing files; first scan \(String(format: "%.2f", firstScan))s, main actor stall \(String(format: "%.2f", longestMainActorStall))s")
     }
 }

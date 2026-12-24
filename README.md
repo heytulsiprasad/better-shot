@@ -52,8 +52,11 @@ subtitles and teleprompter speech tracking need macOS 26.
 - **Recording:** a display, window, or area, with system audio, microphone, camera, and a teleprompter.
 - **Video editor:** cuts, speed, zooms, captions, masks, camera layouts, cursor styles, and 3D shots.
   Export MP4 or MOV at 30 or 60 fps.
+- **Text recognition:** on screen, or in image and PDF files. Choose the languages, and join
+  wrapped lines into paragraphs in **Settings > Capture**.
 - **Sharing:** copy, save, pin, or drag from the floating preview, browse everything in the
-  Media Gallery, and share links through your own Cloudflare R2 bucket.
+  Media Gallery, and share links through your own Cloudflare R2 bucket, with an end date or a
+  password when you need one.
 
 Original captures and source recordings are never modified.
 
@@ -84,7 +87,12 @@ Original captures and source recordings are never modified.
 
 Change shortcuts in **Settings > Shortcuts**. New installs save screenshots to the
 Desktop; change the folder, file names, or automatic saving in
-**Settings > General > Saving**.
+**Settings > General > Saving**. **Recent Captures** on the same page can limit the library
+by number or by age.
+
+To open a file from another app, choose **Open With > BetterShot** for an image or a movie, or
+**Services > Recognize Text**, **Annotate**, or **Pin with BetterShot** for an image. BetterShot
+works on a copy and never changes your file.
 
 ## Permissions
 
@@ -110,7 +118,18 @@ Optional. Sharing uploads to a Cloudflare R2 bucket you own.
    if it has one, and click **Test Connection**.
 3. Click **Share** on any capture to upload it and copy the link.
 
-Credentials are stored in your login Keychain, and anyone with a link can view it.
+Credentials are stored in your login Keychain. Anyone with a link can view the capture, for as
+long as it is in your bucket. The editors offer two limits when you click **Share**:
+
+- **Link stops working after** 1 hour, 1 day, 3 days, or 7 days. These files go to a second
+  bucket without public access: create one, let the same API token write to it, and enter it as
+  **Private Bucket** in **Settings > Sharing**. The link opens the file itself. It shows your R2
+  account ID and access key ID, never the secret key. The file stays in the bucket until you
+  delete the cloud share in the Media Gallery.
+- **Protect with a password.** BetterShot encrypts the capture on your Mac and uploads a web page
+  that asks for the password and decrypts it in the browser. The file name, type, and title are
+  encrypted too. The limit is 100 MB. BetterShot does not keep the password.
+
 Outside of sharing, BetterShot only goes online to check GitHub for updates.
 
 ## Automation
@@ -119,18 +138,36 @@ Trigger captures from Shortcuts, Raycast, or the terminal:
 
 ```bash
 open 'bettershot://capture/region'
+open 'bettershot://capture/region?x=100&y=200&width=800&height=600&delay=2&action=copy,save'
 ```
 
-| Route | Action |
-| --- | --- |
-| `capture/region` | Region screenshot |
-| `capture/fullscreen` | Fullscreen screenshot |
-| `capture/window` | Window screenshot |
-| `capture/scroll` | Scrolling capture |
-| `ocr` | OCR text scan |
-| `color-picker` | Color picker |
-| `record` | Start a recording |
-| `settings` | Open Settings |
+| Route | Action | Parameters |
+| --- | --- | --- |
+| `capture/region` | Region screenshot | area, `display`, `delay`, `cursor` (with an area), `action` |
+| `capture/fullscreen` | Fullscreen screenshot | `display`, `delay`, `cursor`, `action` |
+| `capture/window` | Window screenshot | `display`, `delay`, `action` |
+| `capture/previous` * | The previous region again | `display`, `delay`, `cursor`, `action` |
+| `capture/scroll` | Scrolling capture | area, `display`, `delay`, `action` |
+| `ocr` | OCR text scan | area, or `filepath` of an image; `linebreaks` |
+| `color-picker` | Color picker | |
+| `record` | Open the recording bar, or record an area or a display at once | area, `display` |
+| `record/stop` *, `record/pause` * | Stop, or pause and continue | |
+| `open` *, `pin` * | Open an image or a movie, or pin it | `filepath` |
+| `annotate` * | Edit an image | `filepath` |
+| `history` *, `restore` * | Show the history bar, or the last capture again | |
+| `desktop-icons/toggle` * | Hide or show the desktop icons | |
+| `settings` | Open Settings | |
+
+Any web page can open such a link. Every parameter and the routes with * therefore do nothing
+until you turn on **Settings > General > Automation**. An upload that a link asks for always shows
+the picture first and waits for your answer.
+
+- An area is `x`, `y`, `width`, and `height` in points, from the lower left corner of the main display.
+- `display` counts from 1, and `delay` is 0 to 60 seconds.
+- `cursor` and `linebreaks` are `true` or `false`.
+- `action` replaces your After Capture choices: `copy`, `save`, `annotate`, `upload`, and `pin`,
+  separated by commas.
+- `filepath` is the absolute path of a file. Percent-encode it.
 
 ## Build from source
 

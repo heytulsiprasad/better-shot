@@ -501,12 +501,15 @@ struct MediaGalleryCard: View {
         }
         if let url = item.cloudURL {
             Divider()
+            if let end = item.linkEnd {
+                Text("Link \(end < .now ? "ended" : "works until") \(end.formatted(date: .abbreviated, time: .shortened))")
+            }
             Button(copied ? "Link Copied" : "Copy Link", systemImage: "link") {
                 NSPasteboard.general.clearContents()
                 copied = NSPasteboard.general.setString(url.absoluteString, forType: .string)
                 error = copied ? nil : "Couldn’t copy the link. Try again."
             }
-            Button("Open Cloud", systemImage: "icloud") { openCloud(url) }
+            Button("Open Cloud", systemImage: "icloud") { error = item.open(cloud: true) }
         }
         Divider()
         Button(cloud ? "Delete Cloud Share…" : "Move to Trash…", systemImage: "trash", role: .destructive) {
@@ -538,10 +541,6 @@ struct MediaGalleryCard: View {
     private func available() -> Bool {
         error = item.hasLocalFile ? nil : "This file was moved or deleted. Refresh the gallery."
         return error == nil
-    }
-
-    private func openCloud(_ url: URL) {
-        error = NSWorkspace.shared.open(url) ? nil : "Couldn’t open the link. Try again or copy it."
     }
 
     private func open() {

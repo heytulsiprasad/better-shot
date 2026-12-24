@@ -363,6 +363,7 @@ struct GeneralSettingsTab: View {
                     .labelsHidden()
                     .fixedSize()
                 }
+                HistoryAgeSettingRow()
                 SettingsDivider()
                 SettingRow("Media Gallery", caption: "Browse saved screenshots, videos, and cloud share links.") {
                     Button("Open") { MediaGalleryWindowController.shared.open() }
@@ -370,7 +371,9 @@ struct GeneralSettingsTab: View {
                 }
             }
 
-            SettingsResetRow(caption: "Restores this page and the default look. Your Recent Captures limit is kept.") {
+            LinkControlSettingsGroup()
+
+            SettingsResetRow(caption: "Restores this page and the default look. Your Recent Captures limits are kept.") {
                 isConfirmingReset = true
             }
         }
@@ -497,6 +500,7 @@ struct GeneralSettingsTab: View {
         refreshFileNamePreview()
         showCaptureBarAtLaunch = true
         editorFullScreen = false
+        UserDefaults.standard.removeObject(forKey: AppPreferences.allowsLinkControlKey)
         defaultConfig = .default
         AppPreferences.defaultBeautifierConfig = .default
     }
@@ -1000,6 +1004,8 @@ struct CaptureSettingsTab: View {
                     .onChange(of: keepInDeckUntilSaved) { PreviewOverlay.shared.refreshSettings() }
             }
 
+            TextRecognitionSettingsGroup()
+
             SettingsResetRow(caption: "Keyboard shortcuts are not affected.") {
                 isConfirmingReset = true
             }
@@ -1011,6 +1017,7 @@ struct CaptureSettingsTab: View {
                 overlayPinnedDisplayIDRaw = 0
                 openEditorAfterCapture = false
                 keepInDeckUntilSaved = false
+                AppPreferences.resetTextRecognition()
                 captureRegionOnRelease = false
                 freezeScreenDuringRegionCapture = false
                 nativeRegionSelector = false
