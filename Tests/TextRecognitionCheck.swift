@@ -32,6 +32,13 @@ enum TextRecognitionCheck {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
 
+        // Drawn before the stalls are measured: loading the CJK fonts alone can hold the main actor for a second.
+        let latinImage = try fixture(["OCR PROBE 4711 Hello", "Second line here"])
+        let cjkImage = try fixture(["你好，世界", "日本語のテキスト"])
+        let cyrillicImage = try fixture(["Привет мир", "Grüße aus München"])
+        let codeImage = try fixture(["Scan me please"], qr: "https://bettershot.app/qr")
+        let blankImage = try fixture([])
+
         var longestMainActorStall: TimeInterval = 0
         let heartbeat = Task { @MainActor in
             var last = Date()
@@ -43,21 +50,21 @@ enum TextRecognitionCheck {
         }
 
         let start = Date()
-        let latin = try await ImageTextRecognizer.recognizeContent(at: fixture(["OCR PROBE 4711 Hello", "Second line here"]))
+        let latin = try await ImageTextRecognizer.recognizeContent(at: latinImage)
         assert(latin == "OCR PROBE 4711 Hello\nSecond line here", "Latin lines keep their order, got \(latin.debugDescription)")
         let firstScan = Date().timeIntervalSince(start)
         assert(firstScan < 10, "the first scan must not wait on model compilation, took \(firstScan)s")
 
-        let cjk = try await ImageTextRecognizer.recognizeContent(at: fixture(["你好，世界", "日本語のテキスト"]))
+        let cjk = try await ImageTextRecognizer.recognizeContent(at: cjkImage)
         assert(cjk.contains("你好") && cjk.contains("日本語"), "CJK text needs no language setting, got \(cjk.debugDescription)")
 
-        let cyrillic = try await ImageTextRecognizer.recognizeContent(at: fixture(["Привет мир", "Grüße aus München"]))
+        let cyrillic = try await ImageTextRecognizer.recognizeContent(at: cyrillicImage)
         assert(cyrillic.contains("Привет") && cyrillic.contains("München"), "Cyrillic and accented Latin, got \(cyrillic.debugDescription)")
 
-        let code = try await ImageTextRecognizer.recognizeContent(at: fixture(["Scan me please"], qr: "https://bettershot.app/qr"))
+        let code = try await ImageTextRecognizer.recognizeContent(at: codeImage)
         assert(code == "https://bettershot.app/qr\nScan me please", "barcode payload comes before text, got \(code.debugDescription)")
 
-        let blank = try await ImageTextRecognizer.recognizeContent(at: fixture([]))
+        let blank = try await ImageTextRecognizer.recognizeContent(at: blankImage)
         assert(blank.isEmpty, "a blank image yields no text, got \(blank.debugDescription)")
 
         let missing = directory.appendingPathComponent("missing.png")
