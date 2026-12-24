@@ -20,6 +20,8 @@ launch 12; screencapture -x "$out/1-first-start.png"; count "after the first sta
 defaults read com.bettershot.app > "$out/preferences.txt" 2>&1
 defaults write com.bettershot.app bs_releaseNotesSeenVersion 99.0.0
 defaults write com.bettershot.app bs_showCaptureBarAtLaunch -bool false
+# The app hides its own panels from every capture. Without this they are missing in the pictures and the film.
+defaults write com.bettershot.app includeAppWindowsInCaptures -bool true
 screencapture -v -V 24 -x "$work/film.mov" & film=$!
 launch 5; count "after the second start"
 ui key 20 cmd,shift; sleep 4; screencapture -x "$out/2-first-capture.png"; count "after one new capture"
