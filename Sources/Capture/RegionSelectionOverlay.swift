@@ -205,6 +205,7 @@ final class SelectionView: NSView {
     var onBeginSelection: () -> Void = {}
     /// The views of all displays. Only the key window hears the keyboard, also when the pointer is elsewhere.
     var peers: () -> [SelectionView] = { [] }
+    private var sizeBar: RegionSizeBar?
     private var trackingArea: NSTrackingArea?
     private let screen: NSScreen
     private let crosshairCursor: NSCursor
@@ -244,6 +245,7 @@ final class SelectionView: NSView {
         super.viewDidMoveToWindow()
         window?.makeFirstResponder(self)
         updateTrackingAreas()
+        if window != nil { refresh() }
     }
 
     override func updateTrackingAreas() {
@@ -336,13 +338,19 @@ final class SelectionView: NSView {
             dot.stroke()
         }
 
-        let hint = movesSelection ? "drag to adjust" : "drag the edges to resize, or draw a new area"
-        drawLabel("\(pixelSize(rect))  ·  ↩ to capture  ·  \(hint)  ·  esc", below: rect)
+        // The size bar takes the place of the label.
+        if capturesOnRelease { drawLabel("\(pixelSize(rect))  ·  \(hint)", below: rect) }
+    }
+
+    private var hint: String {
+        "↩ to capture  ·  \(movesSelection ? "drag to adjust" : "drag the edges to resize, or draw a new area")  ·  esc"
     }
 
     private func pixelSize(_ rect: CGRect) -> String {
-        "\(Int(rect.width * screen.backingScaleFactor)) × \(Int(rect.height * screen.backingScaleFactor))"
+        "\(pixels(rect.width)) × \(pixels(rect.height))"
     }
+
+    private func pixels(_ points: CGFloat) -> Int { Int(points * screen.backingScaleFactor) }
 
     private func drawLabel(_ text: String, below rect: CGRect) {
         let label = text as NSString
@@ -364,11 +372,62 @@ final class SelectionView: NSView {
         label.draw(at: NSPoint(x: labelRect.minX + 6, y: labelRect.minY + 2), withAttributes: attrs)
     }
 
+    // MARK: - Size and Ratio
+
+    /// Redraws after a change of the area, with the size bar beside it. The bar is away while a new area is drawn,
+    /// and there is nothing to adjust when letting go of the mouse captures.
+    private func refresh() {
+        needsDisplay = true
+        guard let selection, !capturesOnRelease, drag == nil || drag?.handle != nil else {
+            sizeBar?.isHidden = true
+            return
+        }
+        let bar = sizeBar ?? makeSizeBar()
+        sizeBar = bar
+        bar.show(width: pixels(selection.width), height: pixels(selection.height), ratio: AppPreferences.regionRatio, hint: hint)
+        var room = bounds
+        room.size.height -= screen.safeAreaInsets.top
+        bar.frame = RegionGeometry.frame(of: bar.fittingSize, for: selection, gap: 10, within: room)
+        bar.isHidden = false
+        if bar.superview == nil { addSubview(bar) }
+    }
+
+    private func makeSizeBar() -> RegionSizeBar {
+        let bar = RegionSizeBar()
+        bar.onSize = { [weak self] pixels, axis in
+            guard let self, var size = selection?.size else { return }
+            let points = pixels / screen.backingScaleFactor
+            if axis == .x { size.width = points } else { size.height = points }
+            resize(to: size, leads: axis)
+        }
+        bar.onRatio = { [weak self] in self?.choose($0) }
+        bar.onKeepRatio = { [weak self] in
+            guard let size = self?.selection?.size else { return }
+            self?.choose(RegionRatio(width: Int(size.width), height: Int(size.height)))
+        }
+        bar.onConfirm = { [weak self] in self?.confirm() }
+        return bar
+    }
+
+    /// Without the bar nobody could see or free a ratio, so it holds only where the bar is.
+    private var ratio: CGFloat? { capturesOnRelease ? nil : AppPreferences.regionRatio?.value }
+
+    private func choose(_ ratio: RegionRatio?) {
+        AppPreferences.regionRatio = ratio
+        if let selection { resize(to: selection.size, leads: .x) }
+    }
+
+    private func resize(to size: CGSize, leads: RegionAxis) {
+        guard let selection else { return }
+        self.selection = RegionGeometry.resized(selection, to: size, leads: leads, ratio: ratio, within: bounds)
+        refresh()
+    }
+
     // MARK: - Mouse Events
 
     func clearSelection() {
         selection = nil
-        needsDisplay = true
+        refresh()
     }
 
     /// The previous area only resizes from its edges, so a drag inside it can draw a new area.
@@ -378,6 +437,10 @@ final class SelectionView: NSView {
     }
 
     private func updateCursor(at point: NSPoint) {
+        if let sizeBar, !sizeBar.isHidden, sizeBar.frame.contains(point) {
+            sizeBar.cursor(at: convert(point, to: sizeBar)).set()
+            return
+        }
         guard let handle = adjustmentHandle(at: point) else {
             crosshairCursor.set()
             return
@@ -440,9 +503,9 @@ final class SelectionView: NSView {
             return
         }
         let handle = adjustmentHandle(at: loc)
-        drag = RegionDrag(handle, of: selection, from: loc, within: bounds, keys: dragKeys)
+        drag = RegionDrag(handle, of: selection, from: loc, within: bounds, ratio: ratio, keys: dragKeys)
         (handle.map { Self.cursor(for: $0, dragging: true) } ?? crosshairCursor).set()
-        needsDisplay = true
+        refresh()
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -459,7 +522,7 @@ final class SelectionView: NSView {
 
     private func showDrag() {
         if let drag, drag.handle != nil { selection = drag.rect } else { crosshairCursor.set() }
-        needsDisplay = true
+        refresh()
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -486,8 +549,9 @@ final class SelectionView: NSView {
             updateCursor(at: end)
         } else if selection == nil {
             onCancel()
+            return
         }
-        needsDisplay = true
+        refresh()
     }
 
     // MARK: - Keyboard
@@ -529,6 +593,8 @@ final class SelectionView: NSView {
             if let dragging { dragging.setSpace(true) } else { onWindow() }
         case 36, 76:
             confirm()
+        case 48:
+            if let sizeBar, !sizeBar.isHidden { window?.makeFirstResponder(sizeBar.widthField) }
         case 123...126:
             stepArrow(event, dragging: dragging)
         default:
@@ -558,11 +624,12 @@ final class SelectionView: NSView {
             (dragging ?? peers().first { $0.pointer != nil })?.movePointer(dx: dx, dy: dy)
             return
         }
-        self.selection = event.modifierFlags.contains(.command)
-            ? RegionGeometry.resized(selection, to: CGSize(width: selection.width + dx, height: selection.height - dy),
-                                     leads: dx != 0 ? .x : .y, ratio: nil, within: bounds)
-            : RegionAdjustment.moved(selection, by: CGSize(width: dx, height: dy), within: bounds)
-        needsDisplay = true
+        if event.modifierFlags.contains(.command) {
+            resize(to: CGSize(width: selection.width + dx, height: selection.height - dy), leads: dx != 0 ? .x : .y)
+        } else {
+            self.selection = RegionAdjustment.moved(selection, by: CGSize(width: dx, height: dy), within: bounds)
+            refresh()
+        }
     }
 
     /// Where the pointer is on this display, also before it moved for the first time.
