@@ -23,7 +23,7 @@ enum DashStyle: String, CaseIterable, Codable {
     case dashed
     case dotted
 
-    var label: String { rawValue.capitalized }
+    var label: String { self == .draw ? "Hand-Drawn" : rawValue.capitalized }
 }
 
 /// How a geo shape's interior is painted.
@@ -64,6 +64,8 @@ struct DrawProps: Codable, Equatable {
     var isClosed = false
     var swatch: AnnotationSwatch = .red
     var strokeWidth: Double = 8
+    /// Set for a highlighter stroke, which multiplies with the picture. Nil in older documents.
+    var marker: Bool?
 }
 
 enum Arrowhead: String, CaseIterable, Codable {
@@ -89,6 +91,9 @@ struct ArrowProps: Codable, Equatable {
     var swatch: AnnotationSwatch = .red
     var strokeWidth: Double = 8
     var dash: DashStyle = .solid
+    /// Set for an arrow that is one filled outline, thin at the tail. It has no dashes and no other
+    /// heads. Nil in older documents.
+    var tapered: Bool?
 }
 
 enum TextAlign: String, CaseIterable, Codable {
@@ -113,6 +118,32 @@ enum TextAlign: String, CaseIterable, Codable {
     }
 }
 
+enum AnnoTextStyle: String, CaseIterable, Codable, Identifiable {
+    case plain
+    case outline
+    case box
+    case roundedBox
+    case outlinedBox
+    case shadow
+    case typewriter
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .plain: "Plain"
+        case .outline: "Bold Outline"
+        case .box: "Box"
+        case .roundedBox: "Rounded Box"
+        case .outlinedBox: "Outlined Box"
+        case .shadow: "Soft Shadow"
+        case .typewriter: "Typewriter"
+        }
+    }
+
+    var hasBox: Bool { self == .box || self == .roundedBox || self == .outlinedBox }
+}
+
 struct TextProps: Codable, Equatable, Hashable {
     var text: String = ""
     var swatch: AnnotationSwatch = .red
@@ -128,11 +159,19 @@ struct TextProps: Codable, Equatable, Hashable {
     /// While true the box is exactly as wide as its text. Dragging a side handle turns it off,
     /// which is how text switches from growing to wrapping.
     var autoSize = true
+    /// Nil in older documents, which only had plain text.
+    var style: AnnoTextStyle?
+
+    /// The color of the letters. A box takes the swatch, so its text needs a color that contrasts with it.
+    var textColor: NSColor {
+        style == .box || style == .roundedBox ? swatch.contrastNSColor : swatch.nsColor
+    }
 }
 
 enum RedactionKind: String, CaseIterable, Codable {
     case blur
     case pixelate
+    case blackout
 }
 
 struct RedactionProps: Codable, Equatable {
@@ -141,6 +180,11 @@ struct RedactionProps: Codable, Equatable {
     var h: Double = 100
     /// 0...1; drives blur radius and pixel block size.
     var density: Double = 0.55
+    /// Fixes the random change of the blocks, so that every draw of this object looks the same.
+    /// Nil means none: a smooth blur, plain pixels, and every redaction of older documents.
+    var seed: UUID?
+    /// What a blackout covers the picture with; nil is black.
+    var swatch: AnnotationSwatch?
 }
 
 struct HighlightProps: Codable, Equatable {
@@ -148,10 +192,34 @@ struct HighlightProps: Codable, Equatable {
     var h: Double = 100
 }
 
+enum CounterStyle: String, CaseIterable, Codable {
+    case filled
+    case outline
+    case pointer
+
+    var title: String { rawValue.capitalized }
+}
+
 struct NumberedProps: Codable, Equatable {
     var value: Int = 1
     var diameter: Double = 64
     var swatch: AnnotationSwatch = .red
+    /// Nil in older documents, which only had filled counters with numbers.
+    var style: CounterStyle?
+    var usesLetters: Bool?
+    /// Where the pointer of a `.pointer` counter ends, from the disc's centre and in diameters.
+    var tail: Vec?
+
+    static let defaultTail = Vec(0, 0.95)
+
+    var label: String { CounterNumbering.label(value, usesLetters: usesLetters == true) }
+
+    /// The end of the pointer in the shape's local space, for the one style that has a pointer.
+    var tailTip: Vec? {
+        guard style == .pointer else { return nil }
+        let end = tail ?? Self.defaultTail
+        return Vec((0.5 + end.x) * diameter, (0.5 + end.y) * diameter)
+    }
 }
 
 // MARK: - Shape
@@ -178,6 +246,8 @@ struct AnnoShape: Codable, Equatable, Identifiable {
     /// 0...1, applied to the whole shape when drawn.
     var opacity: Double = 1
     var kind: AnnoShapeKind
+    /// Whether the object throws a shadow. Nil in older documents.
+    var shadow: Bool?
 
     init(
         id: AnnoShapeID = AnnoShapeID(),
@@ -217,11 +287,16 @@ struct AnnoShape: Codable, Equatable, Identifiable {
             case (.rectangle, .solid): .filledRectangle
             case (.ellipse, _): .ellipse
             }
-        case .draw: .freehand
+        case let .draw(p): p.marker == true ? .highlighter : .freehand
         case let .arrow(p):
             p.arrowheadStart == .none && p.arrowheadEnd == .none ? .line : .arrow
         case .text: .text
-        case let .redaction(p): p.kind == .blur ? .blur : .pixelate
+        case let .redaction(p):
+            switch p.kind {
+            case .blur: .blur
+            case .pixelate: .pixelate
+            case .blackout: .blackout
+            }
         case .highlight: .highlight
         case .numbered: .numberedCircle
         }
@@ -242,12 +317,15 @@ struct AnnoShape: Codable, Equatable, Identifiable {
     var isFilled: Bool {
         switch kind {
         case let .geo(p): p.fill != .none
-        case let .draw(p): p.isClosed
+        case let .draw(p): p.isClosed || p.marker == true
         case .arrow: false
         // Text, redactions, the highlight and numbered callouts are solid objects.
         case .text, .redaction, .highlight, .numbered: true
         }
     }
+
+    /// A highlighter stroke, which multiplies with what is under it.
+    var isMarker: Bool { drawProps?.marker == true }
 
     var isArrow: Bool {
         if case .arrow = kind { return true }

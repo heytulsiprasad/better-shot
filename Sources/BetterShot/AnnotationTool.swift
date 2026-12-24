@@ -11,11 +11,13 @@ enum AnnotationTool: String, CaseIterable, Identifiable, Codable {
     case line
     case arrow
     case freehand
+    case highlighter
     case numberedCircle
     case text
     case highlight
     case pixelate
     case blur
+    case blackout
 
     var id: String { rawValue }
 
@@ -35,12 +37,16 @@ enum AnnotationTool: String, CaseIterable, Identifiable, Codable {
             "Arrow"
         case .freehand:
             "Freehand"
+        case .highlighter:
+            "Highlighter"
         case .numberedCircle:
             "Numbered circle"
         case .pixelate:
             "Pixelate"
         case .blur:
             "Blur"
+        case .blackout:
+            "Black out"
         case .text:
             "Text"
         case .highlight:
@@ -64,12 +70,16 @@ enum AnnotationTool: String, CaseIterable, Identifiable, Codable {
             "arrow.up.right"
         case .freehand:
             "scribble"
+        case .highlighter:
+            "highlighter"
         case .numberedCircle:
             "1.circle.fill"
         case .pixelate:
             "squareshape.split.3x3"
         case .blur:
             "drop.fill"
+        case .blackout:
+            "text.redaction"
         case .text:
             "textformat"
         case .highlight:
@@ -78,10 +88,11 @@ enum AnnotationTool: String, CaseIterable, Identifiable, Codable {
     }
 
     var helpText: String {
-        if self == .highlight {
-            return "Draw an area to keep visible; everything outside is dimmed"
+        switch self {
+        case .highlight: "Draw an area to keep visible; everything outside is dimmed"
+        case .highlighter: "Highlighter: marks a line of text; hold ⌘ for freehand, ⇧ for a straight line"
+        default: title
         }
-        return title
     }
 
     var isFilledShape: Bool {
@@ -93,14 +104,14 @@ enum AnnotationTool: String, CaseIterable, Identifiable, Codable {
     }
 
     var isRedactionTool: Bool {
-        self == .pixelate || self == .blur
+        self == .pixelate || self == .blur || self == .blackout
     }
 
     var supportsColorStyle: Bool {
         switch self {
-        case .rectangle, .filledRectangle, .ellipse, .line, .arrow, .freehand, .numberedCircle, .text:
+        case .rectangle, .filledRectangle, .ellipse, .line, .arrow, .freehand, .highlighter, .numberedCircle, .text:
             true
-        case .select, .pixelate, .blur, .highlight:
+        case .select, .pixelate, .blur, .blackout, .highlight:
             false
         }
     }
@@ -109,20 +120,21 @@ enum AnnotationTool: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .rectangle, .ellipse, .line, .arrow, .freehand:
             true
-        case .select, .filledRectangle, .numberedCircle, .pixelate, .blur, .text, .highlight:
+        // The highlighter has a width of its own, because it is as tall as a line of text.
+        case .select, .filledRectangle, .highlighter, .numberedCircle, .pixelate, .blur, .blackout, .text, .highlight:
             false
         }
     }
 
     var supportsRedactionDensityStyle: Bool {
-        isRedactionTool
+        self == .pixelate || self == .blur
     }
 
     var supportsAspectLock: Bool {
         switch self {
         case .rectangle, .filledRectangle, .ellipse, .highlight:
             true
-        case .select, .line, .arrow, .freehand, .numberedCircle, .pixelate, .blur, .text:
+        case .select, .line, .arrow, .freehand, .highlighter, .numberedCircle, .pixelate, .blur, .blackout, .text:
             false
         }
     }

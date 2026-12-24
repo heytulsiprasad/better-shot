@@ -319,12 +319,14 @@ enum AnnotationRenderer {
                     y: CGFloat(snapshot.height) - rect.maxY,
                     width: rect.width,
                     height: rect.height
-                ).integral.intersection(
+                ).insetBy(dx: 0.01, dy: 0.01).integral.intersection( // rounding must not add a pixel
                     CGRect(x: 0, y: 0, width: snapshot.width, height: snapshot.height)
                 )
                 guard flipped.width >= 1, flipped.height >= 1 else { return nil }
                 return snapshot.cropping(to: flipped)
             },
+            sampleScale: scale,
+            sampleLimit: CGRect(origin: .zero, size: pageSize),
             spotlightClip: highlightClipPath,
             isFlippedContext: false
         )
