@@ -48,6 +48,7 @@ final class BetterShotDelegate: NSObject, NSApplicationDelegate {
                 Self.promptRestart()
             }
         }
+        NSApp.servicesProvider = ServicesProvider.shared
         didFinishLaunching = true
         performPendingURLActions()
     }
