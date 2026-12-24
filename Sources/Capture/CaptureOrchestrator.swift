@@ -9,31 +9,27 @@ final class CaptureOrchestrator {
 
     private(set) var lastCaptureURL: URL?
     private(set) var captureInProgress = false
-    private var pendingCaptures: [(ShortcutService.Action, NSScreen?)] = []
+    private var pendingCaptures: [CaptureRequest] = []
     private var captureScreen: NSScreen?
 
     private init() {}
 
     func performCapture(_ action: ShortcutService.Action, on screen: NSScreen? = nil) async {
-        if action == .scrollCapture, ScrollCaptureSessionPresenter.shared.isActive {
+        await performCapture(CaptureRequest(action: action, screen: screen))
+    }
+
+    func performCapture(_ request: CaptureRequest) async {
+        if request.action == .scrollCapture, ScrollCaptureSessionPresenter.shared.isActive {
             ScrollCaptureSessionPresenter.shared.stop()
             return
         }
-        guard action == .colorPicker || ScreenCapturePermission.isReadyToCapture() else { return }
-        if captureInProgress {
-            pendingCaptures.append((action, screen))
-            return
-        }
+        guard request.action == .colorPicker || ScreenCapturePermission.isReadyToCapture() else { return }
+        pendingCaptures.append(request)
+        guard !captureInProgress else { return }
         captureInProgress = true
-        captureScreen = screen
-        await executeCapture(action)
-        await finishCaptures()
-    }
-
-    private func finishCaptures() async {
-        while let (next, nextScreen) = pendingCaptures.first {
-            pendingCaptures.removeFirst()
-            captureScreen = nextScreen
+        while !pendingCaptures.isEmpty {
+            let next = pendingCaptures.removeFirst()
+            captureScreen = next.screen
             await executeCapture(next)
         }
         captureScreen = nil
@@ -41,13 +37,8 @@ final class CaptureOrchestrator {
     }
 
     func captureLastRegion(on screen: NSScreen? = nil) async {
-        guard !captureInProgress, AppPreferences.lastRegionRect != nil,
-              ScreenCapturePermission.isReadyToCapture() else { return }
-        captureInProgress = true
-        captureScreen = screen
-        await RecordingBarPresenter.shared.hidePickerForCapture()
-        await captureAndProcess { try await ScreenCapture.shared.captureLastRegion() }
-        await finishCaptures()
+        guard !captureInProgress, let area = AppPreferences.lastRegionRect else { return }
+        await performCapture(CaptureRequest(action: .previousRegion, screen: screen, area: area))
     }
 
     private func performScrollCapture() async {
@@ -89,17 +80,25 @@ final class CaptureOrchestrator {
         }.value
     }
 
-    private func executeCapture(_ action: ShortcutService.Action) async {
+    private func executeCapture(_ request: CaptureRequest) async {
+        let action = request.action
         if action != .recording {
             await RecordingBarPresenter.shared.hidePickerForCapture()
         }
         switch action {
-        case .region, .timedRegion, .regionCopy, .regionSave, .regionEdit, .regionPin:
-            await captureAndProcess(action: action) { try await ScreenCapture.shared.captureRegion() }
+        case .region, .previousRegion, .timedRegion, .regionCopy, .regionSave, .regionEdit, .regionPin:
+            await captureAndProcess(request) {
+                if let area = request.area {
+                    return try await ScreenCapture.shared.captureArea(area, includesCursor: request.includesCursor ?? false)
+                }
+                return try await ScreenCapture.shared.captureRegion()
+            }
         case .fullscreen:
-            await captureAndProcess(action: action) { try await ScreenCapture.shared.captureFullscreen(on: captureScreen) }
+            await captureAndProcess(request) {
+                try await ScreenCapture.shared.captureFullscreen(on: captureScreen, includesCursor: request.includesCursor ?? false)
+            }
         case .window:
-            await captureAndProcess(action: action) { try await ScreenCapture.shared.captureWindow() }
+            await captureAndProcess(request) { try await ScreenCapture.shared.captureWindow() }
         case .scrollCapture:
             await performScrollCapture()
         case .ocr, .ocrSingleLine:
@@ -113,8 +112,8 @@ final class CaptureOrchestrator {
 
     // MARK: - Private
 
-    private func captureAndProcess(action: ShortcutService.Action = .region, _ capture: () async throws -> URL?) async {
-        let delay = action == .timedRegion ? max(3, AppPreferences.selfTimerDelay.rawValue) : AppPreferences.selfTimerDelay.rawValue
+    private func captureAndProcess(_ request: CaptureRequest, _ capture: () async throws -> URL?) async {
+        let delay = request.delay ?? max(request.action == .timedRegion ? 3 : 0, AppPreferences.selfTimerDelay.rawValue)
         if delay > 0 {
             await CountdownOverlay.shared.showCountdown(seconds: delay, on: captureScreen)
         }
@@ -124,7 +123,7 @@ final class CaptureOrchestrator {
 
             ScreenCapture.shared.playShutterSound()
 
-            await processCapturedImage(url, action: action)
+            await processCapturedImage(url, action: request.action, afterCapture: request.afterCapture)
         } catch {
             ToastWindow.shared.show(isError: true, title: "Couldn’t capture screenshot", message: error.localizedDescription,
                 systemIcon: "exclamationmark.triangle", duration: 10, on: captureScreen)
@@ -186,17 +185,15 @@ final class CaptureOrchestrator {
         return pasteboard.setString(text, forType: .string)
     }
 
-    /// Every screenshot starts privately; normal captures follow the automatic saving setting.
-    func processCapturedImage(_ url: URL, action: ShortcutService.Action = .region) async {
+    /// Every screenshot starts privately. What happens next is the caller's list, or else what the action stands for.
+    func processCapturedImage(_ url: URL, action: ShortcutService.Action = .region,
+                              afterCapture: Set<AfterCaptureAction>? = nil) async {
+        let next = afterCapture ?? AfterCaptureActions.screenshotActions(for: action)
         let (stagedURL, thumbnail) = await stageCapture(url)
         var displayURL = AppPreferences.keepInDeckUntilSaved ? stagedURL : DeckStaging.retain(stagedURL)
         if displayURL != stagedURL { DeckStaging.discard(stagedURL) }
-        let allowsAutomaticSave: Bool = switch action {
-        case .region, .fullscreen, .window, .previousRegion, .timedRegion, .scrollCapture: true
-        default: false
-        }
         var saveFailed = false
-        if allowsAutomaticSave && AfterCaptureActions.isEnabled(.save, for: .screenshot) {
+        if next.contains(.save) {
             do {
                 // A staging failure leaves only the original; keep it available for retry.
                 guard DeckStaging.isStaged(stagedURL) else { throw CocoaError(.fileWriteUnknown) }
@@ -209,7 +206,7 @@ final class CaptureOrchestrator {
         }
         lastCaptureURL = displayURL
 
-        if action == .regionCopy || (action != .regionSave && AppPreferences.copyAfterSave) {
+        if next.contains(.copy) {
             do {
                 try ScreenshotFileActions.copyImageToClipboard(from: displayURL)
             } catch {
@@ -223,15 +220,19 @@ final class CaptureOrchestrator {
             PreviewOverlay.shared.showSaveFailure(for: displayURL)
             return
         }
-        if action == .regionSave {
-            PreviewOverlay.shared.save(displayURL)
-        } else if action == .regionPin {
+        let keepsCard = !next.isDisjoint(with: [.showOverlay, .upload])
+        if next.contains(.pin) || !keepsCard {
+            // Whatever leaves the deck needs its own copy. Without one the card stays, so nothing is lost.
             let retainedURL = DeckStaging.retain(displayURL)
             guard !DeckStaging.isStaged(retainedURL) else { return }
-            PinnedScreenshotController.shared.pin(url: retainedURL, on: captureScreen)
-            PreviewOverlay.shared.remove(displayURL)
-        } else if action == .regionEdit || (AppPreferences.openEditorAfterCapture && action != .regionCopy) {
+            if next.contains(.pin) { PinnedScreenshotController.shared.pin(url: retainedURL, on: captureScreen) }
+        }
+        if next.contains(.upload) { PreviewOverlay.shared.share(displayURL) }
+        if next.contains(.annotate) {
             PreviewOverlay.shared.openAnnotateEditor(for: displayURL)
+        } else if !keepsCard {
+            PreviewOverlay.shared.remove(displayURL)
+            if next.contains(.save) { ToastWindow.shared.show(message: "Screenshot saved!", on: captureScreen) }
         }
     }
 

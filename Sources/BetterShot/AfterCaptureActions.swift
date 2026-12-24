@@ -65,7 +65,9 @@ enum AfterCaptureAction: String, CaseIterable, Identifiable {
     func storageKey(for type: AfterCaptureType) -> String {
         switch (self, type) {
         case (.copy, .screenshot):
-            return BetterShotPreferences.autoCopyKey
+            return "bs_copyAfterSave"
+        case (.annotate, .screenshot):
+            return "bs_openEditorAfterCapture"
         case (.save, .screenshot):
             return "afterCapture.screenshot.save"
         default:
@@ -75,7 +77,7 @@ enum AfterCaptureAction: String, CaseIterable, Identifiable {
 
     /// New-install defaults. Screenshot saving does not enable recording exports.
     func defaultValue(for type: AfterCaptureType) -> Bool {
-        self == .showOverlay || self == .openVideoEditor || (self == .save && type == .screenshot)
+        self == .showOverlay || self == .openVideoEditor || (type == .screenshot && (self == .save || self == .copy))
     }
 }
 
@@ -105,6 +107,19 @@ enum AfterCaptureActions {
         let key = AfterCaptureAction.save.storageKey(for: .screenshot)
         guard defaults.object(forKey: key) == nil else { return }
         defaults.set(isNewInstall && AfterCaptureAction.save.defaultValue(for: .screenshot), forKey: key)
+    }
+
+    /// What a new screenshot goes through. The "Capture Region & ..." shortcuts name one result that replaces
+    /// the list in Settings; Annotate and Pin still copy when copying is on.
+    static func screenshotActions(for action: ShortcutService.Action) -> Set<AfterCaptureAction> {
+        let enabled = Set(AfterCaptureAction.actions(for: .screenshot).filter { isEnabled($0, for: .screenshot) })
+        return switch action {
+        case .regionCopy: [.showOverlay, .copy]
+        case .regionSave: [.save]
+        case .regionEdit: enabled.intersection([.copy]).union([.annotate])
+        case .regionPin: enabled.intersection([.copy]).union([.pin])
+        default: enabled
+        }
     }
 
     static func isEnabled(_ action: AfterCaptureAction, for type: AfterCaptureType,

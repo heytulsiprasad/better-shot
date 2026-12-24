@@ -12,7 +12,7 @@ final class ScreenCapture {
 
     // MARK: - Fullscreen 
 
-    func captureFullscreen(on screen: NSScreen? = nil) async throws -> URL? {
+    func captureFullscreen(on screen: NSScreen? = nil, includesCursor: Bool = false) async throws -> URL? {
         guard !isCapturing else { return nil }
         isCapturing = true
         defer { isCapturing = false }
@@ -20,7 +20,7 @@ final class ScreenCapture {
         try? await Task.sleep(for: .milliseconds(200))
 
         let tempPath = makeTempPath()
-        var args = ["-x", "-t", "png"]
+        var args = ["-x", "-t", "png"] + (includesCursor ? ["-C"] : [])
         // Without -D, screencapture always grabs the main display, regardless
         // of which one is actually active -- so on a multi-monitor setup a
         // capture triggered with the mouse on a secondary screen would
@@ -86,20 +86,21 @@ final class ScreenCapture {
         }
     }
 
-    /// Captures the remembered rectangle straight away, no selection overlay.
-    func captureLastRegion() async throws -> URL? {
-        guard !isCapturing, let globalRect = AppPreferences.lastRegionRect else { return nil }
+    /// Captures a known area straight away, no selection overlay. `area` is in global AppKit points.
+    func captureArea(_ area: CGRect, includesCursor: Bool = false) async throws -> URL? {
+        guard !isCapturing else { return nil }
         isCapturing = true
         defer { isCapturing = false }
-        let pointsRect = RegionGeometry.pointsRect(global: globalRect, primaryHeight: CGDisplayBounds(CGMainDisplayID()).height)
-        return try await regionShot(pointsRect)
+        let pointsRect = RegionGeometry.pointsRect(global: area, primaryHeight: CGDisplayBounds(CGMainDisplayID()).height)
+        return try await regionShot(pointsRect, includesCursor: includesCursor)
     }
 
-    private func regionShot(_ pointsRect: CGRect) async throws -> URL? {
+    private func regionShot(_ pointsRect: CGRect, includesCursor: Bool = false) async throws -> URL? {
         try? await Task.sleep(for: .milliseconds(80))
         let tempPath = makeTempPath()
         let region = RegionGeometry.screencaptureArgument(pointsRect)
-        let success = try await runScreencapture(["-R", region, "-x", "-t", "png", tempPath], output: tempPath)
+        let cursor = includesCursor ? ["-C"] : []
+        let success = try await runScreencapture(["-R", region, "-x", "-t", "png"] + cursor + [tempPath], output: tempPath)
         guard success, FileManager.default.fileExists(atPath: tempPath) else { return nil }
         return URL(fileURLWithPath: tempPath)
     }

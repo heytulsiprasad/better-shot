@@ -1399,10 +1399,56 @@ private func checkScreenshotCopyAndSave(source: URL, directory: URL) async throw
     try DeckStaging.prepareDirectory()
     UserDefaults.standard.set(false, forKey: autoSaveKey)
     AppPreferences.openEditorAfterCapture = false
+
+    // A caller's own list replaces the one in Settings, and a capture without a card still reaches History.
+    UserDefaults.standard.set(true, forKey: autoSaveKey)
+    for keep in [false, true] {
+        AppPreferences.keepInDeckUntilSaved = keep
+        for list: Set<AfterCaptureAction> in [[.save], [.copy], [], [.showOverlay], [.pin], [.showOverlay, .pin], [.annotate]] {
+            let temporary = directory.appendingPathComponent("listed-\(UUID().uuidString).png")
+            try originalData.write(to: temporary)
+            let files = savedFiles().count, records = HistoryStore.shared.records.count
+            editorURL = nil
+            await CaptureOrchestrator.shared.processCapturedImage(temporary, afterCapture: list)
+            precondition(savedFiles().count == files + (list.contains(.save) ? 1 : 0), "Only a listed Save exports, list \(list)")
+            precondition(PreviewOverlay.shared.items.isEmpty != list.contains(.showOverlay), "Only a listed card stays, list \(list)")
+            precondition(PinnedScreenshotController.shared.hasPinnedWindows == list.contains(.pin))
+            precondition((editorURL != nil) == list.contains(.annotate))
+            precondition(HistoryStore.shared.records.count == records + (keep && list == [.showOverlay] ? 0 : 1),
+                         "A capture that leaves the deck must reach History, list \(list)")
+            PreviewOverlay.shared.clearAll()
+            PinnedScreenshotController.shared.unpinAll()
+        }
+    }
+    AppPreferences.keepInDeckUntilSaved = false
+    UserDefaults.standard.set(false, forKey: autoSaveKey)
+    checkPrinting(directory: directory)
     let beforeDisable = savedFiles().count
     _ = try await capture()
     precondition(savedFiles().count == beforeDisable, "Turning auto-save off restores private capture behavior")
     print("PASS screenshot auto-save default, private opt-out, persistent previews, shortcut overrides, source/export associations, and failure retry")
+}
+
+/// A scrolling capture prints on several pages, a normal one on a single page.
+@MainActor
+private func checkPrinting(directory: URL) {
+    for (size, isLong) in [(NSSize(width: 1200, height: 800), false), (NSSize(width: 800, height: 6000), true)] {
+        let image = NSImage(size: size, flipped: false) { rect in
+            NSColor.systemTeal.setFill()
+            rect.fill()
+            return true
+        }
+        let operation = ScreenshotFileActions.printOperation(for: image, title: "Print check")
+        let pdf = directory.appendingPathComponent("print-\(isLong).pdf")
+        operation.printInfo.jobDisposition = .save
+        operation.printInfo.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = pdf
+        operation.showsPrintPanel = false
+        operation.showsProgressPanel = false
+        precondition(operation.run(), "Printing to a file must succeed")
+        let pages = CGPDFDocument(pdf as CFURL)?.numberOfPages ?? 0
+        precondition(isLong ? pages > 1 : pages == 1, "\(size) printed on \(pages) pages")
+    }
+    print("PASS a long capture prints across several pages")
 }
 
 /// Opens a library in the 0.3.7 format that is larger than every retention choice. No launch may cost a file.

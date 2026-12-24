@@ -715,7 +715,8 @@ final class ScreenRecordingManager {
             filter = ScreenRecordingCapture.displayFilter(
                 display: freshDisplay,
                 content: content,
-                includesAppWindows: includesAppWindows
+                includesAppWindows: includesAppWindows,
+                coverIDs: DesktopCover.shared.windowIDs
             )
             sourceSize = CGSize(width: freshDisplay.width, height: freshDisplay.height)
             // Input mapping rects are always Quartz top-left, the space
@@ -741,7 +742,8 @@ final class ScreenRecordingManager {
             filter = ScreenRecordingCapture.displayFilter(
                 display: freshDisplay,
                 content: content,
-                includesAppWindows: includesAppWindows
+                includesAppWindows: includesAppWindows,
+                coverIDs: DesktopCover.shared.windowIDs
             )
             let mappedSourceRect = Self.sourceRect(
                 forAppKitSelectionRect: rect,
@@ -907,7 +909,8 @@ nonisolated final class ScreenRecordingCapture: NSObject, SCStreamOutput, SCStre
     static func displayFilter(
         display: SCDisplay,
         content: SCShareableContent,
-        includesAppWindows: Bool
+        includesAppWindows: Bool,
+        coverIDs: Set<CGWindowID>
     ) -> SCContentFilter {
         let excludedApps = includesAppWindows
             ? []
@@ -918,7 +921,7 @@ nonisolated final class ScreenRecordingCapture: NSObject, SCStreamOutput, SCStre
         return SCContentFilter(
             display: display,
             excludingApplications: excludedApps,
-            exceptingWindows: []
+            exceptingWindows: content.windows.filter { coverIDs.contains($0.windowID) }
         )
     }
 
