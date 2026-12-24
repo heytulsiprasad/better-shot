@@ -1540,8 +1540,10 @@ private func checkEarlierLibrarySurvives(source: URL, directory: URL) async thro
                  "Without a choice no capture is too old")
     precondition(aging.expired(after: 1, edits: [], projects: []).isEmpty, "A file that changed today keeps its capture")
     let start = Date()
+    _ = MediaGalleryItem.collect(history: aging, edits: [], projects: [])
+    let listed = Date()
     let expired = aging.expired(after: 30, edits: [], projects: [], now: Date().addingTimeInterval(31 * 86_400))
-    let seconds = Date().timeIntervalSince(start)
+    let seconds = [listed.timeIntervalSince(start), Date().timeIntervalSince(listed)].map { String(format: "%.2f", $0) }
     precondition(expired.count == count, "Every capture is old by then, got \(expired.count)")
     let bin = directory.appendingPathComponent("earlier-trash")
     try fm.createDirectory(at: bin, withIntermediateDirectories: true)
@@ -1554,7 +1556,7 @@ private func checkEarlierLibrarySurvives(source: URL, directory: URL) async thro
     }
     precondition(HistoryStore(storageDirectory: library).records.map(\.shareURL) == ["https://cdn.example.com/s/kept"],
                  "Only a capture with a cloud link keeps its entry")
-    print("PASS an age limit moves \(count) originals to the Trash and nothing else; found them in \(String(format: "%.2f", seconds))s")
+    print("PASS an age limit moves \(count) originals to the Trash and nothing else; found them in \(seconds[1])s, of which the gallery's list takes \(seconds[0])s")
 }
 
 @MainActor
