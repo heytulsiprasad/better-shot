@@ -20,6 +20,8 @@ struct CaptureRecord: Identifiable, Codable, Equatable {
     var sourcePath: String?
     /// Public link from the last successful cloud share, if any.
     var shareURL: String?
+    /// The background this capture was given when it was taken. Nil follows the look for new captures.
+    var look: BeautifierConfig?
 
     init(
         filename: String,
