@@ -743,6 +743,9 @@ private func snapshotCanvas(capture: URL, picture: AnnoPicture, folder: URL) asy
     defer { uneven.releaseEditorResources() }
     uneven.autoBalance()
     expect(uneven.balanceMessage != nil)
+    let sections = "annotationInspector.expandedAdvancedSections"
+    UserDefaults.standard.set(["background"], forKey: sections)
+    defer { UserDefaults.standard.removeObject(forKey: sections) }
 
     for (scheme, name) in [(ColorScheme.light, "light"), (.dark, "dark")] {
         try snapshot(editor, scheme: scheme, width: 1280, to: snapshotURL("canvas-objects-\(name)"))
