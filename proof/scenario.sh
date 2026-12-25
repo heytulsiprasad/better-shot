@@ -99,7 +99,7 @@ BEFORE=$(shasum "$HARBOR"); tray; menu 4-menu; WINDOWS=$(large); press "Open Vid
 check "macOS asks for a file" more "$WINDOWS"; sleep 0.8; shot 4-panel
 ui key 5 cmd,shift; sleep 1; ui type "$HARBOR"; sleep 0.6; ui key 36; sleep 0.8; ui key 36
 note "the chosen film opens after $(studio 15000) ms"
-press Effects; pick "Mute system audio"; pick Mono; inspector 4-sound; shot 4-studio
+press Effects; pick Mono; inspector 4-sound; shot 4-studio
 ui key 14 ctrl,opt; sleep 0.8; sizes; shot 4-sizes; ui type 1440; ui key 36; sleep 0.4; shot 4-size-chosen
 press GIF; shot 4-export-gif; ui key 36
 TRIES=160 check "the GIF of the film is in the save folder" is 'files gif' 2; shot 4-gif-exported
