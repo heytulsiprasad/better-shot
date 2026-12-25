@@ -522,6 +522,7 @@ private func snapshotCardsAndPins(_ fixture: CardFixture) async throws {
                 VStack(alignment: .leading, spacing: 5) { PinMenu(pin: plain) }
             }, scheme: scheme, width: 860, to: snapshotURL("pins\(hasBorder ? "-border" : "")-\(name)"), height: 340)
         }
+        AppPreferences.resetCardSettings()
         overlay.hide()
         try snapshot(MenuBarContentView(dismissPopover: {}), scheme: scheme, width: 296, to: snapshotURL("card-tray-\(name)"), height: 620)
         overlay.toggleVisibility()
