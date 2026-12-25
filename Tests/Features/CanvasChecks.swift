@@ -681,8 +681,8 @@ private func checkFilePromise(capture: URL, folder: URL) async throws {
         promise.filePromiseProvider(provider, writePromiseTo: target) { continuation.resume(returning: $0) }
     }
     expect(error == nil, "\(String(describing: error))")
-    let dropped = try Shown(target)
-    expect(dropped.pixels.width == 1920 && dropped[250, 250] != (try Shown(capture))[250, 250])
+    let dropped = try Shown(target), untouched = try Shown(capture)
+    expect(dropped.pixels.width == 1920 && dropped[250, 250] != untouched[250, 250])
 }
 
 // MARK: - Keys
