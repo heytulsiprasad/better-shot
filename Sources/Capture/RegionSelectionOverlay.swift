@@ -653,7 +653,8 @@ final class SelectionView: NSView {
         }
     }
 
-    /// While ⌘ is held, as for the magnifier, Escape comes here and not to `keyDown`.
+    /// While ⌘ is held, Escape comes here and not to `keyDown`. macOS 26 keeps ⌘Escape for its Game Overlay,
+    /// but ⌘⇧ of the shortcut can still be down.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard event.keyCode == 53, window?.firstResponder === self else { return super.performKeyEquivalent(with: event) }
         onCancel()
