@@ -167,6 +167,13 @@ final class HistoryStore {
         }
     }
 
+    /// The background that the untouched capture at `url` got for itself. Few captures have one, so this is quick
+    /// in a large library.
+    func look(ofCaptureAt url: URL) -> BeautifierConfig? {
+        let path = url.standardizedFileURL.path
+        return records.first { $0.look != nil && urlForRecord($0).standardizedFileURL.path == path }?.look
+    }
+
     func displayURLForRecord(_ record: CaptureRecord) -> URL {
         var capturePaths = [urlForRecord(record).standardizedFileURL.path]
         if let beautifiedPath = record.beautifiedPath {
