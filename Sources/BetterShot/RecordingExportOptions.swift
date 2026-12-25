@@ -178,9 +178,10 @@ struct RecordingExportOptionsPopover: View {
         if canvasSize.width > 0, duration > 0 {
             let size = gif.canvasSize(for: canvasSize)
             let bytes = Int64(gif.estimatedBytes(for: canvasSize, duration: duration))
+            // A line must not end between the number and its unit.
+            let weight = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file).replacingOccurrences(of: " ", with: "\u{A0}")
             let length = duration.formatted(.number.precision(.fractionLength(0...1)))
-            hint("\(Int(size.width)) × \(Int(size.height)) pixels, \(length) seconds. "
-                + "About \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)), depending on how much moves.")
+            hint("\(Int(size.width)) × \(Int(size.height)) pixels, \(length) seconds. About \(weight), depending on how much moves.")
             if duration > RecordingGIFSettings.longDuration {
                 Label("A GIF longer than \(Int(RecordingGIFSettings.longDuration)) seconds gets very large. A video stays small.",
                       systemImage: "exclamationmark.triangle.fill")

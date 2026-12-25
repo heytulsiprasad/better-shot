@@ -59,11 +59,22 @@ private func expect(_ isRight: Bool, _ message: @autoclosure () -> String) {
     print("FAIL \(failures.last!)")
 }
 
+/// Why a check cannot go on.
+private struct CheckError: Error, CustomStringConvertible {
+    let description: String
+}
+
 /// Waits until the app has done something.
 @MainActor
 private func waitFor(_ what: String, within seconds: Double = 15, _ isDone: () -> Bool) async throws {
     for _ in 0..<Int(seconds * 50) where !isDone() { try await Task.sleep(for: .milliseconds(20)) }
-    precondition(isDone(), "\(what): not after \(seconds) s")
+    guard isDone() else { throw CheckError(description: "\(what): not after \(seconds) s") }
+}
+
+/// Names the step that throws.
+@MainActor
+private func during<Value>(_ step: String, _ action: @MainActor () async throws -> Value) async throws -> Value {
+    do { return try await action() } catch { throw CheckError(description: "\(step): \(error)") }
 }
 
 // MARK: - Fixtures
@@ -406,7 +417,19 @@ private func checkSoundLevels(_ fixture: RecordingFixture) async throws {
 private extension RecordingFixture {
     /// The footage with a tone of 440 Hz on both sides as system sound and one of 1,000 Hz on the left as the voice.
     func movieWithSound() async throws -> URL {
-        let result = folder.appendingPathComponent("footage with sound.mov")
+        try await copy(to: "footage with sound.mov", sounds: [
+            Self.tone(440, sides: [1, 1], at: folder.appendingPathComponent("system.caf")),
+            Self.tone(1_000, sides: [1, 0], at: folder.appendingPathComponent("voice.caf")),
+        ])
+    }
+
+    /// The footage as a phone that was held upright stores it: lying, with a note for the player to turn it.
+    func turnedMovie() async throws -> URL {
+        try await copy(to: "turned.mov", turn: CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 360, ty: 0))
+    }
+
+    private func copy(to name: String, sounds: [URL] = [], turn: CGAffineTransform = .identity) async throws -> URL {
+        let result = folder.appendingPathComponent(name)
         let writer = try AVAssetWriter(outputURL: result, fileType: .mov)
         let sound: [String: Any] = [
             AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 2,
@@ -414,17 +437,14 @@ private extension RecordingFixture {
             AVLinearPCMIsNonInterleaved: false,
         ]
         var copies: [(reader: AVAssetReader, output: AVAssetReaderTrackOutput, input: AVAssetWriterInput)] = []
-        for (type, url) in [
-            (AVMediaType.video, movie),
-            (.audio, try Self.tone(440, sides: [1, 1], at: folder.appendingPathComponent("system.caf"))),
-            (.audio, try Self.tone(1_000, sides: [1, 0], at: folder.appendingPathComponent("voice.caf"))),
-        ] {
+        for (type, url) in [(AVMediaType.video, movie)] + sounds.map({ (AVMediaType.audio, $0) }) {
             let asset = AVURLAsset(url: url), isVideo = type == .video
             let track = try await asset.loadTracks(withMediaType: type)[0]
             let reader = try AVAssetReader(asset: asset)
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: isVideo ? nil : sound)
             let format = isVideo ? try await track.load(.formatDescriptions).first : nil
             let input = AVAssetWriterInput(mediaType: type, outputSettings: isVideo ? nil : sound, sourceFormatHint: format)
+            if isVideo { input.transform = turn }
             reader.add(output)
             precondition(reader.startReading())
             writer.add(input)
@@ -565,9 +585,9 @@ private func checkMicrophoneMeter(_ fixture: RecordingFixture) async throws {
 private func snapshotMeter(_ state: String) throws {
     for (scheme, name) in [(ColorScheme.light, "light"), (.dark, "dark")] {
         try snapshot(RecordingOptionsView(), scheme: scheme, width: 680,
-                     to: snapshotURL("recording-options-\(state)-\(name)"), height: 230)
+                     to: snapshotURL("recording-options-\(state)-\(name)"), height: 270)
         try snapshot(RecordingSessionControls().studioGlass(cornerRadius: BarMetrics.cornerRadius, opacity: 0.78),
-                     scheme: scheme, width: 420, to: snapshotURL("recording-bar-\(state)-\(name)"), height: 64)
+                     scheme: scheme, width: 560, to: snapshotURL("recording-bar-\(state)-\(name)"), height: 64)
     }
 }
 
@@ -711,23 +731,17 @@ private func checkGIFConversions(_ fixture: RecordingFixture) async throws {
 private func checkOpenedMovies(_ fixture: RecordingFixture) async throws {
     let folder = fixture.folder
     let mp4 = folder.appendingPathComponent("Holiday.v2.mp4")
-    try await VideoFileActions.save(from: fixture.movie, to: mp4)
+    try await during("Making the MP4") { try await VideoFileActions.save(from: fixture.movie, to: mp4) }
     let original = try Data(contentsOf: mp4)
-    let plain = try await RecordingImport.importMovie(at: mp4)
+    let plain = try await during("Opening the MP4") { try await RecordingImport.importMovie(at: mp4) }
     defer { RecordingSessionStore.deleteSession(plain) }
     let (manifest, metadata) = (plain.loadCaptureManifest(), plain.loadProjectMetadata())
     expect(manifest?.pixelWidth == 640 && manifest?.pixelHeight == 360 && abs((manifest?.duration ?? 0) - 2) < 0.1
            && metadata?.displayName == "Holiday.v2" && metadata?.fileName == "Holiday.v2.mp4",
            "An opened movie keeps its size, length, and name")
 
-    let turned = folder.appendingPathComponent("turned.mov")
-    let composition = AVMutableComposition()
-    let video = try await AVURLAsset(url: fixture.movie).loadTracks(withMediaType: .video)[0]
-    let track = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)!
-    try track.insertTimeRange(CMTimeRange(start: .zero, duration: CMTime(value: 2, timescale: 1)), of: video, at: .zero)
-    track.preferredTransform = CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 360, ty: 0)
-    try await AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough)!.export(to: turned, as: .mov)
-    let upright = try await RecordingImport.importMovie(at: turned)
+    let turned = try await during("Making the turned movie") { try await fixture.turnedMovie() }
+    let upright = try await during("Opening the turned movie") { try await RecordingImport.importMovie(at: turned) }
     defer { RecordingSessionStore.deleteSession(upright) }
     let frame = Pixels(try await AVAssetImageGenerator(asset: AVURLAsset(url: upright.screenURL)).image(at: .zero).image)
     expect(upright.loadCaptureManifest()?.pixelHeight == 640 && frame.width == 360 && frame.height == 640
@@ -758,14 +772,21 @@ private func checkOpenedMovies(_ fixture: RecordingFixture) async throws {
     AppPreferences.historyRetentionLimit = HistoryStore.shared.records.count
     let captures = HistoryStore.shared.records.map(\.id)
     var opened: URL?
-    PreviewPanelPresenter.shared.onEditVideo = { opened = $0 }
+    PreviewPanelPresenter.shared.onEditVideo = {
+        opened = $0
+        // A studio that comes up keeps the app busy.
+        DispatchQueue.main.async { Thread.sleep(forTimeInterval: 0.7) }
+    }
     RecordingImport.open(mp4)
     try await waitFor("The studio opens the movie") { opened != nil }
     guard let session = RecordingDeliverable.session(for: opened!) else { preconditionFailure("The studio needs a package") }
     defer { RecordingProjectStore.shared.delete(session) }
     expect(HistoryStore.shared.records.map(\.id) == captures, "An opened movie pushes no capture out of a full history")
-    expect(RecordingProjectStore.shared.projects.contains { $0.session.directoryURL.path == session.directoryURL.path },
-           "An opened movie is listed with the projects")
+    // By name, because the list has the real path of the temporary folder.
+    let projects = RecordingProjectStore.shared.projects.map(\.session.directoryURL.lastPathComponent)
+    expect(projects.contains(session.directoryURL.lastPathComponent), "An opened movie is listed with the projects, got \(projects)")
+    try await Task.sleep(for: .seconds(1))
+    expect(toast() == nil, "The card must not come when the movie is already open")
 
     opened = nil
     RecordingImport.open(text)
@@ -783,10 +804,15 @@ private func checkUndo(_ fixture: RecordingFixture) async throws {
     let model = RecordingStudioModel(url: try fixture.session("Undo").directoryURL)
     await model.load()
     defer { model.teardown() }
-    // Undo groups what happens in one turn of the event loop.
+    // Everything that changes before the app is done with an event is one undo step.
     func step(_ action: () -> Void) async throws {
         action()
-        try await Task.sleep(for: .milliseconds(50))
+        try await waitFor("The undo step ends") {
+            NSApp.postEvent(NSEvent.otherEvent(
+                with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                context: nil, subtype: 0, data1: 0, data2: 0)!, atStart: false)
+            return model.editUndoManager.groupingLevel == 0
+        }
     }
     model.sliderEditingChanged(true)
     for volume in [1.1, 1.4, 1.8] {
@@ -895,6 +921,7 @@ private func checkMenuBarTime(_ fixture: RecordingFixture) async throws {
 
 @MainActor
 private func snapshotRecordingFeatures(_ fixture: RecordingFixture) async throws {
+    AppPreferences.restoreRecordingFeatures()
     let recorder = ScreenRecordingManager.shared
     defer { (recorder.state, recorder.elapsedTime) = (.idle, 0) }
     let footage = fixture.folder.appendingPathComponent("footage with sound.mov")
@@ -925,7 +952,7 @@ private func snapshotRecordingFeatures(_ fixture: RecordingFixture) async throws
             }
         }
         AppPreferences.recordingOutput = .gif
-        try save(RecordingOptionsView(), "options-gif", 680, 190)
+        try save(RecordingOptionsView(), "options-gif", 680, 250)
         AppPreferences.recordingOutput = .video
         for (state, title) in [(ScreenRecordingState.recording, "running"), (.paused, "paused")] {
             (recorder.state, recorder.elapsedTime) = (state, 65)
