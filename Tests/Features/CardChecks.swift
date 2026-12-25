@@ -498,6 +498,13 @@ private func snapshotCardsAndPins(_ fixture: CardFixture) async throws {
                 height: size.thumbnailSize.height + 60)
         }
         AppPreferences.overlayCardSize = .small
+        var layout = OverlayToolLayout.standard
+        layout.assign(.trash, to: .bottomLeft)
+        AppPreferences.overlayToolLayout = layout
+        let small = OverlayCardSize.small.thumbnailSize
+        try snapshot(PreviewCardView(overlay: overlay, url: older, thumbnail: thumbnail, info: picture, isHovered: true),
+                     scheme: scheme, width: small.width + 60, to: snapshotURL("card-trash-tool-\(name)"), height: small.height + 60)
+        UserDefaults.standard.removeObject(forKey: AppPreferences.overlayToolLayoutKey)
         for position in [OverlayPosition.bottomRight, .bottomLeft] {
             AppPreferences.overlayPosition = position
             overlay.refreshSettings()
