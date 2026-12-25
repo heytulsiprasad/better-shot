@@ -49,9 +49,13 @@ extension MediaGalleryItem {
     }
 
     func deleteCloud() async throws {
-        guard let cloudURL else { return }
+        if let cloudURL { try await Self.deleteShare(behind: cloudURL) }
+    }
+
+    /// Removes the files behind a link from the cloud storage, and then the link from both histories.
+    static func deleteShare(behind cloudURL: URL) async throws {
         let credentials = R2CredentialStore.shared.snapshot()
-        if let slug = Self.deletionSlug(for: cloudURL, publicBaseURL: credentials.publicBaseURL) {
+        if let slug = deletionSlug(for: cloudURL, publicBaseURL: credentials.publicBaseURL) {
             try await R2Uploader.deleteShare(slug: slug, credentials: credentials)
         } else if let file = R2Uploader.sharedFile(behind: cloudURL, credentials: credentials) {
             try await R2Uploader.deleteShare(slug: file.slug, file: file.name, credentials: file.credentials)

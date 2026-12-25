@@ -113,18 +113,12 @@ enum LinkCommands {
 
     // MARK: - Uploads
 
-    /// Shows the question. A check answers it without anybody at the Mac.
-    static var ask: (NSAlert) -> NSApplication.ModalResponse = {
-        NSApp.activate(ignoringOtherApps: true)
-        return $0.runModal()
-    }
-
     /// A web page could otherwise send the user's screen away, so the person sees the picture and decides. Without that
     /// answer no upload starts, because the Retry button of a failed one asks nothing.
     static func allowsUpload(of url: URL, on screen: NSScreen? = nil) -> Bool {
         let problem = R2CredentialStore.shared.snapshot().shareBlocker
             ?? (ScreenshotImageLoader.imageSize(at: url) == nil ? "BetterShot can’t show you the picture that the link wants to upload." : nil)
-        guard let problem else { return ask(uploadQuestion(for: url)) == .alertSecondButtonReturn }
+        guard let problem else { return UploadQuestion.ask(uploadQuestion(for: url)) == .alertSecondButtonReturn }
         ToastWindow.shared.show(isError: true, title: "Nothing was uploaded", message: problem, systemIcon: "icloud.slash",
             duration: 5, on: screen)
         return false

@@ -36,6 +36,7 @@ struct AnnotationEditorWindow: View {
     @State private var isCopying = false
     @State private var copyFlash = false
     @State private var uploadPhase: AnnotationUploadPhase = .idle
+    @State private var uploadTask: Task<Void, Never>?
     @State private var lastUploadOptions: CloudUploadOptions?
     @State private var closeGuard = EditorCloseGuard()
     @FocusState private var focusedField: AnnotationEditorFocusedField?
@@ -636,14 +637,18 @@ struct AnnotationEditorWindow: View {
         let itemID = UUID()
         lastUploadOptions = options
         uploadPhase = .uploading(itemID)
-        Task {
+        uploadTask = Task {
+            // Cancel resets the phase itself, and another upload may have begun since.
+            func finish(_ phase: AnnotationUploadPhase) {
+                if uploadPhase == .uploading(itemID) { uploadPhase = phase }
+            }
             do {
                 // Persist the current annotations first so the uploaded file
                 // matches what's saved in history, then upload that file. An
                 // untouched screenshot has nothing to commit, so it uploads
                 // as-is. The editor stays open.
                 guard let sourceURL = model.sourceURL else {
-                    uploadPhase = .idle
+                    finish(.idle)
                     return
                 }
                 let resultURL = try await commitEdits() ?? sourceURL
@@ -653,32 +658,33 @@ struct AnnotationEditorWindow: View {
                     historyURL: resultURL
                 )
 
+                let isListed = try await UploadQuestion.mayReplace(
+                    ScreenshotHistoryStore.shared.cloudURL(for: resultURL), with: options)
                 let result = try await CloudUploader.shared.upload(
                     itemID: itemID,
                     fileURL: resultURL,
                     named: ScreenshotFileActions.captureName(for: sourceURL),
                     options: options
                 )
+                // It is online now, so Media Gallery has to list it even when Cancel came at the last moment.
+                if isListed { await ScreenshotHistoryStore.shared.setCloudURL(for: resultURL, cloudURL: result.url) }
+                try Task.checkCancellation()
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(result.url, forType: .string)
-                await ScreenshotHistoryStore.shared.setCloudURL(for: resultURL, cloudURL: result.url)
-                if let shareURL = URL(string: result.url) {
-                    uploadPhase = .finished(shareURL)
-                } else {
-                    uploadPhase = .idle
-                }
+                finish(URL(string: result.url).map { .finished($0) } ?? .idle)
             } catch is CancellationError {
-                uploadPhase = .idle
+                finish(.idle)
             } catch let error as URLError where error.code == .cancelled {
-                uploadPhase = .idle
+                finish(.idle)
             } catch {
-                uploadPhase = .failed(error.localizedDescription)
+                finish(.failed(error.localizedDescription))
             }
         }
     }
 
     private func cancelUpload() {
         if case .uploading(let itemID) = uploadPhase {
+            uploadTask?.cancel()
             CloudUploader.shared.cancelUpload(for: itemID)
             uploadPhase = .idle
         }

@@ -474,6 +474,14 @@ final class ScreenshotHistoryStore {
         return true
     }
 
+    /// The link that a capture already has. `url` is its file, the picture it was made from, or its recording package.
+    func cloudURL(for url: URL) -> String? {
+        let path = url.standardizedFileURL.path
+        return items.first {
+            $0.cloudURL != nil && [$0.url.standardizedFileURL.path, $0.sourceCapturePath, $0.recordingSessionPath].contains(path)
+        }?.cloudURL
+    }
+
     func setCloudURL(for fileURL: URL, cloudURL: String) async {
         var standardized = fileURL.standardizedFileURL
         if !items.contains(where: { $0.url.standardizedFileURL == standardized }) {
