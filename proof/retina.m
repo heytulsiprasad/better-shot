@@ -33,7 +33,7 @@ static void paintDesktops(CGFloat width, CGFloat height) {
                         [NSColor colorWithSRGBRed:0.95 green:0.78 blue:0.66 alpha:1]];
     [[[NSGradient alloc] initWithColors:colors] drawInRect:NSMakeRect(0, 0, width, height) angle:-60];
     [NSGraphicsContext restoreGraphicsState];
-    NSURL *file = [NSURL fileURLWithPath:[NSHomeDirectory() stringByAppendingPathComponent:@"Pictures/stage.png"]];
+    NSURL *file = [NSURL fileURLWithPath:@"/Users/Shared/stage.png"];
     [[picture representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToURL:file atomically:YES];
     for (NSScreen *screen in NSScreen.screens) {
         NSError *error = nil;
