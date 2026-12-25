@@ -1083,6 +1083,7 @@ nonisolated final class ScreenRecordingWriter: @unchecked Sendable {
     private var sessionStartTime: CMTime?
     /// ScreenCaptureKit sends a picture only when the screen changes. Until the next one, or the end, this one stays.
     private var lastPicture: CVPixelBuffer?
+    private var isPictureWaiting = false
     private var pausedAt: CMTime?
     private var resumedAt: CMTime = .zero
     private var totalPauseDuration: CMTime = .zero
@@ -1164,6 +1165,7 @@ nonisolated final class ScreenRecordingWriter: @unchecked Sendable {
             isSessionStarted = false
             sessionStartTime = nil
             lastPicture = nil
+            isPictureWaiting = false
             pausedAt = nil
             resumedAt = .zero
             totalPauseDuration = .zero
@@ -1217,7 +1219,11 @@ nonisolated final class ScreenRecordingWriter: @unchecked Sendable {
                 guard let self, self.assetWriter != nil else { return }
 
                 let sampleBuffer = sendableSampleBuffer.sampleBuffer
-                guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+                guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
+                    // Nothing changed on the screen, so there is time for a picture that the encoder refused.
+                    if self.isPictureWaiting, self.pausedAt == nil { self.appendLastPicture(at: Self.now) }
+                    return
+                }
                 let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
 
                 if !self.isSessionStarted {
@@ -1233,8 +1239,9 @@ nonisolated final class ScreenRecordingWriter: @unchecked Sendable {
     }
 
     private func appendLastPicture(at time: CMTime) {
-        guard let lastPicture, let videoInput, let pixelBufferAdaptor,
-              checkWriterHealth(), videoInput.isReadyForMoreMediaData else { return }
+        guard let lastPicture, let videoInput, let pixelBufferAdaptor, checkWriterHealth() else { return }
+        isPictureWaiting = !videoInput.isReadyForMoreMediaData
+        guard !isPictureWaiting else { return }
 
         // The last picture of a pause can arrive after it, and two pictures never share one time.
         let next = latestAdjustedTime.map { $0 + CMTime(value: 1, timescale: 600) } ?? .zero
@@ -1260,12 +1267,14 @@ nonisolated final class ScreenRecordingWriter: @unchecked Sendable {
                     input = self.microphoneInput
                 }
                 // Audio before the first video frame has no timeline home yet.
-                guard let input, self.isSessionStarted, self.pausedAt == nil else { return }
+                guard let input, self.isSessionStarted else { return }
 
                 let sampleBuffer = sendableSampleBuffer.sampleBuffer
                 let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
                 let adjustedPTS = self.adjustedTime(time)
-                guard time >= self.resumedAt, adjustedPTS >= .zero,
+                // Sound arrives late, so the end of the last word can come after the pause began.
+                let isBeforePause = self.pausedAt.map { time + CMSampleBufferGetDuration(sampleBuffer) <= $0 } ?? true
+                guard isBeforePause, time >= self.resumedAt, adjustedPTS >= .zero,
                       self.checkWriterHealth(),
                       input.isReadyForMoreMediaData,
                       let retimed = Self.retime(sampleBuffer, to: adjustedPTS) else {
@@ -1311,8 +1320,13 @@ nonisolated final class ScreenRecordingWriter: @unchecked Sendable {
                 let url = self.outputURL
                 let sessionStartUptime = self.sessionStartTime?.seconds
                 // Without this, a recording ends when the screen last changed. A pause has its last picture already.
-                if self.pausedAt == nil, assetWriter.status == .writing { self.appendLastPicture(at: end) }
-                let duration = self.latestAdjustedTime?.seconds ?? 0
+                var filmEnd = self.latestAdjustedTime
+                if self.pausedAt == nil {
+                    if assetWriter.status == .writing { self.appendLastPicture(at: end) }
+                    // Also when the encoder took no picture any more: the sound goes on until here.
+                    filmEnd = self.latestAdjustedTime.map { max($0, self.adjustedTime(end)) }
+                }
+                let duration = filmEnd?.seconds ?? 0
                 let priorError = self.failureError
 
                 guard assetWriter.status == .writing else {
@@ -1328,7 +1342,7 @@ nonisolated final class ScreenRecordingWriter: @unchecked Sendable {
                     return
                 }
 
-                if let end = self.latestAdjustedTime { assetWriter.endSession(atSourceTime: end) }
+                if let filmEnd { assetWriter.endSession(atSourceTime: filmEnd) }
                 self.videoInput?.markAsFinished()
                 self.systemAudioInput?.markAsFinished()
                 self.microphoneInput?.markAsFinished()
@@ -1405,6 +1419,7 @@ nonisolated final class ScreenRecordingWriter: @unchecked Sendable {
         isSessionStarted = false
         sessionStartTime = nil
         lastPicture = nil
+        isPictureWaiting = false
         pausedAt = nil
         resumedAt = .zero
         totalPauseDuration = .zero

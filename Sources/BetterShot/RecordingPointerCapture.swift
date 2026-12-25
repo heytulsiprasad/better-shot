@@ -675,7 +675,8 @@ nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
     ) -> TimeInterval? {
         let precedingPauseDuration = pauseIntervals.reduce(0) { total, interval in
             guard uptime > interval.start else { return total }
-            return total + max(0, min(uptime, interval.end) - interval.start)
+            // The film knows no time before its first picture, so a pause counts from there.
+            return total + max(0, min(uptime, interval.end) - max(interval.start, sessionStartUptime))
         }
         let time = uptime - sessionStartUptime - precedingPauseDuration
         guard time >= 0, time <= duration + 0.5 else { return nil }

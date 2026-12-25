@@ -32,6 +32,7 @@ func checkRecordingFeatures(image: CGImage, source: URL, directory: URL) async t
         ("click marks and shortcut captions look the same in the studio and the film", checkMarks),
         ("volumes, mute, and mono on real samples in the audio export, the film, and the studio", checkSoundLevels),
         ("a still screen, a pause, and the end of a recording", checkStillScreen),
+        ("a camera film with three pauses", checkCameraPauses),
         ("microphone meter and mute warning", checkMicrophoneMeter),
         ("GIF pictures, length, edits, updates, and exports", checkGIF),
         ("GIF after a recording, cancel, failure, and the next start", checkGIFConversions),
@@ -532,7 +533,7 @@ private func sample(_ kind: AVAudioCommonFormat, _ level: Float, at time: CMTime
     let sound = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 480)!
     sound.frameLength = 480
     for frame in 0..<480 {
-        let value = frame.isMultiple(of: 2) ? level : -level
+        let value = frame / 24 % 2 == 0 ? level : -level  // 1,000 cycles in a second
         sound.floatChannelData?[0][frame] = value
         sound.int16ChannelData?[0][frame] = Int16(value * 32_767)
         sound.int32ChannelData?[0][frame] = Int32(value * 2_000_000_000)
@@ -550,8 +551,28 @@ private func sample(_ kind: AVAudioCommonFormat, _ level: Float, at time: CMTime
     return buffer!
 }
 
+/// How loud each tenth of a second is.
+private func loudness(of url: URL) async throws -> [Float] {
+    let asset = AVURLAsset(url: url), reader = try AVAssetReader(asset: asset)
+    let output = AVAssetReaderTrackOutput(track: try await asset.loadTracks(withMediaType: .audio)[0], outputSettings: [
+        AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 1,
+        AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
+    ])
+    reader.add(output)
+    reader.startReading()
+    var samples: [Float] = []
+    while let buffer = output.copyNextSampleBuffer() {
+        let start = Int((buffer.presentationTimeStamp.seconds * 48_000).rounded())
+        if start > samples.count { samples += [Float](repeating: 0, count: start - samples.count) }
+        try buffer.dataBuffer?.dataBytes().withUnsafeBytes { samples.append(contentsOf: $0.bindMemory(to: Float.self)) }
+    }
+    return stride(from: 0, to: samples.count - 4_799, by: 4_800).map { start in
+        (samples[start..<start + 4_800].reduce(0) { $0 + $1 * $1 } / 4_800).squareRoot()
+    }
+}
+
 /// ScreenCaptureKit sends one picture of a still screen and then none. The film must still last from start to stop,
-/// without the pause, and with what changed during the pause.
+/// without the pause, and with what changed during the pause. The sound stops and goes on with it.
 @MainActor
 private func checkStillScreen(_ fixture: RecordingFixture) async throws {
     let movie = fixture.folder.appendingPathComponent("still.mov"), writer = ScreenRecordingWriter()
@@ -563,19 +584,22 @@ private func checkStillScreen(_ fixture: RecordingFixture) async throws {
             imageBuffer: picture, formatDescription: CMVideoFormatDescription(imageBuffer: picture),
             sampleTiming: CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: time(seconds), decodeTimeStamp: .invalid)))
     }
-    func speak(from start: Int, to end: Int) {
-        for packet in start * 100..<end * 100 {
-            writer.writeAudioSample(sample(.pcmFormatFloat32, 0.5, at: time(Double(packet) / 100)), kind: .microphone)
+    func speak(from start: Double, to end: Double, _ level: Float = 0.4) async throws {
+        for packet in Int((start * 100).rounded())..<Int((end * 100).rounded()) {
+            writer.writeAudioSample(sample(.pcmFormatFloat32, level, at: time(Double(packet) / 100)), kind: .microphone)
+            try await Task.sleep(for: .milliseconds(3))  // The encoder refuses sound that comes much faster than speech.
         }
     }
     try show(gray: 0, at: 0)
-    speak(from: 0, to: 2)
+    try await speak(from: 0, to: 1.8)
     writer.pause(at: time(2))
+    try await speak(from: 1.8, to: 2, 0.2)  // The end of the last word arrives after the pause began.
     try show(gray: 0.5, at: 4)
+    try await speak(from: 4, to: 5, 0.9)
     writer.resume(at: time(10))
-    speak(from: 10, to: 12)
+    try await speak(from: 10, to: 12)
     try show(gray: 1, at: 12)
-    speak(from: 12, to: 13)
+    try await speak(from: 12, to: 13)
     let result = await writer.finishWriting(at: time(14))
     let asset = AVURLAsset(url: movie), pictures = AVAssetImageGenerator(asset: asset)
     let length = try await asset.load(.duration).seconds
@@ -588,6 +612,38 @@ private func checkStillScreen(_ fixture: RecordingFixture) async throws {
     }
     expect(grays[0] < 40 && (90...170).contains(grays[1]) && grays[2] > 215,
            "The film shows each picture until the next one, also the one from the pause, got \(grays)")
+    let loud = try await loudness(of: movie)
+    func isLevel(_ level: Float, _ tenths: Range<Int>) -> Bool { tenths.allSatisfy { $0 < loud.count && abs(loud[$0] - level) < 0.08 } }
+    expect(isLevel(0.4, 1..<17) && isLevel(0.2, 18..<19) && isLevel(0.4, 21..<49) && loud.dropFirst(51).allSatisfy { $0 < 0.05 },
+           "All words from before the pause, none from it, and the next ones in their place, got \(loud)")
+}
+
+/// The camera film loses the same time as the screen film. The first frame after a pause can have the time of the last one before it.
+@MainActor
+private func checkCameraPauses(_ fixture: RecordingFixture) async throws {
+    let movie = fixture.folder.appendingPathComponent("camera.mov"), writer = CameraMovieWriter()
+    try writer.setup(outputURL: movie, width: 640, height: 360)
+    func time(_ seconds: Double) -> CMTime { CMTime(seconds: 5_000 + seconds, preferredTimescale: 600) }
+    for part in 0..<4 {
+        let start = Double(part) * 3, picture = makeBuffer(640, 360, gray: CGFloat(part) / 3)
+        if part > 0 { writer.resume(at: time(start)) }
+        for frame in 0...10 {
+            writer.writeVideoSample(try CMSampleBuffer(
+                imageBuffer: picture, formatDescription: CMVideoFormatDescription(imageBuffer: picture),
+                sampleTiming: CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: time(start + Double(frame) / 10), decodeTimeStamp: .invalid)))
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        writer.pause(at: time(start + 1))
+    }
+    guard let result = await writer.finish() else { return expect(false, "Pauses must not end the camera film") }
+    let asset = AVURLAsset(url: movie), pictures = AVAssetImageGenerator(asset: asset), length = try await asset.load(.duration).seconds
+    (pictures.requestedTimeToleranceBefore, pictures.requestedTimeToleranceAfter) = (.zero, .zero)
+    var grays: [Int] = []
+    for second in [0.5, 1.5, 2.5, 3.5] {
+        grays.append(Pixels(try await pictures.image(at: CMTime(seconds: second, preferredTimescale: 600)).image)[320, 180][0])
+    }
+    expect(result.firstFrameUptime == 5_000 && abs(length - 4) < 0.15 && grays[0] < 40 && (60...125).contains(grays[1]) && (130...200).contains(grays[2]) && grays[3] > 215,
+           "Four parts of 1 s with three pauses make a film of 4 s, got \(length) s with \(grays)")
 }
 
 /// The meter follows what the microphone delivers, and says when that is nothing.

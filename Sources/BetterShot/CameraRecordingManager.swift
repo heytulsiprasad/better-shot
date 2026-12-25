@@ -396,18 +396,17 @@ nonisolated private final class CameraCaptureEngine: NSObject, AVCaptureVideoDat
 
 // MARK: - Camera movie writer
 
-nonisolated private final class CameraMovieWriter: @unchecked Sendable {
+nonisolated final class CameraMovieWriter: @unchecked Sendable {
     private let writingQueue = DispatchQueue(label: "com.bettershot.camera.writer", qos: .userInitiated)
     private var assetWriter: AVAssetWriter?
     private var videoInput: AVAssetWriterInput?
     private var outputURL: URL?
     private var isSessionStarted = false
     private var sessionStartTime: CMTime?
-    private var isPaused = false
-    private var pauseStartTime: CMTime?
+    private var pausedAt: CMTime?
+    private var resumedAt: CMTime = .zero
     private var totalPauseDuration: CMTime = .zero
-    private var needsPauseDurationUpdate = false
-    private var latestSampleTime: CMTime?
+    private var latestAdjustedTime: CMTime?
     private var pixelWidth = 0
     private var pixelHeight = 0
 
@@ -441,29 +440,31 @@ nonisolated private final class CameraMovieWriter: @unchecked Sendable {
             self.outputURL = outputURL
             isSessionStarted = false
             sessionStartTime = nil
-            isPaused = false
-            pauseStartTime = nil
+            pausedAt = nil
+            resumedAt = .zero
             totalPauseDuration = .zero
-            needsPauseDurationUpdate = false
-            latestSampleTime = nil
+            latestAdjustedTime = nil
             pixelWidth = width
             pixelHeight = height
         }
     }
 
-    func pause() {
+    /// Pauses follow the same clock as in the screen film, so that both stay together.
+    func pause(at time: CMTime = ScreenRecordingWriter.now) {
         writingQueue.async { [weak self] in
-            guard let self, !isPaused else { return }
-            isPaused = true
-            pauseStartTime = latestSampleTime
+            guard let self, pausedAt == nil else { return }
+            pausedAt = time
         }
     }
 
-    func resume() {
+    func resume(at time: CMTime = ScreenRecordingWriter.now) {
         writingQueue.async { [weak self] in
-            guard let self, isPaused else { return }
-            isPaused = false
-            needsPauseDurationUpdate = true
+            guard let self, let pausedAt else { return }
+            if let sessionStartTime {
+                totalPauseDuration = totalPauseDuration + time - max(pausedAt, sessionStartTime)
+            }
+            self.pausedAt = nil
+            resumedAt = time
         }
     }
 
@@ -483,31 +484,13 @@ nonisolated private final class CameraMovieWriter: @unchecked Sendable {
                 let sampleBuffer = sendable.sampleBuffer
                 let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
 
-                if self.isPaused {
-                    if self.pauseStartTime == nil {
-                        self.pauseStartTime = time
-                    }
-                    return
-                }
-
-                if self.needsPauseDurationUpdate {
-                    if let pauseStartTime = self.pauseStartTime {
-                        self.totalPauseDuration = CMTimeAdd(
-                            self.totalPauseDuration,
-                            CMTimeSubtract(time, pauseStartTime)
-                        )
-                        self.pauseStartTime = nil
-                    }
-                    self.needsPauseDurationUpdate = false
-                }
+                guard self.pausedAt == nil, time >= self.resumedAt else { return }
 
                 if !self.isSessionStarted {
                     self.sessionStartTime = time
                     assetWriter.startSession(atSourceTime: .zero)
                     self.isSessionStarted = true
                 }
-
-                self.latestSampleTime = time
 
                 var adjusted = time
                 if let sessionStartTime = self.sessionStartTime {
@@ -516,13 +499,16 @@ nonisolated private final class CameraMovieWriter: @unchecked Sendable {
                 if self.totalPauseDuration > .zero {
                     adjusted = CMTimeSubtract(adjusted, self.totalPauseDuration)
                 }
-                guard adjusted >= .zero,
-                      videoInput.isReadyForMoreMediaData,
+                // Two frames with one time end the whole film.
+                if let latestAdjustedTime = self.latestAdjustedTime {
+                    adjusted = max(adjusted, latestAdjustedTime + CMTime(value: 1, timescale: 600))
+                }
+                guard videoInput.isReadyForMoreMediaData,
                       assetWriter.status == .writing,
                       let retimed = Self.retime(sampleBuffer, to: adjusted) else {
                     return
                 }
-                videoInput.append(retimed)
+                if videoInput.append(retimed) { self.latestAdjustedTime = adjusted }
             }
         }
     }
@@ -541,6 +527,14 @@ nonisolated private final class CameraMovieWriter: @unchecked Sendable {
                         pixelWidth: self.pixelWidth,
                         pixelHeight: self.pixelHeight
                     )
+                }
+
+                // finishWriting throws an exception when the writer has failed before.
+                guard assetWriter.status == .writing else {
+                    if let outputURL = self.outputURL { try? FileManager.default.removeItem(at: outputURL) }
+                    self.reset()
+                    continuation.resume(returning: nil)
+                    return
                 }
 
                 self.videoInput?.markAsFinished()
@@ -579,11 +573,10 @@ nonisolated private final class CameraMovieWriter: @unchecked Sendable {
         outputURL = nil
         isSessionStarted = false
         sessionStartTime = nil
-        isPaused = false
-        pauseStartTime = nil
+        pausedAt = nil
+        resumedAt = .zero
         totalPauseDuration = .zero
-        needsPauseDurationUpdate = false
-        latestSampleTime = nil
+        latestAdjustedTime = nil
     }
 
     private static func retime(_ sampleBuffer: CMSampleBuffer, to newPTS: CMTime) -> CMSampleBuffer? {

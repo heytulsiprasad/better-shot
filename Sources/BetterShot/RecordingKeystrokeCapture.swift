@@ -123,7 +123,7 @@ final class RecordingKeystrokeRecorder {
         let mapped = events.compactMap { event -> RecordingKeystrokeEvent? in
             let precedingPauseDuration = completedPauses.reduce(0.0) { total, interval in
                 guard event.uptime > interval.start else { return total }
-                return total + max(0, min(event.uptime, interval.end) - interval.start)
+                return total + max(0, min(event.uptime, interval.end) - max(interval.start, sessionStartUptime))
             }
             let time = event.uptime - sessionStartUptime - precedingPauseDuration
             guard time >= 0, time <= duration + 0.5 else { return nil }
