@@ -67,11 +67,10 @@ enum TextRecognitionCheck {
 
         var longestMainActorStall: TimeInterval = 0
         let heartbeat = Task { @MainActor in
-            var last = Date()
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(20))
-                longestMainActorStall = max(longestMainActorStall, Date().timeIntervalSince(last))
-                last = Date()
+                // The clock ticks beside the main actor. A busy Mac makes it late, and only the way back counts as a stall.
+                let tick = await Task.detached { try? await Task.sleep(for: .milliseconds(20)); return Date() }.value
+                longestMainActorStall = max(longestMainActorStall, Date().timeIntervalSince(tick))
             }
         }
 

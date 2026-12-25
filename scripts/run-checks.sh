@@ -12,6 +12,8 @@ compile() {
             [ -n "$dep" ] && extra+=("$dep")
         done < "Tests/$name.sources"
     fi
+    # This one compares many whole pictures, which takes minutes without optimization. Its assertions stay on.
+    [ "$name" = ScrollShiftCheck ] && extra+=(-O -assert-config Debug)
     swiftc -swift-version 6 -enable-actor-data-race-checks -target "$target" -o "$out/$name" "$src" "${extra[@]+"${extra[@]}"}" 2>"$out/$name.build"
 }
 export -f compile

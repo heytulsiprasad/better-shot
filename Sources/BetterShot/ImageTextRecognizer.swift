@@ -24,7 +24,9 @@ nonisolated enum ImageTextRecognizer {
         (try? VNRecognizeTextRequest().supportedRecognitionLanguages()) ?? []
     }
 
-    /// Returns barcode payloads first, then the recognized text, joined by newlines.
+    /// Returns barcode payloads first, then the recognized text, joined by newlines. Runs beside the caller, because
+    /// macOS loads Live Text on its first use.
+    @concurrent
     static func recognizeContent(at url: URL, options: Options = Options()) async throws -> String {
         let orientation = storedOrientation(of: url)
         async let barcodes = barcodePayloads(at: url, orientation: orientation)
