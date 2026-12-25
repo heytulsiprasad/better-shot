@@ -31,6 +31,7 @@ func checkRecordingFeatures(image: CGImage, source: URL, directory: URL) async t
         ("projects of 0.5.9 keep their look, sound, and every stored value", checkEarlierProject),
         ("click marks and shortcut captions look the same in the studio and the film", checkMarks),
         ("volumes, mute, and mono on real samples in the audio export, the film, and the studio", checkSoundLevels),
+        ("a still screen, a pause, and the end of a recording", checkStillScreen),
         ("microphone meter and mute warning", checkMicrophoneMeter),
         ("GIF pictures, length, edits, updates, and exports", checkGIF),
         ("GIF after a recording, cancel, failure, and the next start", checkGIFConversions),
@@ -525,31 +526,73 @@ private struct Loudness {
     }
 }
 
+/// A hundredth of a second of sound.
+private func sample(_ kind: AVAudioCommonFormat, _ level: Float, at time: CMTime = .zero) -> CMSampleBuffer {
+    let format = AVAudioFormat(commonFormat: kind, sampleRate: 48_000, channels: 1, interleaved: true)!
+    let sound = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 480)!
+    sound.frameLength = 480
+    for frame in 0..<480 {
+        let value = frame.isMultiple(of: 2) ? level : -level
+        sound.floatChannelData?[0][frame] = value
+        sound.int16ChannelData?[0][frame] = Int16(value * 32_767)
+        sound.int32ChannelData?[0][frame] = Int32(value * 2_000_000_000)
+    }
+    var timing = CMSampleTimingInfo(
+        duration: CMTime(value: 1, timescale: 48_000), presentationTimeStamp: time, decodeTimeStamp: .invalid)
+    var buffer: CMSampleBuffer?
+    CMSampleBufferCreate(
+        allocator: nil, dataBuffer: nil, dataReady: false, makeDataReadyCallback: nil, refcon: nil,
+        formatDescription: format.formatDescription, sampleCount: 480, sampleTimingEntryCount: 1,
+        sampleTimingArray: &timing, sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &buffer)
+    CMSampleBufferSetDataBufferFromAudioBufferList(
+        buffer!, blockBufferAllocator: nil, blockBufferMemoryAllocator: nil, flags: 0, bufferList: sound.audioBufferList)
+    CMSampleBufferSetDataReady(buffer!)
+    return buffer!
+}
+
+/// ScreenCaptureKit sends one picture of a still screen and then none. The film must still last from start to stop,
+/// without the pause, and with what changed during the pause.
+@MainActor
+private func checkStillScreen(_ fixture: RecordingFixture) async throws {
+    let movie = fixture.folder.appendingPathComponent("still.mov"), writer = ScreenRecordingWriter()
+    try writer.setupWriter(outputURL: movie, videoWidth: 640, videoHeight: 360, includesSystemAudio: false, includesMicrophone: true)
+    func time(_ seconds: Double) -> CMTime { CMTime(seconds: 5_000 + seconds, preferredTimescale: 48_000) }
+    func show(gray: CGFloat, at seconds: Double) throws {
+        let picture = makeBuffer(640, 360, gray: gray)
+        writer.writeVideoSample(try CMSampleBuffer(
+            imageBuffer: picture, formatDescription: CMVideoFormatDescription(imageBuffer: picture),
+            sampleTiming: CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: time(seconds), decodeTimeStamp: .invalid)))
+    }
+    func speak(from start: Int, to end: Int) {
+        for packet in start * 100..<end * 100 {
+            writer.writeAudioSample(sample(.pcmFormatFloat32, 0.5, at: time(Double(packet) / 100)), kind: .microphone)
+        }
+    }
+    try show(gray: 0, at: 0)
+    speak(from: 0, to: 2)
+    writer.pause(at: time(2))
+    try show(gray: 0.5, at: 4)
+    writer.resume(at: time(10))
+    speak(from: 10, to: 12)
+    try show(gray: 1, at: 12)
+    speak(from: 12, to: 13)
+    let result = await writer.finishWriting(at: time(14))
+    let asset = AVURLAsset(url: movie), pictures = AVAssetImageGenerator(asset: asset)
+    let length = try await asset.load(.duration).seconds
+    expect(result.error == nil && result.fileIsUsable && abs(result.duration - 6) < 0.01 && abs(length - 6) < 0.05,
+           "2 s, a pause of 8 s, and 4 s make a film of 6 s, got \(result) and \(length) s")
+    (pictures.requestedTimeToleranceBefore, pictures.requestedTimeToleranceAfter) = (.zero, .zero)
+    var grays: [Int] = []
+    for second in [1.0, 3, 5] {
+        grays.append(Pixels(try await pictures.image(at: CMTime(seconds: second, preferredTimescale: 600)).image)[320, 180][0])
+    }
+    expect(grays[0] < 40 && (90...170).contains(grays[1]) && grays[2] > 215,
+           "The film shows each picture until the next one, also the one from the pause, got \(grays)")
+}
+
 /// The meter follows what the microphone delivers, and says when that is nothing.
 @MainActor
 private func checkMicrophoneMeter(_ fixture: RecordingFixture) async throws {
-    func sample(_ kind: AVAudioCommonFormat, _ level: Float) -> CMSampleBuffer {
-        let format = AVAudioFormat(commonFormat: kind, sampleRate: 48_000, channels: 1, interleaved: true)!
-        let sound = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 480)!
-        sound.frameLength = 480
-        for frame in 0..<480 {
-            let value = frame.isMultiple(of: 2) ? level : -level
-            sound.floatChannelData?[0][frame] = value
-            sound.int16ChannelData?[0][frame] = Int16(value * 32_767)
-            sound.int32ChannelData?[0][frame] = Int32(value * 2_000_000_000)
-        }
-        var timing = CMSampleTimingInfo(
-            duration: CMTime(value: 1, timescale: 48_000), presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
-        var buffer: CMSampleBuffer?
-        CMSampleBufferCreate(
-            allocator: nil, dataBuffer: nil, dataReady: false, makeDataReadyCallback: nil, refcon: nil,
-            formatDescription: format.formatDescription, sampleCount: 480, sampleTimingEntryCount: 1,
-            sampleTimingArray: &timing, sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &buffer)
-        CMSampleBufferSetDataBufferFromAudioBufferList(
-            buffer!, blockBufferAllocator: nil, blockBufferMemoryAllocator: nil, flags: 0, bufferList: sound.audioBufferList)
-        CMSampleBufferSetDataReady(buffer!)
-        return buffer!
-    }
     let loud = sample(.pcmFormatFloat32, 0.5), silent = sample(.pcmFormatFloat32, 0)
     let peaks = [loud, sample(.pcmFormatInt16, 0.25), silent, sample(.pcmFormatInt32, 0.5)].map(MicrophoneLevelReader.peak)
     expect(abs(peaks[0]! - 0.5) < 0.001 && abs(peaks[1]! - 0.25) < 0.001 && peaks[2] == 0 && peaks[3] == nil,

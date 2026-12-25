@@ -397,6 +397,7 @@ final class ScreenRecordingManager {
     private func stopCaptureAndFinish() {
         guard !isStopping else { return }
 
+        let end = ScreenRecordingWriter.now
         isStopping = true
         state = .finishing
         timer?.invalidate()
@@ -411,7 +412,7 @@ final class ScreenRecordingManager {
             }
 
             let cameraResult = await CameraRecordingManager.shared.stop()
-            let result = await writer.finishWriting()
+            let result = await writer.finishWriting(at: end)
             finalizeSession(result: result, cameraResult: cameraResult)
         }
     }
@@ -995,7 +996,7 @@ nonisolated final class ScreenRecordingCapture: NSObject, SCStreamOutput, SCStre
         }
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
-        configuration.queueDepth = 3
+        configuration.queueDepth = 4   // the writer keeps the last picture
         // The OS cursor stays out of the pixels; its position is logged to
         // input.json and Studio/exports draw a synthetic, smoothed pointer
         // instead (see RecordingPointerTimeline).
@@ -1070,7 +1071,7 @@ nonisolated struct ScreenRecordingWriterResult: Sendable {
     }
 }
 
-nonisolated private final class ScreenRecordingWriter: @unchecked Sendable {
+nonisolated final class ScreenRecordingWriter: @unchecked Sendable {
     private var assetWriter: AVAssetWriter?
     private var videoInput: AVAssetWriterInput?
     private var systemAudioInput: AVAssetWriterInput?
@@ -1080,15 +1081,19 @@ nonisolated private final class ScreenRecordingWriter: @unchecked Sendable {
     private var outputURL: URL?
     private var isSessionStarted = false
     private var sessionStartTime: CMTime?
-    private var isPaused = false
-    private var pauseStartTime: CMTime?
+    /// ScreenCaptureKit sends a picture only when the screen changes. Until the next one, or the end, this one stays.
+    private var lastPicture: CVPixelBuffer?
+    private var pausedAt: CMTime?
+    private var resumedAt: CMTime = .zero
     private var totalPauseDuration: CMTime = .zero
-    private var latestAdjustedTime: CMTime = .zero
-    private var needsPauseDurationUpdate = false
+    private var latestAdjustedTime: CMTime?
     private var failureError: Error?
     private var didReportFailure = false
 
     var onFailure: ((Error) -> Void)?
+
+    /// The clock that the samples come with.
+    static var now: CMTime { CMClockGetTime(CMClockGetHostTimeClock()) }
 
     func setupWriter(
         outputURL: URL,
@@ -1158,11 +1163,11 @@ nonisolated private final class ScreenRecordingWriter: @unchecked Sendable {
             self.outputURL = outputURL
             isSessionStarted = false
             sessionStartTime = nil
-            isPaused = false
-            pauseStartTime = nil
+            lastPicture = nil
+            pausedAt = nil
+            resumedAt = .zero
             totalPauseDuration = .zero
-            latestAdjustedTime = .zero
-            needsPauseDurationUpdate = false
+            latestAdjustedTime = nil
             failureError = nil
             didReportFailure = false
         }
@@ -1177,21 +1182,26 @@ nonisolated private final class ScreenRecordingWriter: @unchecked Sendable {
         ]
     }
 
-    func pause() {
+    func pause(at time: CMTime = ScreenRecordingWriter.now) {
         writingQueue.async { [weak self] in
-            guard let self, !isPaused else { return }
+            guard let self, pausedAt == nil else { return }
 
-            isPaused = true
-            pauseStartTime = nil
+            appendLastPicture(at: time)
+            pausedAt = time
         }
     }
 
-    func resume() {
+    func resume(at time: CMTime = ScreenRecordingWriter.now) {
         writingQueue.async { [weak self] in
-            guard let self, isPaused else { return }
+            guard let self, let pausedAt else { return }
 
-            isPaused = false
-            needsPauseDurationUpdate = true
+            if let sessionStartTime {
+                totalPauseDuration = totalPauseDuration + time - max(pausedAt, sessionStartTime)
+            }
+            self.pausedAt = nil
+            resumedAt = time
+            // What changed during the pause may not change again.
+            appendLastPicture(at: time)
         }
     }
 
@@ -1204,11 +1214,7 @@ nonisolated private final class ScreenRecordingWriter: @unchecked Sendable {
         // frame instead; losing a frame is preferable to losing the session.
         writingQueue.sync { [weak self, sendableSampleBuffer] in
             autoreleasepool {
-                guard let self = self,
-                      let videoInput = self.videoInput,
-                      let pixelBufferAdaptor = self.pixelBufferAdaptor else {
-                    return
-                }
+                guard let self, self.assetWriter != nil else { return }
 
                 let sampleBuffer = sendableSampleBuffer.sampleBuffer
                 guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
@@ -1220,18 +1226,23 @@ nonisolated private final class ScreenRecordingWriter: @unchecked Sendable {
                     self.isSessionStarted = true
                 }
 
-                guard self.handlePauseState(sampleTime: time) else { return }
-
-                let adjustedPTS = self.adjustedTime(time)
-                guard adjustedPTS >= .zero, self.checkWriterHealth() else { return }
-                guard videoInput.isReadyForMoreMediaData else { return }
-
-                if pixelBufferAdaptor.append(pixelBuffer, withPresentationTime: adjustedPTS) {
-                    self.latestAdjustedTime = adjustedPTS
-                } else {
-                    _ = self.checkWriterHealth()
-                }
+                self.lastPicture = pixelBuffer
+                if self.pausedAt == nil { self.appendLastPicture(at: time) }
             }
+        }
+    }
+
+    private func appendLastPicture(at time: CMTime) {
+        guard let lastPicture, let videoInput, let pixelBufferAdaptor,
+              checkWriterHealth(), videoInput.isReadyForMoreMediaData else { return }
+
+        // The last picture of a pause can arrive after it, and two pictures never share one time.
+        let next = latestAdjustedTime.map { $0 + CMTime(value: 1, timescale: 600) } ?? .zero
+        let adjustedPTS = max(adjustedTime(time), next)
+        if pixelBufferAdaptor.append(lastPicture, withPresentationTime: adjustedPTS) {
+            latestAdjustedTime = adjustedPTS
+        } else {
+            _ = checkWriterHealth()
         }
     }
 
@@ -1249,12 +1260,12 @@ nonisolated private final class ScreenRecordingWriter: @unchecked Sendable {
                     input = self.microphoneInput
                 }
                 // Audio before the first video frame has no timeline home yet.
-                guard let input, self.isSessionStarted, !self.isPaused else { return }
+                guard let input, self.isSessionStarted, self.pausedAt == nil else { return }
 
                 let sampleBuffer = sendableSampleBuffer.sampleBuffer
                 let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
                 let adjustedPTS = self.adjustedTime(time)
-                guard adjustedPTS >= .zero,
+                guard time >= self.resumedAt, adjustedPTS >= .zero,
                       self.checkWriterHealth(),
                       input.isReadyForMoreMediaData,
                       let retimed = Self.retime(sampleBuffer, to: adjustedPTS) else {
@@ -1284,7 +1295,7 @@ nonisolated private final class ScreenRecordingWriter: @unchecked Sendable {
         return false
     }
 
-    func finishWriting() async -> ScreenRecordingWriterResult {
+    func finishWriting(at end: CMTime) async -> ScreenRecordingWriterResult {
         await withCheckedContinuation { continuation in
             writingQueue.async { [weak self] in
                 guard let self, let assetWriter else {
@@ -1299,7 +1310,9 @@ nonisolated private final class ScreenRecordingWriter: @unchecked Sendable {
 
                 let url = self.outputURL
                 let sessionStartUptime = self.sessionStartTime?.seconds
-                let duration = self.latestAdjustedTime.seconds
+                // Without this, a recording ends when the screen last changed. A pause has its last picture already.
+                if self.pausedAt == nil, assetWriter.status == .writing { self.appendLastPicture(at: end) }
+                let duration = self.latestAdjustedTime?.seconds ?? 0
                 let priorError = self.failureError
 
                 guard assetWriter.status == .writing else {
@@ -1315,6 +1328,7 @@ nonisolated private final class ScreenRecordingWriter: @unchecked Sendable {
                     return
                 }
 
+                if let end = self.latestAdjustedTime { assetWriter.endSession(atSourceTime: end) }
                 self.videoInput?.markAsFinished()
                 self.systemAudioInput?.markAsFinished()
                 self.microphoneInput?.markAsFinished()
@@ -1363,25 +1377,6 @@ nonisolated private final class ScreenRecordingWriter: @unchecked Sendable {
         return adjusted
     }
 
-    private func handlePauseState(sampleTime: CMTime) -> Bool {
-        if isPaused {
-            if pauseStartTime == nil {
-                pauseStartTime = sampleTime
-            }
-            return false
-        }
-
-        if needsPauseDurationUpdate, let pauseStartTime {
-            totalPauseDuration = CMTimeAdd(totalPauseDuration, CMTimeSubtract(sampleTime, pauseStartTime))
-            self.pauseStartTime = nil
-            needsPauseDurationUpdate = false
-        } else if needsPauseDurationUpdate {
-            needsPauseDurationUpdate = false
-        }
-
-        return true
-    }
-
     private static func retime(_ sampleBuffer: CMSampleBuffer, to newPTS: CMTime) -> CMSampleBuffer? {
         var timing = CMSampleTimingInfo(
             duration: CMSampleBufferGetDuration(sampleBuffer),
@@ -1409,11 +1404,11 @@ nonisolated private final class ScreenRecordingWriter: @unchecked Sendable {
         outputURL = nil
         isSessionStarted = false
         sessionStartTime = nil
-        isPaused = false
-        pauseStartTime = nil
+        lastPicture = nil
+        pausedAt = nil
+        resumedAt = .zero
         totalPauseDuration = .zero
-        latestAdjustedTime = .zero
-        needsPauseDurationUpdate = false
+        latestAdjustedTime = nil
         failureError = nil
         didReportFailure = false
     }

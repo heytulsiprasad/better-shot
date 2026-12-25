@@ -39,6 +39,9 @@ The features of CleanShot X that BetterShot did not have. This version belongs t
 
 ### Fixed
 
+- A recording lasts until you stop it, also when nothing on the screen changes. Before, it ended at the last change, and a recording of a still screen was lost together with its sound. A pause leaves no trace in the film.
+- A click on a preview card leaves the keyboard with the app in front. While another card was up, everything you typed next went nowhere.
+- A new preview card shows your capture. Its buttons come with the pointer.
 - Save, Copy, and Share on a preview card keep the crop and the replaced soundtrack of an edited recording. The file could show and say what you had cut away.
 - An arrow that is attached to an object ends in the same place in the saved picture as in the editor.
 - A `bettershot://` link or a file from Finder no longer opens an empty image editor beside the window it asks for.
