@@ -19,18 +19,20 @@ enum AnnotationRenderer {
     }()
 
     nonisolated private static func pngCacheKey(
-        sourceURL: URL, shapes: [AnnoShape], background: AnnotationBackgroundSettings
+        sourceURL: URL, shapes: [AnnoShape], bindings: [ArrowBinding], background: AnnotationBackgroundSettings
     ) -> NSData? {
         // Hash file contents so overwrites with the same path, size, or timestamp
         // cannot return stale pixels. Missing/unreadable dependencies bypass reuse.
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         guard let source = try? Data(contentsOf: sourceURL, options: .mappedIfSafe),
-              let edits = try? encoder.encode(AnnotationDocument(shapes: shapes, background: background))
+              let objects = try? encoder.encode(AnnoDocument.Snapshot(shapes: shapes, bindings: bindings)),
+              let framing = try? encoder.encode(StoredBackground(background))
         else { return nil }
         var digest = SHA256()
         digest.update(data: source)
-        digest.update(data: edits)
+        digest.update(data: objects)
+        digest.update(data: framing)
         if case .customWallpaper(let wallpaper) = background.style {
             guard let data = try? Data(contentsOf: wallpaper.url, options: .mappedIfSafe) else { return nil }
             digest.update(data: data)
@@ -44,6 +46,7 @@ enum AnnotationRenderer {
     static func renderInBackground(
         sourceURL: URL,
         shapes: [AnnoShape],
+        bindings: [ArrowBinding] = [],
         backgroundSettings: AnnotationBackgroundSettings = AnnotationBackgroundSettings(),
         destinationURL: URL,
         contentType: UTType
@@ -52,6 +55,7 @@ enum AnnotationRenderer {
             try render(
                 sourceURL: sourceURL,
                 shapes: shapes,
+                bindings: bindings,
                 backgroundSettings: backgroundSettings,
                 destinationURL: destinationURL,
                 contentType: contentType
@@ -62,12 +66,14 @@ enum AnnotationRenderer {
     static func renderToTemporaryFileInBackground(
         sourceURL: URL,
         shapes: [AnnoShape],
+        bindings: [ArrowBinding] = [],
         backgroundSettings: AnnotationBackgroundSettings = AnnotationBackgroundSettings()
     ) async throws -> URL {
         try await Task.detached(priority: .userInitiated) {
             try renderToTemporaryFile(
                 sourceURL: sourceURL,
                 shapes: shapes,
+                bindings: bindings,
                 backgroundSettings: backgroundSettings
             )
         }.value
@@ -76,12 +82,14 @@ enum AnnotationRenderer {
     nonisolated static func renderToTemporaryFile(
         sourceURL: URL,
         shapes: [AnnoShape],
+        bindings: [ArrowBinding] = [],
         backgroundSettings: AnnotationBackgroundSettings = AnnotationBackgroundSettings()
     ) throws -> URL {
         let destinationURL = ScreenshotFileNaming.scratchURL("Annotated", extension: "png")
         try render(
             sourceURL: sourceURL,
             shapes: shapes,
+            bindings: bindings,
             backgroundSettings: backgroundSettings,
             destinationURL: destinationURL,
             contentType: .png
@@ -92,6 +100,7 @@ enum AnnotationRenderer {
     nonisolated static func render(
         sourceURL: URL,
         shapes: [AnnoShape],
+        bindings: [ArrowBinding] = [],
         backgroundSettings: AnnotationBackgroundSettings = AnnotationBackgroundSettings(),
         destinationURL: URL,
         contentType: UTType
@@ -103,7 +112,7 @@ enum AnnotationRenderer {
         defer { try? FileManager.default.removeItem(at: stagingURL) }
 
         let cacheKey = contentType == .png && (!shapes.isEmpty || backgroundSettings.hasRenderableContent)
-            ? pngCacheKey(sourceURL: sourceURL, shapes: shapes, background: backgroundSettings) : nil
+            ? pngCacheKey(sourceURL: sourceURL, shapes: shapes, bindings: bindings, background: backgroundSettings) : nil
         if let cacheKey, let data = pngCache.object(forKey: cacheKey) {
             try Data(referencing: data).write(to: stagingURL)
         } else if shapes.isEmpty, !backgroundSettings.hasRenderableContent,
@@ -127,6 +136,7 @@ enum AnnotationRenderer {
                         foregroundOverlay: { context, layout, imageRect, imageClipPath in
                             drawAnnotations(
                                 shapes,
+                                bindings: bindings,
                                 in: imageRect,
                                 pageSize: CGSize(width: sourceImage.width, height: sourceImage.height),
                                 canvasSize: layout.canvasSize,
@@ -144,7 +154,9 @@ enum AnnotationRenderer {
                         }
                     )
                 } else {
-                    renderedImage = try renderAnnotatedImage(sourceImage, shapes: shapes, colorSpace: colorSpace)
+                    renderedImage = try renderAnnotatedImage(
+                        sourceImage, shapes: shapes, bindings: bindings, colorSpace: colorSpace
+                    )
                 }
 
                 guard let destination = CGImageDestinationCreateWithURL(
@@ -171,7 +183,9 @@ enum AnnotationRenderer {
             }
         }
         if let cacheKey, pngCache.object(forKey: cacheKey) == nil,
-           cacheKey == pngCacheKey(sourceURL: sourceURL, shapes: shapes, background: backgroundSettings),
+           cacheKey == pngCacheKey(
+            sourceURL: sourceURL, shapes: shapes, bindings: bindings, background: backgroundSettings
+           ),
            let data = try? Data(contentsOf: stagingURL), data.count <= 32 * 1024 * 1024 {
             pngCache.setObject(data as NSData, forKey: cacheKey, cost: data.count)
         }
@@ -198,7 +212,7 @@ enum AnnotationRenderer {
         return cgImage
     }
 
-    nonisolated private static func exportColorSpace(for image: CGImage) -> CGColorSpace {
+    nonisolated static func exportColorSpace(for image: CGImage) -> CGColorSpace {
         // Fall back to device RGB unless the source space can actually back
         // the 8-bit premultiplied contexts the render pipeline creates -
         // otherwise an exotic embedded profile would fail the whole export.
@@ -221,6 +235,7 @@ enum AnnotationRenderer {
     nonisolated private static func renderAnnotatedImage(
         _ cgImage: CGImage,
         shapes: [AnnoShape],
+        bindings: [ArrowBinding],
         colorSpace: CGColorSpace
     ) throws -> CGImage {
         guard !shapes.isEmpty else { return cgImage }
@@ -243,6 +258,7 @@ enum AnnotationRenderer {
         context.draw(cgImage, in: fullRect)
         drawAnnotations(
             shapes,
+            bindings: bindings,
             in: fullRect,
             pageSize: fullRect.size,
             canvasSize: fullRect.size,
@@ -264,6 +280,7 @@ enum AnnotationRenderer {
     /// pixel space, so the transform between them is the only thing that differs from the canvas.
     nonisolated static func drawAnnotations(
         _ shapes: [AnnoShape],
+        bindings: [ArrowBinding] = [],
         in imageRect: CGRect,
         pageSize: CGSize,
         canvasSize: CGSize,
@@ -274,7 +291,7 @@ enum AnnotationRenderer {
         guard !shapes.isEmpty else { return }
 
         let document = AnnoDocument()
-        document.restore(AnnoDocument.Snapshot(shapes: shapes, bindings: []))
+        document.restore(AnnoDocument.Snapshot(shapes: shapes, bindings: bindings))
 
         // Page space is the screenshot's own pixels; `imageRect` is where those pixels ended up in
         // this context, which is smaller than page space whenever the render is downscaled (the
@@ -309,7 +326,8 @@ enum AnnotationRenderer {
                 return snapshot.cropping(to: flipped)
             },
             spotlightClip: highlightClipPath,
-            isFlippedContext: false
+            isFlippedContext: false,
+            replacesPixels: true
         )
 
         _ = canvasSize

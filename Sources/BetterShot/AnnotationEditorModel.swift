@@ -28,10 +28,15 @@ final class AnnotationEditorModel {
     /// re-editing an existing document this is the preserved base image;
     /// otherwise it is the same as `sourceURL`.
     var baseImageURL: URL?
+    /// The picture at its own size, while `baseImageURL` is a resized copy of it. It stays the source of
+    /// every later size, and it is what gets saved.
+    private(set) var resizeSourceURL: URL?
     private var imageRevision = UUID()
     var previewImage: NSImage?
     /// The preview image's pixels, for the canvas's redaction passes to sample.
     @ObservationIgnored private(set) var previewCGImage: CGImage?
+    /// Whether the checkerboard has to show through the picture.
+    private(set) var hasTransparency = false
     /// Whether the currently displayed `previewImage` is a downscaled copy of
     /// the source (low-resolution preview preference). Exports are unaffected.
     var isPreviewDownscaled = false
@@ -46,13 +51,22 @@ final class AnnotationEditorModel {
     var errorMessage: String?
     var isSmartRedacting = false
     var smartRedactionMessage: String?
+    /// What Auto Balance has to say when it changed nothing.
+    var balanceMessage: String?
 
     // MARK: Crop
     /// Whether the modal crop overlay is currently active.
     var isCropping = false
     /// The working crop rectangle, normalized to the image (0...1, top-left
-    /// origin). Only meaningful while `isCropping` is true.
+    /// origin). It can reach beyond the image, which makes the canvas larger.
+    /// Only meaningful while `isCropping` is true.
     var cropRect = CGRect(x: 0, y: 0, width: 1, height: 1)
+    /// The image together with the crop frame, which is what the canvas keeps in view. It follows the
+    /// frame when a drag ends, so the picture stands still under the pointer.
+    private(set) var cropExtent = CropRectEditor.unit
+    /// What goes into the area that the crop adds.
+    var cropFill = CropFill.automatic
+    @ObservationIgnored private var cropPixels: AnnotationPixels?
     /// The aspect-ratio constraint applied while cropping.
     var cropAspect: CropAspectRatio = .freeform
 
@@ -88,6 +102,7 @@ final class AnnotationEditorModel {
     /// the operation can be undone/redone.
     private struct ImageSnapshot {
         var baseImageURL: URL?
+        var resizeSourceURL: URL?
         var imageSize: CGSize
         var history: AnnoEditor.HistorySnapshot
         var imageRevision: UUID
@@ -120,7 +135,7 @@ final class AnnotationEditorModel {
 
     var isTransformingExistingAnnotation: Bool {
         switch engine.interaction {
-        case .translating, .resizing, .rotating, .draggingArrowHandle: true
+        case .pressing, .translating, .resizing, .rotating, .draggingArrowHandle: true
         default: false
         }
     }
@@ -187,9 +202,12 @@ final class AnnotationEditorModel {
 
         imageRevision = UUID()
         baseImageURL = renderSourceURL
+        resizeSourceURL = nil
         imageSize = ScreenshotImageLoader.imageSize(at: renderSourceURL) ?? .zero
-        previewImage = makePreviewImage(from: renderSourceURL)
-        previewCGImage = previewImage?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        if let size = document?.imageSize, size != imageSize {
+            restoreImageSize(size)
+        }
+        updatePreview()
 
         engine.viewport = AnnoViewport(imageFrame: .zero, imageSize: imageSize)
         engine.replaceDocument(
@@ -198,20 +216,36 @@ final class AnnotationEditorModel {
         )
         engine.tool = selectedTool
 
-        isCropping = false
-        cropRect = CGRect(x: 0, y: 0, width: 1, height: 1)
-        cropAspect = .freeform
+        endCropping()
         imageUndoStack = []
         imageRedoStack = []
         RedactionImageProcessor.removeAllCachedPreviewImages()
         errorMessage = nil
         smartRedactionMessage = nil
+        balanceMessage = nil
 
         if previewImage == nil || imageSize == .zero {
             errorMessage = "Unable to load screenshot."
         }
 
         markSaved()
+    }
+
+    /// Shows the image at `baseImageURL`.
+    private func updatePreview() {
+        previewImage = baseImageURL.flatMap(makePreviewImage(from:))
+        previewCGImage = previewImage?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        hasTransparency = false
+        guard let image = previewCGImage, AnnotationPixels.hasAlpha(image) else { return }
+        // Most screenshots have an alpha channel and use none of it. Looking takes a full decode, so it
+        // must not hold up the window.
+        let revision = imageRevision
+        Task {
+            let isSeeThrough = await Task.detached(priority: .userInitiated) {
+                AnnotationPixels(image, maximumSide: 1024)?.isSeeThrough == true
+            }.value
+            if revision == imageRevision { hasTransparency = isSeeThrough }
+        }
     }
 
     private func makePreviewImage(from url: URL) -> NSImage? {
@@ -233,7 +267,7 @@ final class AnnotationEditorModel {
 
     /// Image revisions track pixel edits independently of private snapshot URLs, so undoing
     /// back to the saved pixels restores the clean state even after Save replaces the base.
-    private struct EditSnapshot: Equatable {
+    struct EditSnapshot: Equatable {
         var imageRevision: UUID
         var shapes: [AnnoShape]
         var bindings: [ArrowBinding]
@@ -242,7 +276,7 @@ final class AnnotationEditorModel {
 
     private var savedSnapshot: EditSnapshot?
 
-    private func currentSnapshot() -> EditSnapshot {
+    func currentSnapshot() -> EditSnapshot {
         EditSnapshot(
             imageRevision: imageRevision,
             shapes: shapes,
@@ -262,9 +296,10 @@ final class AnnotationEditorModel {
         return currentSnapshot() != savedSnapshot
     }
 
-    /// Re-baselines after a successful commit, and at the end of a load.
-    func markSaved() {
-        savedSnapshot = currentSnapshot()
+    /// Re-baselines after a successful commit, and at the end of a load. A commit takes a while, so it
+    /// names the state that it saved.
+    func markSaved(_ snapshot: EditSnapshot? = nil) {
+        savedSnapshot = snapshot ?? currentSnapshot()
     }
 
     // MARK: - Pointer
@@ -346,7 +381,7 @@ final class AnnotationEditorModel {
             case var .arrow(p): p.swatch = swatch; shape.kind = .arrow(p)
             case var .text(p): p.swatch = swatch; shape.kind = .text(p)
             case var .numbered(p): p.swatch = swatch; shape.kind = .numbered(p)
-            case .redaction, .highlight: break
+            case .redaction, .highlight, .image: break
             }
         }
     }
@@ -381,7 +416,7 @@ final class AnnotationEditorModel {
     }
 
     /// Pull the inspector's values from whatever is selected, so selecting a shape shows its style.
-    private func syncStyleFromSelection() {
+    func syncStyleFromSelection() {
         guard let shape = selectedShape else { return }
         if let swatch = shape.swatch, shape.tool.supportsColorStyle {
             selectedSwatch = swatch
@@ -604,13 +639,36 @@ extension AnnotationEditorModel {
         installImage(url: result.url, size: result.pixelSize, shapes: transformed, undo: snapshot)
     }
 
-    private func installImage(url: URL, size: CGSize, shapes: [AnnoShape], undo: ImageSnapshot) {
+    /// Replaces the image as one undo step. `picture` is where the present image lies on the new one, and
+    /// the objects go with it. `source` is the picture that a resized image was made from.
+    func replaceImage(with url: URL, size: CGSize, placing picture: CGRect, resizedFrom source: URL? = nil) {
+        guard var snapshot = currentImageSnapshot() else {
+            if !ownedImageURLs.contains(url) { try? FileManager.default.removeItem(at: url) }
+            errorMessage = "Unable to preserve the image for undo. Try again."
+            return
+        }
+        snapshot.history.redo.removeAll()
+        let scaleX = Double(picture.width / imageSize.width)
+        let scaleY = Double(picture.height / imageSize.height)
+        let shapes = engine.shapes.map { shape -> AnnoShape in
+            var shape = shape
+            shape.x = shape.x * scaleX + Double(picture.minX)
+            shape.y = shape.y * scaleY + Double(picture.minY)
+            scaleShapeContents(&shape, sx: scaleX, sy: scaleY)
+            return shape
+        }
+        installImage(url: url, size: size, shapes: shapes, undo: snapshot, resizedFrom: source)
+    }
+
+    private func installImage(
+        url: URL, size: CGSize, shapes: [AnnoShape], undo: ImageSnapshot, resizedFrom source: URL? = nil
+    ) {
         imageRevision = UUID()
         baseImageURL = url
+        resizeSourceURL = source
         ownedImageURLs.insert(url)
         imageSize = size
-        previewImage = makePreviewImage(from: url)
-        previewCGImage = previewImage?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        updatePreview()
         engine.viewport = AnnoViewport(imageFrame: engine.viewport.imageFrame, imageSize: imageSize)
         engine.replaceDocument(shapes: shapes, bindings: engine.document.bindings)
         imageUndoStack.append(undo)
@@ -618,6 +676,22 @@ extension AnnotationEditorModel {
         RedactionImageProcessor.removeAllCachedPreviewImages()
         resetZoom()
         errorMessage = nil
+        balanceMessage = nil
+    }
+
+    /// The picture that resizing starts from, as a file that no save can replace. Nil when it can't be kept.
+    func stableResizeSource() -> URL? {
+        resizeSourceURL ?? baseImageURL.flatMap(stableImageSnapshotURL(for:))
+    }
+
+    /// Brings a saved image back to the size it was resized to. The saved picture itself has every pixel.
+    private func restoreImageSize(_ size: CGSize) {
+        guard let source = stableResizeSource(),
+              let url = try? AnnotationImageComposer.resized(source, to: size) else { return }
+        ownedImageURLs.insert(url)
+        resizeSourceURL = source
+        baseImageURL = url
+        imageSize = size
     }
 
     /// Pixel dimensions of the current crop selection.
@@ -633,17 +707,22 @@ extension AnnotationEditorModel {
 
         commitTextEditing()
         engine.selectedIds.removeAll()
-        cropAspect = .freeform
-        cropRect = CropRectEditor.unit
+        endCropping()
         fitCanvas()
         isCropping = true
     }
 
     func cancelCrop() {
-        guard isCropping else { return }
+        endCropping()
+    }
+
+    private func endCropping() {
         isCropping = false
         cropRect = CropRectEditor.unit
+        cropExtent = CropRectEditor.unit
         cropAspect = .freeform
+        cropFill = .automatic
+        cropPixels = nil
     }
 
     func toggleCropping() {
@@ -657,28 +736,85 @@ extension AnnotationEditorModel {
         } else {
             cropRect = CropRectEditor.unit
         }
+        updateCropExtent()
     }
 
     func setCropAspect(_ aspect: CropAspectRatio) {
         cropAspect = aspect
         guard isCropping else { return }
         if let ratio = aspect.normalizedRatio(imageSize: imageSize) {
-            cropRect = CropRectEditor.applyAspect(to: cropRect, aspect: ratio)
+            let fitted = CropRectEditor.applyAspect(to: cropRect, aspect: ratio, within: Self.cropBounds)
+            cropRect = holdsPicture(fitted) ? fitted : CropRectEditor.applyAspect(to: CropRectEditor.unit, aspect: ratio)
+            updateCropExtent()
         }
     }
 
     func updateCrop(handle: CropHandle, toNormalized point: CGPoint) {
         guard isCropping else { return }
         let aspect = handle.isCorner ? cropAspect.normalizedRatio(imageSize: imageSize) : nil
-        cropRect = CropRectEditor.resize(
+        let resized = CropRectEditor.resize(
             cropRect,
             handle: handle,
-            to: point,
+            to: snappedToImageEdges(point),
             aspect: aspect,
             minWidth: minimumCropWidth,
             minHeight: minimumCropHeight,
-            fromCenter: isCropCenterResizeModifierPressed
+            fromCenter: isCropCenterResizeModifierPressed,
+            within: Self.cropBounds
         )
+        if holdsPicture(resized) { cropRect = resized }
+    }
+
+    /// Whether the frame holds enough of the picture. Beside it, it would hold nothing.
+    private func holdsPicture(_ crop: CGRect) -> Bool {
+        let kept = crop.intersection(CropRectEditor.unit)
+        return kept.width >= minimumCropWidth / 2 && kept.height >= minimumCropHeight / 2
+    }
+
+    /// The canvas can grow by one picture on each side.
+    private static let cropBounds = CGRect(x: -1, y: -1, width: 3, height: 3)
+
+    /// An edge that is dragged out stays at the picture's edge at first, because that is where it most
+    /// often belongs. Nothing changes for a crop inside the picture.
+    private func snappedToImageEdges(_ point: CGPoint) -> CGPoint {
+        let frame = engine.viewport.imageFrame
+        func snapped(_ value: CGFloat, over length: CGFloat) -> CGFloat {
+            let reach = length > 0 ? 8 / length : 0
+            if value < 0, value > -reach { return 0 }
+            if value > 1, value < 1 + reach { return 1 }
+            return value
+        }
+        return CGPoint(x: snapped(point.x, over: frame.width), y: snapped(point.y, over: frame.height))
+    }
+
+    func updateCropExtent() {
+        cropExtent = CropRectEditor.unit.union(cropRect.standardized)
+    }
+
+    /// The sides at which the crop frame reaches beyond the picture.
+    var cropGrowingSides: Set<PictureSide> {
+        let crop = cropRect.standardized
+        var sides: Set<PictureSide> = []
+        if crop.minX < -0.0005 { sides.insert(.left) }
+        if crop.maxX > 1.0005 { sides.insert(.right) }
+        if crop.minY < -0.0005 { sides.insert(.top) }
+        if crop.maxY > 1.0005 { sides.insert(.bottom) }
+        return sides
+    }
+
+    /// The color of the area that the crop adds, or nil when it stays transparent.
+    var cropFillColor: CGColor? {
+        switch cropFill {
+        case .automatic:
+            let sides = cropGrowingSides
+            guard !sides.isEmpty else { return nil }
+            if cropPixels == nil { cropPixels = previewCGImage.flatMap { AnnotationPixels($0) } }
+            return cropPixels?.evenColor(along: sides)
+        case .transparent:
+            return nil
+        case .color(let swatch):
+            return swatch.nsColor.cgColor
+        }
     }
 
     private var isCropCenterResizeModifierPressed: Bool {
@@ -686,23 +822,21 @@ extension AnnotationEditorModel {
         return flags.contains(.option) || (flags.contains(.command) && flags.contains(.shift))
     }
 
-    func moveCrop(byNormalized delta: CGSize) {
+    func moveCrop(from start: CGRect, byNormalized delta: CGSize) {
         guard isCropping else { return }
-        cropRect = CropRectEditor.move(cropRect, by: delta)
+        cropRect = CropRectEditor.move(start, by: delta, within: CropRectEditor.unit.union(start))
     }
 
     /// Bake the crop into a new full-resolution base image, move the shapes with it, and exit crop
     /// mode. Page space is image pixels, so a crop is a translation plus a scale on every shape.
     func applyCrop() {
         guard isCropping else { return }
+        let frame = cropRect.standardized
+        let isGrowing = !cropGrowingSides.isEmpty, fill = cropFillColor
+        endCropping()
+        guard !isGrowing else { return expandCanvas(to: frame, fill: fill) }
 
-        let crop = cropRect.standardized.intersection(CropRectEditor.unit)
-        defer {
-            isCropping = false
-            cropRect = CropRectEditor.unit
-            cropAspect = .freeform
-        }
-
+        let crop = frame.intersection(CropRectEditor.unit)
         guard crop.width > 0.0001, crop.height > 0.0001 else { return }
         if crop.minX < 0.0005, crop.minY < 0.0005, crop.width > 0.999, crop.height > 0.999 { return }
 
@@ -712,37 +846,31 @@ extension AnnotationEditorModel {
             return
         }
 
-        guard var snapshot = currentImageSnapshot() else {
-            try? FileManager.default.removeItem(at: result.url)
-            errorMessage = "Unable to preserve the image for undo. Try again."
-            return
-        }
-
-        snapshot.history.redo.removeAll()
-        let oldImageSize = imageSize
-        let usedCrop = result.normalizedRect
-        let newImageSize = result.pixelSize
-
-        let offsetX = Double(usedCrop.minX * oldImageSize.width)
-        let offsetY = Double(usedCrop.minY * oldImageSize.height)
-        let scaleX = usedCrop.width > 0 ? Double(newImageSize.width) / Double(usedCrop.width * oldImageSize.width) : 1
-        let scaleY = usedCrop.height > 0 ? Double(newImageSize.height) / Double(usedCrop.height * oldImageSize.height) : 1
-        let uniform = (scaleX + scaleY) / 2
-
-        let moved = engine.shapes.map { shape -> AnnoShape in
-            var shape = shape
-            shape.x = (shape.x - offsetX) * scaleX
-            shape.y = (shape.y - offsetY) * scaleY
-            scaleShapeContents(&shape, sx: scaleX, sy: scaleY, uniform: uniform)
-            return shape
-        }
-
-        installImage(url: result.url, size: newImageSize, shapes: moved, undo: snapshot)
+        // The whole old image in the new one's pixels, of which the crop shows a part.
+        let whole = CGSize(
+            width: result.pixelSize.width / result.normalizedRect.width,
+            height: result.pixelSize.height / result.normalizedRect.height
+        )
+        replaceImage(with: result.url, size: result.pixelSize, placing: CGRect(
+            x: -result.normalizedRect.minX * whole.width,
+            y: -result.normalizedRect.minY * whole.height,
+            width: whole.width,
+            height: whole.height
+        ))
     }
 
-    /// Scale a shape's own dimensions, so a crop that changes the image's resolution keeps
-    /// annotations the same size relative to the picture.
-    private func scaleShapeContents(_ shape: inout AnnoShape, sx: Double, sy: Double, uniform: Double) {
+    /// Scale a shape's own dimensions, so a change of the image's resolution keeps annotations the
+    /// same size relative to the picture. An uneven scale acts along the image's axes, so a turned
+    /// shape gets the lengths and the angle that its sides have afterwards.
+    private func scaleShapeContents(_ shape: inout AnnoShape, sx: Double, sy: Double) {
+        // The mean that uneven steps add up with, so a size that is taken back gives back every width.
+        let uniform = (sx * sy).squareRoot()
+        var sx = sx, sy = sy
+        if sx != sy, shape.rotation != 0 {
+            let c = cos(shape.rotation), s = sin(shape.rotation)
+            shape.rotation = atan2(s * sy, c * sx)
+            (sx, sy) = (hypot(c * sx, s * sy), hypot(s * sx, c * sy))
+        }
         switch shape.kind {
         case var .geo(p):
             p.w *= sx; p.h *= sy
@@ -772,6 +900,9 @@ extension AnnotationEditorModel {
             p.fontSize *= uniform
             p.w *= sx
             shape.kind = .text(p)
+        case var .image(p):
+            p.w *= sx; p.h *= sy
+            shape.kind = .image(p)
         }
     }
 
@@ -808,6 +939,7 @@ extension AnnotationEditorModel {
 
         return ImageSnapshot(
             baseImageURL: stableBaseURL,
+            resizeSourceURL: resizeSourceURL,
             imageSize: imageSize,
             history: engine.historySnapshot(),
             imageRevision: imageRevision
@@ -833,11 +965,11 @@ extension AnnotationEditorModel {
 
     private func restore(_ snapshot: ImageSnapshot) {
         baseImageURL = snapshot.baseImageURL
+        resizeSourceURL = snapshot.resizeSourceURL
         imageSize = snapshot.imageSize
-        previewImage = snapshot.baseImageURL.flatMap(makePreviewImage(from:))
-        previewCGImage = previewImage?.cgImage(forProposedRect: nil, context: nil, hints: nil)
-        engine.viewport = AnnoViewport(imageFrame: engine.viewport.imageFrame, imageSize: imageSize)
         imageRevision = snapshot.imageRevision
+        updatePreview()
+        engine.viewport = AnnoViewport(imageFrame: engine.viewport.imageFrame, imageSize: imageSize)
         engine.restoreHistory(snapshot.history)
         resetZoom()
     }

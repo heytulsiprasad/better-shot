@@ -13,7 +13,8 @@ import Foundation
 /// Three passes, in this order:
 ///  1. Redactions, which transform screenshot pixels and so must sit under everything.
 ///  2. The spotlight: one dimming layer over the image with a hole punched per highlight shape.
-///  3. Every other shape, in z-order.
+///  3. Every other shape, in z-order. A redaction also covers the pictures below it, which are drawn
+///     in this pass and so carry their covered parts with them.
 enum AnnoShapeDrawing {
     /// Everything a draw needs to know about where the page sits and what it is drawn over.
     struct Target {
@@ -33,6 +34,9 @@ enum AnnoShapeDrawing {
         /// Graphics lays an image into the rect it is given the same way up either way, so the
         /// flipped case has to invert it back.
         var isFlippedContext = false
+        /// True where a redaction must replace the pixels it was made from, because they are drawn in
+        /// the same layer and would show through its transparent parts.
+        var replacesPixels = false
 
         var pageRect: CGRect { CGRect(origin: .zero, size: pageSize) }
     }
@@ -53,7 +57,16 @@ enum AnnoShapeDrawing {
 
         drawSpotlight(shapes.filter { $0.isHighlight }, in: context, target: target)
 
-        for shape in shapes where !shape.isRedaction && !shape.isHighlight {
+        for (index, shape) in shapes.enumerated() where !shape.isRedaction && !shape.isHighlight {
+            if shape.imageProps != nil, let bounds = document.pageBounds(shape.id) {
+                let covering = shapes[index...].filter { above in
+                    above.isRedaction && document.pageBounds(above.id)?.collides(bounds) == true
+                }
+                if !covering.isEmpty {
+                    drawPicture(shape, bounds: bounds, under: covering, document: document, in: context, target: target)
+                    continue
+                }
+            }
             drawShape(shape, document: document, in: context, target: target)
         }
     }
@@ -97,12 +110,113 @@ enum AnnoShapeDrawing {
                 }
             case let .numbered(props):
                 drawNumbered(props, in: context)
+            case let .picture(props):
+                drawPicture(props, in: context, isCanvas: target.isFlippedContext)
             case .redaction, .spotlight:
                 // Handled by their own passes, which need the screenshot underneath.
                 break
             }
         }
         context.restoreGState()
+    }
+
+    // MARK: - Picture
+
+    private static func drawPicture(_ props: ImageProps, in context: CGContext, isCanvas: Bool) {
+        let rect = CGRect(x: 0, y: 0, width: props.w, height: props.h)
+        let device = context.userSpaceToDeviceSpaceTransform
+        let longEdge = Swift.max(rect.width * hypot(device.a, device.b), rect.height * hypot(device.c, device.d))
+        guard let image = props.picture.image(
+            longEdge: isCanvas ? Swift.min(longEdge, AnnoPicture.maximumCanvasPixels) : longEdge
+        ) else { return }
+
+        context.saveGState()
+        // Core Graphics draws an image upwards, and shape space points down in every target.
+        context.translateBy(x: 0, y: rect.height)
+        context.scaleBy(x: 1, y: -1)
+        context.interpolationQuality = .high
+        context.draw(image, in: rect)
+        context.restoreGState()
+    }
+
+    /// A picture with redactions above it. They work on the picture's own pixels in a layer of its own,
+    /// so nothing sharp is left under the covered parts and other shapes don't bleed into them.
+    private static func drawPicture(
+        _ shape: AnnoShape,
+        bounds: Box,
+        under redactions: [AnnoShape],
+        document: AnnoDocument,
+        in context: CGContext,
+        target: Target
+    ) {
+        var layer = target
+        layer.replacesPixels = true
+        // What each redaction found. The ones above it find that redaction too: a weak one must not show
+        // again what a strong one hides.
+        var samples: [AnnoShapeID: CGImage] = [:]
+
+        context.saveGState()
+        context.beginTransparencyLayer(in: bounds.cgRect.applying(target.transform), auxiliaryInfo: nil)
+        drawShape(shape, document: document, in: context, target: target)
+        for (index, redaction) in redactions.enumerated() {
+            let below = redactions[..<index].filter { other in
+                guard let area = document.pageBounds(redaction.id) else { return false }
+                return document.pageBounds(other.id)?.collides(area) == true
+            }
+            var part = layer
+            part.sample = { rect in
+                samples[redaction.id] = pixels(
+                    of: shape, under: rect, covered: below.map { ($0, samples[$0.id]) },
+                    document: document, target: layer
+                )
+                return samples[redaction.id]
+            }
+            drawRedaction(redaction, document: document, in: context, target: part)
+        }
+        context.endTransparencyLayer()
+        context.restoreGState()
+    }
+
+    /// One picture's pixels under a context rect, upright and at the page's own resolution, which is
+    /// what a redaction finds when it samples the screenshot. `covered` are the redactions that lie
+    /// between the two, with their own samples.
+    private static func pixels(
+        of shape: AnnoShape,
+        under rect: CGRect,
+        covered: [(redaction: AnnoShape, sample: CGImage?)],
+        document: AnnoDocument,
+        target: Target
+    ) -> CGImage? {
+        let unitsPerPixel = hypot(target.transform.a, target.transform.b)
+        guard unitsPerPixel > 0, rect.width > 0, rect.height > 0 else { return nil }
+        let width = Swift.max(1, (rect.width / unitsPerPixel).rounded())
+        let height = Swift.max(1, (rect.height / unitsPerPixel).rounded())
+        guard let bitmap = CGContext(
+            data: nil,
+            width: Int(width),
+            height: Int(height),
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+
+        // A bitmap's origin is at the bottom, where the canvas has its largest y.
+        let bottom = target.isFlippedContext ? rect.maxY : rect.minY
+        var inner = target
+        inner.transform = target.transform
+            .concatenating(CGAffineTransform(translationX: -rect.minX, y: -bottom))
+            .concatenating(CGAffineTransform(
+                scaleX: width / rect.width,
+                y: height / rect.height * (target.isFlippedContext ? -1 : 1)
+            ))
+        drawShape(shape, document: document, in: bitmap, target: inner)
+        inner.isFlippedContext = false
+        for (redaction, sample) in covered {
+            inner.sample = { _ in sample }
+            drawRedaction(redaction, document: document, in: bitmap, target: inner)
+        }
+        return bitmap.makeImage()
     }
 
     // MARK: - Numbered callout
@@ -217,6 +331,7 @@ enum AnnoShapeDrawing {
         // Back to context space, where the sampled rect is axis-aligned.
         context.concatenate(full.inverted())
         context.interpolationQuality = props.kind == .pixelate ? .none : .high
+        if target.replacesPixels { context.setBlendMode(.copy) }
         if target.isFlippedContext {
             context.translateBy(x: 0, y: contextBounds.midY)
             context.scaleBy(x: 1, y: -1)

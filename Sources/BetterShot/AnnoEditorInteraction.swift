@@ -58,18 +58,14 @@ extension AnnoEditor {
         }
 
         if let shape = hitShape(at: pointer.pagePoint) {
+            var deselects: AnnoShapeID?
             if pointer.shift {
-                if selectedIds.contains(shape.id) {
-                    selectedIds.remove(shape.id)
-                } else {
-                    selectedIds.insert(shape.id)
-                }
+                // Deselecting waits for the release, because ⇧ also locks a drag to one axis.
+                if selectedIds.contains(shape.id) { deselects = shape.id } else { selectedIds.insert(shape.id) }
             } else if !selectedIds.contains(shape.id) {
                 selectedIds = [shape.id]
             }
-            guard !selectedIds.isEmpty else { return }
-            markUndo()
-            setInteraction(.translating(origin: pointer.pagePoint, initial: initialPositions()))
+            setInteraction(.pressing(origin: pointer.pagePoint, deselects: deselects))
             return
         }
 
@@ -79,8 +75,7 @@ extension AnnoEditor {
         if canDragSelectionBackground,
            let bounds = selectionBounds,
            pointInPolygon(pointer.pagePoint, bounds.pageCorners) {
-            markUndo()
-            setInteraction(.translating(origin: pointer.pagePoint, initial: initialPositions()))
+            setInteraction(.pressing(origin: pointer.pagePoint, deselects: nil))
             return
         }
 
@@ -201,6 +196,14 @@ extension AnnoEditor {
             updateArrowEnd(id: id, pointer: pointer)
         case let .brushing(origin):
             setBrush(Box.fromPoints([origin, pointer.pagePoint]))
+        case let .pressing(origin, _):
+            // A hand that shakes a little while it clicks must not move or copy anything.
+            guard !Vec.distMin(origin, pointer.pagePoint, pageDistance(forScreen: 3)) else { return }
+            markUndo()
+            if pointer.alt { insert(document.group(selectedIds)) }
+            let initial = initialPositions()
+            setInteraction(.translating(origin: origin, initial: initial))
+            translate(origin: origin, initial: initial, pointer: pointer)
         case let .translating(origin, initial):
             translate(origin: origin, initial: initial, pointer: pointer)
         case let .resizing(handle, bounds, initial):
@@ -259,6 +262,9 @@ extension AnnoEditor {
             } else {
                 selectedIds = Set(hits)
             }
+
+        case let .pressing(_, deselects):
+            if let deselects { selectedIds.remove(deselects) }
 
         default:
             break
@@ -467,7 +473,11 @@ extension AnnoEditor {
             if origin != anchor.y { scaleY = (pointerInSelection.y - anchor.y) / (origin - anchor.y) }
         }
 
-        if pointer.shift, handle.isCorner {
+        // A picture never stretches: its edges scale it as a whole too, about the opposite edge.
+        let keepsRatio = selectedShapes.contains { $0.imageProps != nil }
+        if keepsRatio, !handle.isCorner {
+            if handle.scalesX { scaleY = abs(scaleX) } else { scaleX = abs(scaleY) }
+        } else if pointer.shift || keepsRatio, handle.isCorner {
             // Preserve the aspect ratio from the larger of the two scales.
             let s = abs(scaleX) > abs(scaleY) ? abs(scaleX) : abs(scaleY)
             scaleX = s * (scaleX < 0 ? -1 : 1)
@@ -482,7 +492,7 @@ extension AnnoEditor {
             applyScale(
                 to: id, scaleX: scaleX, scaleY: scaleY,
                 anchor: anchor, selectionTransform: bounds.transform,
-                isWidthOnly: !handle.scalesY
+                isWidthOnly: !handle.scalesY && !keepsRatio
             )
         }
     }
@@ -510,8 +520,9 @@ extension AnnoEditor {
         let relativeRotation = toSelection.rotation
         let cosr = abs(cos(relativeRotation))
         let sinr = abs(sin(relativeRotation))
-        let sx = scaleX * cosr + scaleY * sinr
-        let sy = scaleY * cosr + scaleX * sinr
+        // Lengths, not sums: an even scale has to stay that scale for a shape at any angle.
+        let sx = copysign(hypot(scaleX * cosr, scaleY * sinr), scaleX * cosr + scaleY * sinr)
+        let sy = copysign(hypot(scaleY * cosr, scaleX * sinr), scaleY * cosr + scaleX * sinr)
 
         document.update(id) { shape in
             shape.x = newPageOrigin.x
@@ -533,6 +544,10 @@ extension AnnoEditor {
                 // A callout stays a circle, so it takes the average of the two scales.
                 props.diameter = Swift.max(8, abs(props.diameter * (abs(sx) + abs(sy)) / 2))
                 shape.kind = .numbered(props)
+            case var .image(props):
+                props.w = Swift.max(1, abs(props.w * sx))
+                props.h = Swift.max(1, abs(props.h * sy))
+                shape.kind = .image(props)
             case var .draw(props):
                 props.points = props.points.map { Vec($0.x * sx, $0.y * sy, $0.z) }
                 shape.kind = .draw(props)

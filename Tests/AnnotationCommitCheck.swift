@@ -35,6 +35,18 @@ func importScreenshot(from sourceURL: URL) -> URL {
     return destinationURL
 }
 
+func replace(_ destination: URL, withCopyOf source: URL) throws {
+    let copy = destination.deletingLastPathComponent()
+        .appendingPathComponent(".BetterShot-\(UUID().uuidString).\(destination.pathExtension)")
+    defer { try? FileManager.default.removeItem(at: copy) }
+    try FileManager.default.copyItem(at: source, to: copy)
+    if FileManager.default.fileExists(atPath: destination.path) {
+        _ = try FileManager.default.replaceItemAt(destination, withItemAt: copy)
+    } else {
+        try FileManager.default.moveItem(at: copy, to: destination)
+    }
+}
+
 @MainActor
 func commitAnnotations(displayURL: URL, baseURL: URL, renderedURL: URL) -> URL {
     let displayURL = isHistoryURL(displayURL) ? displayURL : importScreenshot(from: renderedURL)
@@ -47,17 +59,11 @@ func commitAnnotations(displayURL: URL, baseURL: URL, renderedURL: URL) -> URL {
                 try! FileManager.default.copyItem(at: displayURL, to: baseDestination)
             }
         } else {
-            if FileManager.default.fileExists(atPath: baseDestination.path) {
-                try! FileManager.default.removeItem(at: baseDestination)
-            }
-            try! FileManager.default.copyItem(at: baseURL, to: baseDestination)
+            try! replace(baseDestination, withCopyOf: baseURL)
         }
     }
 
-    if FileManager.default.fileExists(atPath: displayURL.path) {
-        try! FileManager.default.removeItem(at: displayURL)
-    }
-    try! FileManager.default.copyItem(at: renderedURL, to: displayURL)
+    try! replace(displayURL, withCopyOf: renderedURL)
     FileManager.default.createFile(atPath: editDocumentURL(for: displayURL).path, contents: Data("doc".utf8))
     return displayURL
 }
@@ -93,5 +99,15 @@ assert(secondResult == firstResult, "a repointed editor must commit in place")
 assert(importedCount == 1, "a second save must not import a duplicate History copy")
 assert(read(secondResult) == "rendered2", "second commit must refresh the display image")
 assert(read(baseImageURL(for: secondResult)) == "raw", "second commit must keep the original base")
+
+// A crop replaces the base. When its file can't be copied, the present base has to survive.
+let cropped = root.appendingPathComponent("cropped.png")
+write("cropped", to: cropped)
+_ = commitAnnotations(displayURL: editorSourceURL, baseURL: cropped, renderedURL: rendered2)
+assert(read(baseImageURL(for: editorSourceURL)) == "cropped", "a changed base must be persisted")
+assert((try? replace(baseImageURL(for: editorSourceURL), withCopyOf: root.appendingPathComponent("gone.png"))) == nil)
+assert(read(baseImageURL(for: editorSourceURL)) == "cropped", "a failed copy must leave the present base alone")
+let leftovers = try! FileManager.default.contentsOfDirectory(atPath: historyDir.path).filter { $0.hasPrefix(".") }
+assert(leftovers.isEmpty, "no staged copy may stay behind")
 
 print("AnnotationCommitCheck: all assertions passed")
