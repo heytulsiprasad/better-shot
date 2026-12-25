@@ -947,7 +947,7 @@ struct PreviewCardView: View {
     private var isVideo: Bool { PreviewOverlay.isVideo(url) }
     private var isHovered: Bool { looksHovered || (overlay.hoveredCard == url && overlay.busyItems[url] == nil) }
     /// SwiftUI gives the first card the focus also while the deck has no keyboard. Then nobody chose that card.
-    private var isActive: Bool { isHovered || (windowState == .key && (hasFocus || focusedAction != nil)) }
+    private var isActive: Bool { isHovered || hasFocus || focusedAction != nil }
     private var showsActions: Bool { isActive || alwaysShowActions }
 
     var body: some View {
