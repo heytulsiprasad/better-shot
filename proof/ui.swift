@@ -189,12 +189,6 @@ case "swipe":
 case "clip":
     let board = NSPasteboard.general
     print(board.availableType(from: [.png, .tiff]) != nil ? "image" : board.string(forType: .string) ?? "nothing")
-case "front":
-    var focused: CFTypeRef?
-    AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute as CFString, &focused)
-    var pid: pid_t = 0
-    if let focused { AXUIElementGetPid(focused as! AXUIElement, &pid) }
-    print("front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "none") keys=\(NSRunningApplication(processIdentifier: pid)?.localizedName ?? "none")")
 case "windows":
     for (window, bounds) in windows(args.count > 2 ? args[2] : nil) {
         print(window[kCGWindowNumber as String] ?? 0, window[kCGWindowLayer as String] ?? 0, Int(bounds.minX), Int(bounds.minY), Int(bounds.width), Int(bounds.height),
