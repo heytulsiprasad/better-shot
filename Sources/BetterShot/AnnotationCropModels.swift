@@ -112,7 +112,8 @@ enum CropHandle: CaseIterable {
 }
 
 /// Pure functions that edit a normalized crop rect. Everything is clamped to
-/// the unit rect and never collapses below the supplied minimum size.
+/// `bounds`, which is the unit rect unless the canvas may grow, and never
+/// collapses below the supplied minimum size.
 enum CropRectEditor {
     static let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
 
@@ -128,9 +129,13 @@ enum CropRectEditor {
         aspect: CGFloat?,
         minWidth: CGFloat,
         minHeight: CGFloat,
-        fromCenter: Bool = false
+        fromCenter: Bool = false,
+        within bounds: CGRect = unit
     ) -> CGRect {
-        let p = CGPoint(x: clamp(point.x), y: clamp(point.y))
+        let p = CGPoint(
+            x: clamp(point.x, bounds.minX, bounds.maxX),
+            y: clamp(point.y, bounds.minY, bounds.maxY)
+        )
 
         if fromCenter {
             return resizeFromCenter(
@@ -139,7 +144,8 @@ enum CropRectEditor {
                 to: p,
                 aspect: aspect,
                 minWidth: minWidth,
-                minHeight: minHeight
+                minHeight: minHeight,
+                within: bounds
             )
         }
 
@@ -151,7 +157,8 @@ enum CropRectEditor {
                 to: p,
                 aspect: aspect,
                 minWidth: minWidth,
-                minHeight: minHeight
+                minHeight: minHeight,
+                within: bounds
             )
         }
 
@@ -176,16 +183,16 @@ enum CropRectEditor {
         return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
-    /// Translate the whole crop rect, keeping it fully inside the unit rect.
-    static func move(_ rect: CGRect, by delta: CGSize) -> CGRect {
-        let x = clamp(rect.minX + delta.width, max: 1 - rect.width)
-        let y = clamp(rect.minY + delta.height, max: 1 - rect.height)
+    /// Translate the whole crop rect, keeping it fully inside `bounds`.
+    static func move(_ rect: CGRect, by delta: CGSize, within bounds: CGRect = unit) -> CGRect {
+        let x = clamp(rect.minX + delta.width, bounds.minX, bounds.maxX - rect.width)
+        let y = clamp(rect.minY + delta.height, bounds.minY, bounds.maxY - rect.height)
         return CGRect(x: x, y: y, width: rect.width, height: rect.height)
     }
 
     /// Fit the largest rect of the given normalized `aspect` centered on
-    /// `rect`, clamped to the unit rect.
-    static func applyAspect(to rect: CGRect, aspect: CGFloat) -> CGRect {
+    /// `rect`, clamped to `bounds`.
+    static func applyAspect(to rect: CGRect, aspect: CGFloat, within bounds: CGRect = unit) -> CGRect {
         guard aspect > 0 else { return rect }
 
         var width = rect.width
@@ -196,9 +203,9 @@ enum CropRectEditor {
             height = width / aspect
         }
 
-        // Don't exceed the available space anchored at the unit rect.
-        width = min(width, 1)
-        height = min(height, 1)
+        // Don't exceed the available space.
+        width = min(width, bounds.width)
+        height = min(height, bounds.height)
         if width / height > aspect {
             width = height * aspect
         } else {
@@ -212,10 +219,10 @@ enum CropRectEditor {
             height: height
         )
 
-        if result.minX < 0 { result.origin.x = 0 }
-        if result.minY < 0 { result.origin.y = 0 }
-        if result.maxX > 1 { result.origin.x = 1 - result.width }
-        if result.maxY > 1 { result.origin.y = 1 - result.height }
+        if result.minX < bounds.minX { result.origin.x = bounds.minX }
+        if result.minY < bounds.minY { result.origin.y = bounds.minY }
+        if result.maxX > bounds.maxX { result.origin.x = bounds.maxX - result.width }
+        if result.maxY > bounds.maxY { result.origin.y = bounds.maxY - result.height }
         return result
     }
 
@@ -229,7 +236,8 @@ enum CropRectEditor {
         to point: CGPoint,
         aspect: CGFloat?,
         minWidth: CGFloat,
-        minHeight: CGFloat
+        minHeight: CGFloat,
+        within bounds: CGRect
     ) -> CGRect {
         let center = CGPoint(x: rect.midX, y: rect.midY)
 
@@ -261,10 +269,10 @@ enum CropRectEditor {
         halfWidth = max(halfWidth, minWidth / 2)
         halfHeight = max(halfHeight, minHeight / 2)
 
-        // Keep the symmetric rect inside the unit rect (bounded by the nearer
+        // Keep the symmetric rect inside the bounds (limited by the nearer
         // edge so the center can't drift).
-        let maxHalfWidth = min(center.x, 1 - center.x)
-        let maxHalfHeight = min(center.y, 1 - center.y)
+        let maxHalfWidth = min(center.x - bounds.minX, bounds.maxX - center.x)
+        let maxHalfHeight = min(center.y - bounds.minY, bounds.maxY - center.y)
         halfWidth = min(halfWidth, maxHalfWidth)
         halfHeight = min(halfHeight, maxHalfHeight)
 
@@ -292,7 +300,8 @@ enum CropRectEditor {
         to point: CGPoint,
         aspect: CGFloat?,
         minWidth: CGFloat,
-        minHeight: CGFloat
+        minHeight: CGFloat,
+        within bounds: CGRect
     ) -> CGRect {
         let anchorX = isLeft ? rect.maxX : rect.minX
         let anchorY = isTop ? rect.maxY : rect.minY
@@ -310,9 +319,9 @@ enum CropRectEditor {
                 height = width / aspect
             }
 
-            // Keep the aspect-locked corner inside the unit rect.
-            let maxWidth = isLeft ? anchorX : (1 - anchorX)
-            let maxHeight = isTop ? anchorY : (1 - anchorY)
+            // Keep the aspect-locked corner inside the bounds.
+            let maxWidth = isLeft ? anchorX - bounds.minX : bounds.maxX - anchorX
+            let maxHeight = isTop ? anchorY - bounds.minY : bounds.maxY - anchorY
             if width > maxWidth {
                 width = maxWidth
                 height = width / aspect
@@ -334,7 +343,7 @@ enum CropRectEditor {
         )
     }
 
-    private static func clamp(_ value: CGFloat, max upper: CGFloat = 1) -> CGFloat {
-        min(max(value, 0), upper)
+    private static func clamp(_ value: CGFloat, _ lower: CGFloat, _ upper: CGFloat) -> CGFloat {
+        min(max(value, lower), upper)
     }
 }

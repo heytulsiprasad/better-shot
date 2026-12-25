@@ -33,9 +33,11 @@ struct AnnotationCanvas: View {
     @Bindable var model: AnnotationEditorModel
     let image: NSImage
     let onEditorInteraction: () -> Void
+    var acceptsDrops = true
 
     @Environment(\.displayScale) private var displayScale
     @State private var hasActiveInteraction = false
+    @State private var dropTarget: AnnotationPictureDrop.Target?
     @State private var hoveredLocation: CGPoint?
     @State private var currentCursor: AnnotationCanvasCursor = .arrow
     @State private var progressivelyBlurredImage: NSImage?
@@ -92,6 +94,7 @@ struct AnnotationCanvas: View {
             let sceneSettleKey = AnnotationSceneSettleKey(
                 sourceID: ObjectIdentifier(image),
                 shapes: model.shapes,
+                bindings: model.bindings,
                 settings: model.backgroundSettings,
                 contentPixelWidth: previewPixelWidth,
                 isEligible: usesSceneBlur
@@ -129,10 +132,22 @@ struct AnnotationCanvas: View {
                     .position(x: boundaryFrame.midX, y: boundaryFrame.midY)
                     .allowsHitTesting(false)
                 }
+
+                if let dropTarget {
+                    AnnotationPictureDropHint(target: dropTarget, imageFrame: imageFrame)
+                        .projectionEffect(projection.swiftUITransform)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .coordinateSpace(.named(AnnotationCanvasCoordinateSpace.name))
             .contentShape(Rectangle())
+            .onDrop(of: AnnotationPictureDrop.types, delegate: AnnotationPictureDrop(
+                model: model,
+                imageFrame: imageFrame,
+                projection: projection,
+                isEnabled: acceptsDrops,
+                target: $dropTarget
+            ))
             .background(
                 AnnotationCanvasInputHandler(
                     onPan: { dx, dy in model.panBy(dx: dx, dy: dy) },
@@ -383,6 +398,18 @@ struct AnnotationCanvas: View {
                 imageCornerRadii: clipCorners
             )
 
+            if model.hasTransparency, !model.backgroundSettings.requiresCanvasLayout {
+                // As large as the viewport and cut to the picture, which can be far larger when zoomed.
+                TransparencyGrid()
+                    .mask {
+                        UnevenRoundedRectangle(cornerRadii: clipCorners, style: .continuous)
+                            .frame(width: imageFrame.width, height: imageFrame.height)
+                            .position(x: imageFrame.midX, y: imageFrame.midY)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+
             screenshot(
                 displayedImage,
                 imageFrame: imageFrame,
@@ -547,6 +574,8 @@ struct AnnotationCanvas: View {
         guard let output = await AnnotationProgressiveBlurPreviewWorker.shared.renderScene(
             source: source,
             shapes: key.shapes,
+            bindings: key.bindings,
+            pageSize: model.imageSize,
             settings: key.settings,
             contentPixelWidth: key.contentPixelWidth,
             colorSpace: colorSpace

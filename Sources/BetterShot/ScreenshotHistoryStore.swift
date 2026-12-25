@@ -324,18 +324,12 @@ final class ScreenshotHistoryStore {
                 } else {
                     // The base was replaced this session (e.g. by a crop). Persist
                     // the new base so re-opened edits render from the cropped pixels.
-                    if FileManager.default.fileExists(atPath: baseDestination.path) {
-                        try FileManager.default.removeItem(at: baseDestination)
-                    }
-                    try FileManager.default.copyItem(at: baseURL, to: baseDestination)
+                    try Self.replace(baseDestination, withCopyOf: baseURL)
                 }
             }
 
             // Overwrite the display image with the rendered composite.
-            if FileManager.default.fileExists(atPath: displayURL.path) {
-                try FileManager.default.removeItem(at: displayURL)
-            }
-            try FileManager.default.copyItem(at: renderedURL, to: displayURL)
+            try Self.replace(displayURL, withCopyOf: renderedURL)
 
             // Persist the editable sidecar document.
             var document = document
@@ -359,6 +353,19 @@ final class ScreenshotHistoryStore {
         }
     }
 
+    /// Copies beside the destination first, so a full disk can't cost the file that is there now.
+    private static func replace(_ destination: URL, withCopyOf source: URL) throws {
+        let copy = destination.deletingLastPathComponent()
+            .appendingPathComponent(".BetterShot-\(UUID().uuidString).\(destination.pathExtension)")
+        defer { try? FileManager.default.removeItem(at: copy) }
+        try FileManager.default.copyItem(at: source, to: copy)
+        if FileManager.default.fileExists(atPath: destination.path) {
+            _ = try FileManager.default.replaceItemAt(destination, withItemAt: copy)
+        } else {
+            try FileManager.default.moveItem(at: copy, to: destination)
+        }
+    }
+
     /// Restores the untouched base image into the display slot and removes the
     /// editable sidecar. Used when every annotation has been cleared.
     @discardableResult
@@ -370,10 +377,7 @@ final class ScreenshotHistoryStore {
 
         do {
             if FileManager.default.fileExists(atPath: baseDestination.path) {
-                if FileManager.default.fileExists(atPath: displayURL.path) {
-                    try FileManager.default.removeItem(at: displayURL)
-                }
-                try FileManager.default.copyItem(at: baseDestination, to: displayURL)
+                try Self.replace(displayURL, withCopyOf: baseDestination)
                 try FileManager.default.removeItem(at: baseDestination)
             }
 
