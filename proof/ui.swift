@@ -15,6 +15,7 @@
 //   ui ax press <app name> <name>             presses the first element with that title, description, or help text
 //   ui ax center <app name> <name>            x y of that element, for click, drag, or move
 //   ui service <menu title> <file>            asks macOS to run a service of another app on a file
+//   ui wallpaper <picture>                    the desktop picture of every screen
 import AppKit
 
 let args = CommandLine.arguments
@@ -193,6 +194,9 @@ case "service":
     pasteboard.clearContents()
     pasteboard.writeObjects([URL(fileURLWithPath: args[3]) as NSURL])
     print(NSPerformService(args[2], pasteboard) ? "the service ran" : "macOS found no such service, or it reported an error")
+case "wallpaper":
+    for screen in NSScreen.screens { try NSWorkspace.shared.setDesktopImageURL(URL(fileURLWithPath: args[2]), for: screen, options: [:]) }
+    usleep(500_000)
 case "answers":
     let app = application(args[2])
     AXUIElementSetMessagingTimeout(app, 3)
