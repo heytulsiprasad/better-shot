@@ -414,9 +414,13 @@ enum AnnoShapeDrawing {
             document.pageBounds(redactions[index].id)?.cgRect.applying(target.transform).intersects(rect) == true
         }
         guard !reached.isEmpty, let bitmap = reduced(image, width: image.width, height: image.height) else { return image }
-        // The origin of the bitmap is at the bottom.
-        let toBitmap = CGAffineTransform(translationX: -rect.minX, y: -rect.maxY).concatenating(
-            CGAffineTransform(scaleX: CGFloat(image.width) / rect.width, y: -CGFloat(image.height) / rect.height)
+        // The origin of the bitmap is at the bottom, where the canvas has its largest y.
+        let isFlipped = target.isFlippedContext
+        let toBitmap = CGAffineTransform(translationX: -rect.minX, y: isFlipped ? -rect.maxY : -rect.minY).concatenating(
+            CGAffineTransform(
+                scaleX: CGFloat(image.width) / rect.width,
+                y: CGFloat(image.height) / rect.height * (isFlipped ? -1 : 1)
+            )
         )
         for index in reached {
             var part = target
