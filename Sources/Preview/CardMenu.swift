@@ -24,11 +24,7 @@ struct CardMenu: View {
             Button("Pin") { overlay.perform(.pin, for: url) }
             Button("Upload to Cloud") { overlay.share(url, inverted: isInverted) }
             Button("Share…") { overlay.shareWithServices(url) }
-            if !isVideo {
-                Button("Print…") {
-                    overlay.whileBusy(url, "Printing…", failure: "Couldn’t print") { ScreenshotFileActions.printImage(at: url) }
-                }
-            }
+            if !isVideo { Button("Print…") { overlay.printImage(url) } }
         }
         Divider()
         if !isVideo {

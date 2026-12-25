@@ -130,6 +130,12 @@ extension PreviewOverlay {
         }
     }
 
+    func printImage(_ url: URL) {
+        cancelScheduledDismiss(for: url)
+        ScreenshotFileActions.printImage(at: url)
+        scheduleDismiss(for: url)
+    }
+
     func revealInFinder(_ url: URL) {
         guard let file = retainedURL(for: url) else { return }
         NSWorkspace.shared.activateFileViewerSelecting([file])
