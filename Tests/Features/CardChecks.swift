@@ -199,6 +199,23 @@ private func checkCardKeys(_ fixture: CardFixture) async throws {
         }
     }
     try await waitForDeck()
+
+    // SwiftUI gives the first card the focus, also while the deck has no keyboard.
+    func drawn(with point: NSPoint) async throws -> Data? {
+        let resting = pointer
+        defer { pointer = resting; overlay.updateHover() }
+        pointer = point
+        overlay.updateHover()
+        try await Task.sleep(for: .milliseconds(400))
+        let view = overlay.panel!.contentView!, picture = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+        view.cacheDisplay(in: view.bounds, to: picture)
+        return picture.tiffRepresentation
+    }
+    let resting = try await drawn(with: .zero), used = try await drawn(with: centre(overlay.frame(of: older)!))
+    precondition(resting != used, "The buttons of a card come with the pointer, and not before")
+    let dropped: NSApplication.ModalResponse = await withCheckedContinuation { _ = PanelAnswer($0) }
+    precondition(dropped == .cancel, "A file panel that macOS drops is a Cancel, so its card does not wait for ever")
+
     precondition(!claims(c), "Typing stays with the app in front")
     precondition(!claims(c, .maskCommand), "After typing, no key is for the card until the pointer moves")
     pointer.x += 3

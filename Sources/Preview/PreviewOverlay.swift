@@ -920,6 +920,7 @@ struct PreviewCardView: View {
     let url: URL
     private let looksHovered: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlActiveState) private var windowState
     @FocusState private var hasFocus: Bool
     @FocusState private var focusedAction: String?
     @AppStorage(AppPreferences.overlayToolLayoutKey) private var layoutData = Data()
@@ -945,7 +946,8 @@ struct PreviewCardView: View {
 
     private var isVideo: Bool { PreviewOverlay.isVideo(url) }
     private var isHovered: Bool { looksHovered || (overlay.hoveredCard == url && overlay.busyItems[url] == nil) }
-    private var isActive: Bool { isHovered || hasFocus || focusedAction != nil }
+    /// SwiftUI gives the first card the focus also while the deck has no keyboard. Then nobody chose that card.
+    private var isActive: Bool { isHovered || (windowState == .key && (hasFocus || focusedAction != nil)) }
     private var showsActions: Bool { isActive || alwaysShowActions }
 
     var body: some View {

@@ -49,6 +49,21 @@ struct KeyboardLoan {
     }
 }
 
+/// The answer of a file panel. When macOS cannot start the panel it drops the handler without a call, and that is a Cancel.
+/// Otherwise the card would wait for ever.
+nonisolated final class PanelAnswer {
+    private var continuation: CheckedContinuation<NSApplication.ModalResponse, Never>?
+
+    init(_ continuation: CheckedContinuation<NSApplication.ModalResponse, Never>) { self.continuation = continuation }
+
+    deinit { give(.cancel) }
+
+    func give(_ response: NSApplication.ModalResponse) {
+        continuation?.resume(returning: response)
+        continuation = nil
+    }
+}
+
 extension RecordingDeliverable {
     /// The film that shows the present edits, when it is rendered. A movie outside a package is its own film.
     static func finishedFilm(for mediaURL: URL) -> URL? {
@@ -149,8 +164,9 @@ extension ScreenshotFileActions {
     /// False when nobody chose a place.
     static func save(_ url: URL, with panel: NSSavePanel) async throws -> Bool {
         let keyboard = KeyboardLoan()
-        let response: NSApplication.ModalResponse = await withCheckedContinuation { continuation in
-            panel.begin { continuation.resume(returning: $0) }
+        let response = await withCheckedContinuation { continuation in
+            let answer = PanelAnswer(continuation)
+            panel.begin { answer.give($0) }
         }
         keyboard.giveBack()
         guard response == .OK, let destination = panel.url else { return false }

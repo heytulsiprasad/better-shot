@@ -694,8 +694,11 @@ final class SelectionView: NSView {
     }
 
     private func confirm() {
-        guard let selection, !selection.isEmpty else { return }
-        onSelect(selection)
+        // During a drag this is what is drawn now, not the area from before.
+        let view = peers().first(where: \.isDragging) ?? self
+        let drawn = view.drag.map { $0.handle == nil && !$0.hasArea ? .zero : $0.rect }
+        guard let area = drawn ?? view.selection, !area.isEmpty else { return }
+        view.onSelect(area)
     }
 
     /// Arrow keys move the area and resize it with ⌘. Without an area, or while one is drawn, they move the pointer.

@@ -150,6 +150,14 @@ private func checkSelectorKeys() {
     rig.key(Key.enter)
     expect(rig.captured == rig.view.selection && !rig.isCancelled, "Return must capture the area")
 
+    rig = SelectorRig(selection: CGRect(x: 600, y: 100, width: 100, height: 80))
+    rig.mouse(.leftMouseDown, 100, 500)
+    rig.key(Key.enter)
+    expect(rig.captured == nil, "Return at the start of a drag must not capture the area from before")
+    rig.mouse(.leftMouseDragged, 300, 400)
+    rig.key(Key.enter)
+    expect(rig.captured == CGRect(x: 100, y: 400, width: 200, height: 100), "Return during a drag must capture what is drawn, not \(String(describing: rig.captured))")
+
     rig = SelectorRig()
     rig.mouse(.leftMouseDown, 100, 500)
     rig.mouse(.leftMouseDragged, 300, 400)
