@@ -40,12 +40,13 @@ The features of CleanShot X that BetterShot did not have. This version belongs t
 ### Fixed
 
 - A recording lasts until you stop it, also when nothing on the screen changes. Before, it ended at the last change, and a recording of a still screen was lost together with its sound. A pause leaves no trace in the film.
+- The film of the camera goes on after a pause. Before, a pause could end it, and the recording had no camera.
 - A click on a preview card leaves the keyboard with the app in front. While another card was up, everything you typed next went nowhere.
-- A new preview card shows your capture. Its buttons come with the pointer.
+- A new preview card shows your capture. Its buttons come with the pointer, and stay while VoiceOver is on.
 - Save, Copy, and Share on a preview card keep the crop and the replaced soundtrack of an edited recording. The file could show and say what you had cut away.
 - An arrow that is attached to an object ends in the same place in the saved picture as in the editor.
 - A `bettershot://` link or a file from Finder no longer opens an empty image editor beside the window it asks for.
-- Scrolling Capture joins pages whose header or first row stays in place.
+- Scrolling Capture joins pages whose header or first row stays in place, and pages with a film, a banner, or photos that load late. When a page has moved too far, it asks you to scroll back a little, and Auto Scroll goes back by itself. Before, it joined the parts in a wrong place.
 - `Escape` closes the region selector while the keys of its shortcut are still down.
 
 ## [0.5.9] - 2026-10-11
