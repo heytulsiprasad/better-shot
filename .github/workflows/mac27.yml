@@ -1,0 +1,32 @@
+name: A look at a Mac with macOS 27
+# Is there a Mac with macOS 27 for this repository, and may a script use its screen and keyboard? This branch is never merged.
+on:
+  push:
+    branches: ["proof/mac27"]
+concurrency:
+  group: mac27
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  look:
+    strategy: { fail-fast: false, matrix: { mac: [xcode-27, macos-26] } }
+    name: ${{ matrix.mac }}
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 10
+    steps:
+      - run: sw_vers; uname -m; csrutil status; xcodebuild -version; xcrun --show-sdk-version; sysctl -n hw.ncpu hw.memsize; system_profiler SPDisplaysDataType | head -20
+      - run: sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service, client, auth_value from access order by 1" | head -60 || true
+      - run: |
+          screencapture -x "$RUNNER_TEMP/screen.png"; sips -g pixelWidth -g pixelHeight "$RUNNER_TEMP/screen.png"
+          cat > "$RUNNER_TEMP/look.swift" <<'S'
+          import AppKit
+          print("accessibility", AXIsProcessTrusted(), "screen", CGPreflightScreenCaptureAccess(), "post", CGPreflightPostEventAccess(), "listen", CGPreflightListenEventAccess())
+          CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: 300, y: 300), mouseButton: .left)?.post(tap: .cghidEventTap)
+          usleep(300_000); print("pointer", NSEvent.mouseLocation, "screens", NSScreen.screens.map { "\($0.frame) x\($0.backingScaleFactor)" })
+          print("windows", (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []).map { "\($0["kCGWindowOwnerName"] ?? "") \($0["kCGWindowLayer"] ?? "")" })
+          S
+          swiftc "$RUNNER_TEMP/look.swift" -o "$RUNNER_TEMP/look" && "$RUNNER_TEMP/look"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "screen-${{ matrix.mac }}", path: "${{ runner.temp }}/screen.png", retention-days: 2 }
