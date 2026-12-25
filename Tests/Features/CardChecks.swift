@@ -161,7 +161,12 @@ private func checkCardClosing(_ fixture: CardFixture) async throws {
 @MainActor
 private func checkCardKeys(_ fixture: CardFixture) async throws {
     let overlay = PreviewOverlay.shared
-    let older = try await fixture.capture(), newer = try await fixture.capture()
+    let older = try await fixture.capture()
+    overlay.updateHover(pointer: centre(overlay.frame(of: older)!))
+    precondition(overlay.hoveredCard == older)
+    let newer = try await fixture.capture()
+    precondition(overlay.hoveredCard == overlay.items.first { overlay.frame(of: $0)!.contains(NSEvent.mouseLocation) },
+                 "A card that a new one pushes up loses the pointer")
     var pointer = centre(overlay.frame(of: older)!)
     func claims(_ keyCode: CGKeyCode, _ flags: CGEventFlags = [], isRepeat: Bool = false) -> Bool {
         let event = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true)!
