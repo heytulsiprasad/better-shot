@@ -145,7 +145,18 @@ struct VideoCompressionSettings: Codable, Equatable, Sendable {
     var quality: VideoCompressionQuality = .medium
     var speed: VideoCompressionSpeed = .fast
     var codec: VideoCompressionCodec = .h264
-    var resolution: VideoCompressionResolution = .original
+    var resolution: VideoCompressionResolution {
+        get { largeResolution ?? knownResolution }
+        set {
+            let isLarge = newValue == .p2160 || newValue == .p1440
+            largeResolution = isLarge ? newValue : nil
+            knownResolution = isLarge ? .original : newValue
+        }
+    }
+    /// Versions before 4K and 1440p take an unknown name for a damaged project and start over. They read
+    /// "Original" here, and the size is in a field of its own.
+    private var knownResolution = VideoCompressionResolution.original
+    private var largeResolution: VideoCompressionResolution?
     var removeAudio = false
     /// Optional so projects saved before the format picker keep decoding.
     /// A synthesized `Codable` decoder ignores property defaults and throws
@@ -158,6 +169,11 @@ struct VideoCompressionSettings: Codable, Equatable, Sendable {
     var effectiveFrameRate: VideoExportFrameRate { frameRate ?? .fps60 }
 
     var effectiveContainer: VideoExportContainer { container ?? .default }
+
+    private enum CodingKeys: String, CodingKey {
+        case quality, speed, codec, removeAudio, container, frameRate, largeResolution
+        case knownResolution = "resolution"
+    }
 }
 
 struct VideoCompressionResult: Sendable {

@@ -135,6 +135,7 @@ struct RecordingEditDocument: Codable, Equatable {
         case shots3D
         case keystrokeLook
         case audioLevels
+        case removesAudioInOldVersions
     }
 
     init(
@@ -285,6 +286,9 @@ struct RecordingEditDocument: Codable, Equatable {
         shots3D = try container.decodeIfPresent([Recording3DShot].self, forKey: .shots3D)
         keystrokeLook = try container.decodeIfPresent(KeystrokeCaptionLook.self, forKey: .keystrokeLook)
         audioLevels = try container.decodeIfPresent(RecordingAudioLevels.self, forKey: .audioLevels)
+        if try container.decodeIfPresent(Bool.self, forKey: .removesAudioInOldVersions) == true {
+            exportSettings?.removeAudio = false
+        }
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -296,6 +300,13 @@ struct RecordingEditDocument: Codable, Equatable {
         try container.encodeIfPresent(clips, forKey: .clips)
         try container.encodeIfPresent(trimStart, forKey: .trimStart)
         try container.encodeIfPresent(trimEnd, forKey: .trimEnd)
+        var exportSettings = exportSettings
+        if let audioLevels, audioLevels.isSystemMuted || audioLevels.isMicrophoneMuted,
+           exportSettings?.removeAudio == false {
+            // Versions without levels would bring a muted voice back, so they leave all of the sound out.
+            exportSettings?.removeAudio = true
+            try container.encode(true, forKey: .removesAudioInOldVersions)
+        }
         try container.encodeIfPresent(exportSettings, forKey: .exportSettings)
         try container.encodeIfPresent(showsClickEffects, forKey: .showsClickEffects)
         try container.encodeIfPresent(showsKeystrokes, forKey: .showsKeystrokes)

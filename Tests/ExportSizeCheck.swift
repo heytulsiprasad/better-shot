@@ -28,6 +28,23 @@ struct ExportSizeCheck {
         let stored = Data(#"{"quality":"High","speed":"Fast","codec":"HEVC","resolution":"720p","removeAudio":false}"#.utf8)
         let settings = try JSONDecoder().decode(VideoCompressionSettings.self, from: stored)
         precondition(settings.resolution == .p720 && settings.effectiveFrameRate == .fps60, "older settings still open")
+
+        // Earlier versions know neither 4K nor 1440p, and an unknown name costs them the whole project.
+        for resolution in VideoCompressionResolution.allCases {
+            var settings = VideoCompressionSettings()
+            settings.resolution = resolution
+            let data = try JSONEncoder().encode(settings)
+            let opened = try JSONDecoder().decode(VideoCompressionSettings.self, from: data)
+            precondition(opened == settings && opened.resolution == resolution)
+            let name = (try JSONSerialization.jsonObject(with: data) as? [String: Any])?["resolution"] as? String
+            precondition(["Original", "1080p", "720p", "480p"].contains(name ?? ""), "\(resolution.rawValue) breaks older versions")
+        }
+        var changed = VideoCompressionSettings()
+        changed.resolution = .p2160
+        changed.resolution = .p720
+        var direct = VideoCompressionSettings()
+        direct.resolution = .p720
+        precondition(changed == direct, "choosing another size leaves nothing behind")
         print("export sizes shrink to the chosen height and never enlarge")
     }
 }
