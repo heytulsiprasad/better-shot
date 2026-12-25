@@ -670,7 +670,7 @@ private func checkUploads(image: CGImage, source: URL, folder: URL) async throws
     let (store, uploader, overlay) = (R2CredentialStore.shared, R2Uploader.shared, PreviewOverlay.shared)
     let (edits, history) = (ScreenshotHistoryStore.shared, HistoryStore.shared)
     let account = (store.accountID, store.bucket, store.privateBucket, store.publicBaseURL, store.accessKeyID, store.secretAccessKey, store.enabled)
-    let (session, ask) = (uploader.session, UploadQuestion.ask)
+    let (session, ask, keepsInDeck) = (uploader.session, UploadQuestion.ask, AppPreferences.keepInDeckUntilSaved)
     let known = Set(edits.items.map(\.id) + history.records.map(\.id))
     var questions = 0
     var answer = NSApplication.ModalResponse.alertFirstButtonReturn
@@ -686,48 +686,57 @@ private func checkUploads(image: CGImage, source: URL, folder: URL) async throws
         = ("acct", "captures", "captures-private", "https://share.example.com", "EXAMPLE", "EXAMPLE", true)
     defer {
         URLProtocol.unregisterClass(StorageStub.self)
-        (uploader.session, UploadQuestion.ask) = (session, ask)
+        (uploader.session, UploadQuestion.ask, AppPreferences.keepInDeckUntilSaved) = (session, ask, keepsInDeck)
         (store.accountID, store.bucket, store.privateBucket, store.publicBaseURL, store.accessKeyID, store.secretAccessKey, store.enabled) = account
         overlay.dismiss()
         for item in edits.items where !known.contains(item.id) { edits.delete(item) }
         for record in history.records where !known.contains(record.id) { history.deleteRecord(record) }
     }
 
-    // A LINK THAT WANTS TO UPLOAD
+    // A LINK THAT WANTS TO UPLOAD, AND THE USER'S OWN SHORTCUT
 
     var opened: [URL] = []
     PreviewPanelPresenter.shared.onAnnotate = { opened.append($0) }
-    func capture(_ actions: Set<AfterCaptureAction>) async throws -> URL? {
+    AppPreferences.keepInDeckUntilSaved = false
+    let orchestrator = CaptureOrchestrator.shared
+    /// The actions of a link, or nil for "Capture Region & Upload".
+    func capture(_ actions: Set<AfterCaptureAction>?) async throws -> URL {
         overlay.dismiss()
         ToastWindow.shared.dismiss(animated: false)
         (StorageStub.calls, questions, opened) = ([], 0, [])
         let shot = folder.appendingPathComponent("\(UUID().uuidString).png")
         try fm.copyItem(at: source, to: shot)
-        await CaptureOrchestrator.shared.processCapturedImage(shot, afterCapture: actions, confirmsUpload: true)
-        return overlay.items.first
+        await orchestrator.processCapturedImage(
+            shot, action: actions == nil ? .regionUpload : .region, afterCapture: actions, confirmsUpload: actions != nil)
+        return orchestrator.lastCaptureURL!
     }
-    func status(_ capture: URL?) -> TransferStatus? { capture.flatMap { overlay.transferStatus(for: $0) } }
 
     store.enabled = false
     answer = .alertSecondButtonReturn
     let off = try await capture([.upload])
-    precondition(off != nil && questions == 0 && status(off) == nil && visibleToast() != nil && StorageStub.calls.isEmpty,
+    precondition(questions == 0 && overlay.transferStatus(for: off) == nil && visibleToast() != nil && StorageStub.calls.isEmpty,
                  "With sharing off a link starts nothing that Retry could upload without the question")
+    ToastWindow.shared.dismiss(animated: false)
+    await orchestrator.performCapture(.regionUpload)
+    precondition(visibleToast() != nil && orchestrator.lastCaptureURL == off, "With sharing off the shortcut says so and takes no picture")
     store.enabled = true
     answer = .alertFirstButtonReturn
     let refused = try await capture([.upload])
-    precondition(refused != nil && questions == 1 && status(refused) == nil && StorageStub.calls.isEmpty, "Cancel uploads nothing")
+    precondition(questions == 1 && overlay.transferStatus(for: refused) == nil && StorageStub.calls.isEmpty, "Cancel uploads nothing")
     answer = .alertSecondButtonReturn
-    for actions: Set<AfterCaptureAction> in [[.upload], [.upload, .annotate]] {
+    for actions: Set<AfterCaptureAction>? in [[.upload], [.upload, .annotate], nil] {
         let shot = try await capture(actions)
         func link() -> URL? {
-            if case .linkReady(let url, _) = status(shot) { url } else { nil }
+            if case .linkReady(let url, _) = overlay.transferStatus(for: shot) { url } else { nil }
         }
         try await waitUntil(seconds: 30) { link() != nil }
         let files = StorageStub.calls.map { $0.split(separator: "/").last ?? "" }
-        precondition(link() != nil && questions == 1 && files.count == 3 && files.suffix(2) == ["poster.jpg", "meta.json"]
-            && StorageStub.calls.allSatisfy { $0.hasPrefix("PUT /captures/s/") }, "got \(StorageStub.calls), \(String(describing: status(shot)))")
-        precondition(opened.count == actions.count - 1, "The editor opens, and the upload goes on")
+        precondition(link() != nil && files.count == 3 && files.suffix(2) == ["poster.jpg", "meta.json"]
+            && StorageStub.calls.allSatisfy { $0.hasPrefix("PUT /captures/s/") },
+            "got \(StorageStub.calls), \(String(describing: overlay.transferStatus(for: shot)))")
+        precondition(questions == (actions == nil ? 0 : 1), "A link asks, and the user's own shortcut does not")
+        precondition(opened.count == (actions?.contains(.annotate) == true ? 1 : 0), "The editor opens, and the upload goes on")
+        precondition(history.record(matching: shot) != nil, "An uploaded capture is in History")
     }
 
     // SHARING AGAIN WITH A PASSWORD
@@ -810,7 +819,7 @@ private func checkUploads(image: CGImage, source: URL, folder: URL) async throws
                      "Cancel must stop the whole share, got \(editor.shareState) and \(StorageStub.calls)")
     }
     precondition(wasInTime, "This Mac was too slow to cancel in time")
-    print("PASS the questions before an upload with every answer, a link while sharing is off, and Cancel before the transfer")
+    print("PASS the questions before an upload with every answer, the upload shortcut, sharing off, and Cancel before the transfer")
 }
 
 // MARK: - Snapshots

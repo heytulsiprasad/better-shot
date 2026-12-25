@@ -126,6 +126,7 @@ enum AfterCaptureActions {
         case .regionSave: [.save]
         case .regionEdit: enabled.intersection([.copy]).union([.annotate])
         case .regionPin: enabled.intersection([.copy]).union([.pin])
+        case .regionUpload: [.upload]
         default: enabled
         }
     }

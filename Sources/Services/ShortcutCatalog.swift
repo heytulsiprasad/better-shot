@@ -48,6 +48,7 @@ extension ShortcutService {
         case regionSave = 23
         case regionEdit = 24
         case regionPin = 25
+        case regionUpload = 27
         case scrollCapture = 26
         case ocr = 4
         case ocrSingleLine = 30
@@ -134,6 +135,7 @@ extension ShortcutService {
             case .regionSave: "Capture Region & Save"
             case .regionEdit: "Capture Region & Annotate"
             case .regionPin: "Capture Region & Pin"
+            case .regionUpload: "Capture Region & Upload"
             case .scrollCapture: "Scrolling Capture"
             case .ocr: "Capture Text"
             case .ocrSingleLine: "Capture Text without Line Breaks"
@@ -206,7 +208,7 @@ extension ShortcutService {
         var group: Group {
             switch self {
             case .recording, .history, .mediaGallery, .restoreLastCapture, .pinLastCapture, .openImage, .openSettings, .unpinAll, .editClipboard: .general
-            case .region, .fullscreen, .window, .previousRegion, .timedRegion, .regionCopy, .regionSave, .regionEdit, .regionPin, .scrollCapture: .screenshots
+            case .region, .fullscreen, .window, .previousRegion, .timedRegion, .regionCopy, .regionSave, .regionEdit, .regionPin, .regionUpload, .scrollCapture: .screenshots
             case .ocr, .ocrSingleLine, .colorPicker, .ocrFile: .ocr
             case .recordingOptions, .recordArea, .stopRecording, .pauseRecording, .restartRecording, .discardRecording: .recording
             case .togglePreviews, .savePreviews, .closePreviews: .preview

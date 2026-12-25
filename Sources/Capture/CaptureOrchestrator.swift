@@ -23,6 +23,12 @@ final class CaptureOrchestrator {
             ScrollCaptureSessionPresenter.shared.stop()
             return
         }
+        // The upload is all that this shortcut is for, so nobody picks an area in vain.
+        if request.action == .regionUpload, let problem = R2CredentialStore.shared.snapshot().shareBlocker {
+            ToastWindow.shared.show(isError: true, title: "No screenshot taken", message: problem, systemIcon: "icloud.slash",
+                duration: 5, on: request.screen)
+            return
+        }
         guard request.action == .colorPicker || ScreenCapturePermission.isReadyToCapture() else { return }
         pendingCaptures.append(request)
         guard !captureInProgress else { return }
@@ -92,7 +98,7 @@ final class CaptureOrchestrator {
             await RecordingBarPresenter.shared.hidePickerForCapture()
         }
         switch action {
-        case .region, .previousRegion, .timedRegion, .regionCopy, .regionSave, .regionEdit, .regionPin:
+        case .region, .previousRegion, .timedRegion, .regionCopy, .regionSave, .regionEdit, .regionPin, .regionUpload:
             await captureAndProcess(request) {
                 if let area = request.area {
                     return try await ScreenCapture.shared.captureArea(area, includesCursor: request.includesCursor ?? false)
