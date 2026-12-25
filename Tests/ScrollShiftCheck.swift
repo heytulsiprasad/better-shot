@@ -23,7 +23,10 @@ enum ScrollShiftCheck {
         // At 90 the ends of the bars are in both frames. At 320 they are out of sight.
         precondition(shift(from: bars(at: 0), to: bars(at: 90)) == 90)
         precondition(shift(from: bars(at: 0), to: bars(at: 320)) == nil, "Several shifts fit, so none may be chosen")
-        print("PASS sideways shifts and pinned columns under a scroll bar, a lit cell, and equal columns")
+        // Only a row of photos moves, in the middle of a page that stays.
+        func row(at place: Int) -> CGImage { frame { x, y in y < 160 || y >= 185 ? cell(x, y) : cell(x + place, y) } }
+        precondition(shift(from: row(at: 0), to: row(at: 137)) == 137, "A few rows that move are enough")
+        print("PASS sideways shifts and pinned columns under a scroll bar, a lit cell, equal columns, and a thin row")
     }
 
     static func shift(from previous: CGImage, to current: CGImage) -> Int? {

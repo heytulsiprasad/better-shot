@@ -264,12 +264,14 @@ private func checkSelectorMagnifier() {
         space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
     red.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
     red.fill(CGRect(x: 0, y: 0, width: 900, height: 600))
-    func showsLoupe(_ setting: RegionPointerAid, _ flags: NSEvent.ModifierFlags) -> Bool {
+    func showsLoupe(_ setting: RegionPointerAid, _ flags: NSEvent.ModifierFlags, stale: NSEvent.ModifierFlags = [], pressed: Bool = true) -> Bool {
         UserDefaults.standard.set(setting.rawValue, forKey: AppPreferences.regionMagnifierKey)
         let rig = SelectorRig()
         rig.view.picture = red.makeImage()
+        rig.view.staleModifiers = stale
         rig.mouse(.mouseMoved, 300, 300)
-        rig.key(55, flags, type: .flagsChanged)
+        // Still down from the shortcut, a key only shows when another one, here Shift, goes up.
+        rig.key(pressed ? 55 : 56, flags, type: .flagsChanged)
         let frame = RegionGeometry.frame(of: RegionLoupe.size, beside: CGPoint(x: 300, y: 300), gap: 20, within: rig.view.bounds)
         let bitmap = NSBitmapImageRep(cgImage: rendered(rig.view))
         let density = CGFloat(bitmap.pixelsWide) / rig.view.bounds.width
@@ -280,6 +282,12 @@ private func checkSelectorMagnifier() {
     expect(AppPreferences.regionMagnifier == .command, "The magnifier must wait for Command by default")
     expect(!showsLoupe(.command, []) && showsLoupe(.command, .command), "The magnifier must come with Command only")
     expect(showsLoupe(.always, []) && !showsLoupe(.off, .command), "The magnifier must be there always, or never")
+    expect(!showsLoupe(.command, .command, stale: .command, pressed: false), "The Command key of the shortcut must not bring the magnifier")
+    expect(showsLoupe(.command, .command, stale: [.command, .shift]),
+        "The first new Command must bring the magnifier, also when only the app in front heard that the shortcut was let go")
+    let (point, size) = (CGPoint(x: 300, y: 300), RegionLoupe.size), bar = CGRect(x: 280, y: 200, width: 300, height: 40)
+    let above = RegionGeometry.frame(of: size, beside: point, gap: 20, within: CGRect(x: 0, y: 0, width: 900, height: 600), clearOf: bar)
+    expect(!above.intersects(bar) && above.minY == 320, "The magnifier must keep clear of the size bar, got \(above)")
     AppPreferences.resetRegionSelector()
 }
 
@@ -407,17 +415,22 @@ private func checkScrollDirections(page: CGImage) async throws {
         }
         return context.makeImage()!
     }
+    /// The shift to the left, when nothing moved up or down.
+    func sidewaysShift(previous: CGImage, current: CGImage) -> Int? {
+        let (sideways, down) = ScrollCaptureController.shifts(previous: previous, current: current)
+        return down ?? 0 == 0 && sideways != 0 ? sideways : nil
+    }
     // Vision takes equal columns for one another.
     let sheet = widePage(columnWidths: [120])
     for pinned in [0, 120, 320] {
         let (first, second, far) = (frame(of: sheet, at: 0, pinned: pinned, hasScrollBar: true), frame(of: sheet, at: 150, pinned: pinned, hasScrollBar: true),
             frame(of: sheet, at: 1100, pinned: pinned, hasScrollBar: true))
-        let right = ScrollCaptureController.sidewaysShift(previous: first, current: second)
+        let right = sidewaysShift(previous: first, current: second)
         expect(right == 150, "Scrolling right must give a positive shift, got \(String(describing: right)) with \(pinned) pinned")
-        let back = ScrollCaptureController.sidewaysShift(previous: second, current: first)
+        let back = sidewaysShift(previous: second, current: first)
         expect(back == -150, "Scrolling back must give a negative shift, got \(String(describing: back)) with \(pinned) pinned")
-        expect(ScrollCaptureController.sidewaysShift(previous: first, current: far) == nil, "Frames without overlap have no shift")
-        expect(ScrollCaptureController.sidewaysShift(previous: ScrollCaptureController.turned(first)!,
+        expect(sidewaysShift(previous: first, current: far) == nil, "Frames without overlap have no shift")
+        expect(sidewaysShift(previous: ScrollCaptureController.turned(first)!,
             current: ScrollCaptureController.turned(second)!) == nil, "Scrolling down must not look like a sideways move")
     }
     func stripes(at place: CGFloat) -> CGImage {
@@ -429,7 +442,7 @@ private func checkScrollDirections(page: CGImage) async throws {
         return context.makeImage()!
     }
     expect(ScrollFrameAnalyzer.rowShift(current: ScrollCaptureController.turned(stripes(at: 15))!, previous: ScrollCaptureController.turned(stripes(at: 0))!) == 15)
-    expect(ScrollCaptureController.sidewaysShift(previous: stripes(at: 0), current: stripes(at: 15)) == nil,
+    expect(sidewaysShift(previous: stripes(at: 0), current: stripes(at: 15)) == nil,
         "When up or down explains the change as well, the capture must go on as always")
 
     func part(_ y: Int, _ height: Int) -> CGImage { page.cropping(to: CGRect(x: 0, y: y, width: 640, height: height))! }
@@ -446,6 +459,7 @@ private func checkScrollDirections(page: CGImage) async throws {
         controller.frameSource = { turn(frame(of: page, at: column, pinned: pinned, hasScrollBar: sideways)) }
         controller.onPreviewUpdated = { preview = $0.size }
         await controller.startSession()
+        controller.handScrolled(by: sideways ? CGSize(width: -60, height: 2) : CGSize(width: 2, height: -60))
         expect(controller.stripCount == 1 && controller.stitchedPixelSize == size)
         for (next, strips) in [(25, 1), (150, 2), (330, 3), (230, 3), (500, 4), (690, 5)] {
             column = next
@@ -472,6 +486,37 @@ private func checkScrollDirections(page: CGImage) async throws {
         expect(rgba(result.cropping(to: clean)!) == rgba(expected.cropping(to: clean)!),
             "Every pixel of the page must appear once, with the pinned part only at the start; sideways \(sideways), \(pinned) pinned")
     }
+
+    /// A session that sees `frames` one after the other, and what it says at the end.
+    func session(_ size: CGSize, scrolled: CGSize, _ frames: [CGImage]) async -> (size: CGSize, message: String?) {
+        let controller = ScrollCaptureController(captureRect: CGRect(origin: CGPoint(x: -9000, y: -9000), size: size), screen: NSScreen.main!)
+        var shown = frames[0], message: String?
+        controller.frameSource = { shown }
+        controller.onStatusMessage = { message = $0 }
+        await controller.startSession()
+        controller.handScrolled(by: scrolled)
+        for frame in frames.dropFirst() { shown = frame; await controller.settledCapture() }
+        defer { controller.cancelSession() }
+        return (controller.stitchedPixelSize, message)
+    }
+    // A band of the page glides to the left by itself, and the hand scrolls down.
+    func landing(_ down: Int, _ glide: Int) -> CGImage {
+        let upright = ScrollCaptureController.turned(frame(of: page, at: down, pinned: 0, hasScrollBar: false))!
+        let context = CGContext(data: nil, width: 400, height: 640, bitsPerComponent: 8, bytesPerRow: 0,
+            space: page.colorSpace!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.draw(upright, in: CGRect(x: 0, y: 0, width: 400, height: 640))
+        context.draw(sheet.cropping(to: CGRect(x: glide, y: 40, width: 400, height: 160))!, in: CGRect(x: 0, y: 240 + down, width: 400, height: 160))
+        return context.makeImage()!
+    }
+    let down = await session(CGSize(width: 400, height: 640), scrolled: CGSize(width: 0, height: -60),
+                             [landing(0, 0), landing(0, 90), landing(150, 130), landing(330, 170)])
+    expect(down.size == CGSize(width: 400, height: 970), "What moves by itself must not turn a capture, got \(down.size)")
+    // The first two frames share too little. Joined anyway, the table would lack its columns in the middle.
+    let table = [0, 520, 700].map { frame(of: sheet, at: $0, pinned: 0, hasScrollBar: true) }
+    let far = await session(viewport.size, scrolled: CGSize(width: -60, height: 0), table)
+    expect(far.size == viewport.size && far.message != nil, "A page that moved too far must not be joined, got \(far.size)")
+    let back = await session(viewport.size, scrolled: CGSize(width: -60, height: 0), table + [frame(of: sheet, at: 150, pinned: 0, hasScrollBar: true)])
+    expect(back.size == CGSize(width: 790, height: 400) && back.message == nil, "Back in reach, it must go on, got \(back.size)")
 }
 
 /// Auto Scroll posts these events. `ScrollCaptureIntegration` shows that a real page follows them.
@@ -509,7 +554,8 @@ private func checkSidewaysPreview(page: CGImage) throws {
         expect(!panel.isVisible)
         panel.updatePreview(image: NSImage(cgImage: captured, size: CGSize(width: 450, height: 120)), sideways: true)
         defer { panel.orderOut(nil) }
-        expect(panel.isVisible && !panel.frame.intersects(area), "A sideways capture must show its strip, also when the sides have no room")
+        expect(panel.isVisible && !panel.frame.intersects(area) && (panel.frame.minY > area.maxY || panel.frame.maxY < area.minY),
+            "A sideways capture must show its strip above or below the area, got \(panel.frame)")
 
         NSApplication.shared.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
         let model = ScrollCaptureSessionModel()

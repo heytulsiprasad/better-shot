@@ -87,7 +87,7 @@ final class RegionSelectionOverlay {
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenPrimary]
 
             let previousRegion = (controlScreen == nil && AppPreferences.preselectPreviousRegion ? AppPreferences.lastRegionRect : nil)
-                .flatMap { screen.frame.contains($0) ? RegionGeometry.localRect(global: RegionGeometry.whole($0), screenFrame: screen.frame) : nil }
+                .flatMap { screen.frame.contains($0) ? RegionGeometry.localRect(global: RegionGeometry.whole($0).intersection(screen.frame), screenFrame: screen.frame) : nil }
             let overlayView = SelectionView(
                 screen: screen,
                 cursor: crosshair,
@@ -233,7 +233,7 @@ final class SelectionView: NSView {
     private var isDragging: Bool { drag != nil }
     private var modifiers: NSEvent.ModifierFlags = []
     /// The keys of the shortcut that opened the selector mean nothing here until they went up once.
-    private var staleModifiers = NSEvent.modifierFlags
+    var staleModifiers = NSEvent.modifierFlags
     private var spaceIsDown = false
     var onBeginSelection: () -> Void = {}
     /// The views of all displays. Only the key window hears the keyboard, also when the pointer is elsewhere.
@@ -347,8 +347,8 @@ final class SelectionView: NSView {
     private func drawLoupe() {
         guard shows(magnifier), let picture, let pointer, !isOverSizeBar(pointer),
               let loupe = RegionLoupe(picture: picture, at: pointer, in: bounds) else { return }
-        // The gap keeps it clear of the crosshair.
-        loupe.draw(in: RegionGeometry.frame(of: RegionLoupe.size, beside: pointer, gap: 20, within: bounds))
+        loupe.draw(in: RegionGeometry.frame(of: RegionLoupe.size, beside: pointer, gap: 20, within: bounds,
+                                            clearOf: sizeBar.flatMap { $0.isHidden ? nil : $0.frame }))
     }
 
     private func drawGuideLines(at point: NSPoint) {
@@ -647,7 +647,18 @@ final class SelectionView: NSView {
     }
 
     override func flagsChanged(with event: NSEvent) {
-        for view in peers() { view.setModifiers(event.modifierFlags) }
+        // A key that goes down now is new. That it went up before can have reached only the app that was in front.
+        let key: NSEvent.ModifierFlags = switch event.keyCode {
+        case 54, 55: .command
+        case 56, 60: .shift
+        case 58, 61: .option
+        case 59, 62: .control
+        default: []
+        }
+        for view in peers() {
+            view.staleModifiers.subtract(event.modifierFlags.intersection(key))
+            view.setModifiers(event.modifierFlags)
+        }
     }
 
     override func keyDown(with event: NSEvent) {

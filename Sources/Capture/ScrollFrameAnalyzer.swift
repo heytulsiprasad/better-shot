@@ -139,7 +139,8 @@ nonisolated enum ScrollFrameAnalyzer {
 
     /// Those of about 64 columns that changed, and the rows in which the content moves. What stays above and
     /// below, such as the pinned columns of a turned sheet, is not among the rows, even when a scroll bar runs
-    /// through it. No columns when only a caret, a lit cell, or a small menu changed.
+    /// through it. No columns when only a caret, a lit cell, or a small menu changed. A few columns are enough:
+    /// in a sideways page they can be the only row that moves.
     private static func movement(current: CGImage, previous: CGImage) -> (columns: [ChangedColumn], rows: ClosedRange<Int>)? {
         guard current.width == previous.width, current.height == previous.height,
               let a = frame(for: current), let b = frame(for: previous) else { return nil }
@@ -151,7 +152,7 @@ nonisolated enum ScrollFrameAnalyzer {
             guard let first = changes.firstIndex(where: { $0 > 8 }), let last = changes.lastIndex(where: { $0 > 8 }) else { return nil }
             return ChangedColumn(new: new, old: old, changes: changes, first: first, last: last)
         }
-        guard columns.count * 8 >= samples.count else { return ([], 0...0) }
+        guard !columns.isEmpty else { return ([], 0...0) }
         // At each end, one column in eight may be an exception.
         let first = columns.map(\.first).sorted()[columns.count / 8]
         let last = columns.map(\.last).sorted(by: >)[columns.count / 8]

@@ -66,7 +66,10 @@ final class ScrollCaptureController {
 
     private var isCapturing = false
 
-    private enum Step { case appended, unchanged, tooSmall, unmatched }
+    /// How far a hand has scrolled each way. A page can also move by itself, so pictures alone never turn a capture.
+    private var scrolled = CGSize.zero
+
+    private enum Step { case appended, unchanged, tooSmall, unmatched, lost }
 
     private typealias WindowListCreateImage = @convention(c) (
         CGRect, CGWindowListOption, CGWindowID, CGWindowImageOption) -> Unmanaged<CGImage>?
@@ -203,10 +206,13 @@ final class ScrollCaptureController {
         }
     }
 
-    /// The first clear movement gives the direction, and it stays for the whole capture.
+    /// For a hand that goes sideways. The first clear movement turns the capture, and it stays so.
     /// Returns the step for a frame that must wait, and nil when `frame` can be joined.
     private func findDirection(from previous: CGImage, to frame: CGImage, final: Bool) async -> Step? {
-        guard let shift = await onCaptureQueue({ Self.sidewaysShift(previous: previous, current: frame) }) else { return nil }
+        let (sideways, down) = await onCaptureQueue { Self.shifts(previous: previous, current: frame) }
+        if let down, down != 0 { return nil }
+        guard let shift = sideways else { return .lost }
+        guard shift != 0 else { return .unchanged }
         guard shift > 0, let canvas = stitchedImage else { return .unmatched }
         guard final || shift >= frame.width / 10 else { return .tooSmall }
         let turned = await onCaptureQueue { (previous: Self.turned(previous), canvas: Self.turned(canvas)) }
@@ -223,7 +229,8 @@ final class ScrollCaptureController {
             shotA = upright
             return .unmatched
         }
-        if stripCount == 1, !isTurned, let step = await findDirection(from: last, to: upright, final: final) {
+        if stripCount == 1, !isTurned, scrolled.width > scrolled.height,
+           let step = await findDirection(from: last, to: upright, final: final) {
             return step
         }
         guard let frame = isTurned ? await onCaptureQueue({ Self.turned(upright) }) : upright,
@@ -234,14 +241,19 @@ final class ScrollCaptureController {
         let excludedRight = rightMarginPx
         let sideways = isTurned
         let offset = await onCaptureQueue {
-            if sideways { return ScrollFrameAnalyzer.rowShift(current: frame, previous: previous) }
+            // Vision takes rows that look alike for one another, so it only helps where no exact shift fits,
+            // such as on a page that fades in or plays a video.
+            let exact = ScrollFrameAnalyzer.rowShift(current: frame, previous: previous)
+            if sideways || exact ?? 0 != 0 { return exact }
             // Pinned rows hold the registration in place, so the first join must leave them out as well.
             let excludedTop = knownHeader
                 ?? ScrollFrameAnalyzer.frozenTopRows(current: frame, previous: previous, rightMarginPx: excludedRight) ?? 0
             return Self.visionScrollOffset(previous: previous, current: frame,
                                            excludedTop: excludedTop, excludedRight: excludedRight)
         }
-        guard isActive, !isCancelled, !Task.isCancelled, let offset, offset >= 0 else { return .unmatched }
+        guard isActive, !isCancelled, !Task.isCancelled else { return .unmatched }
+        guard let offset else { return .lost }
+        guard offset >= 0 else { return .unmatched }
         guard offset > 0 || final else {
             shotA = frame
             return .unchanged
@@ -283,13 +295,11 @@ final class ScrollCaptureController {
         return Int(shift.rounded())
     }
 
-    /// Pixels the content moved to the left between two frames; nil when it did not move sideways, or when
-    /// moving up or down explains the change as well.
-    nonisolated static func sidewaysShift(previous: CGImage, current: CGImage) -> Int? {
-        guard let turnedPrevious = turned(previous), let turnedCurrent = turned(current),
-              let shift = ScrollFrameAnalyzer.rowShift(current: turnedCurrent, previous: turnedPrevious), shift != 0,
-              (ScrollFrameAnalyzer.rowShift(current: current, previous: previous) ?? 0) == 0 else { return nil }
-        return shift
+    /// Pixels the content moved to the left and up between two frames; nil where no shift explains the change.
+    nonisolated static func shifts(previous: CGImage, current: CGImage) -> (sideways: Int?, down: Int?) {
+        guard let turnedPrevious = turned(previous), let turnedCurrent = turned(current) else { return (nil, nil) }
+        return (ScrollFrameAnalyzer.rowShift(current: turnedCurrent, previous: turnedPrevious),
+                ScrollFrameAnalyzer.rowShift(current: current, previous: previous))
     }
 
     /// Swaps rows and columns: right becomes down, pinned columns become the header, and a scroll bar
@@ -354,17 +364,17 @@ final class ScrollCaptureController {
         let point = CGPoint(x: captureRectCG.midX, y: captureRectCG.midY)
         CGWarpMouseCursorPosition(point)
         NSRunningApplication(processIdentifier: targetAppPID)?.activate(options: [])
-        let length = isTurned ? captureRect.width - frozenTopHeight : captureRect.height
-        let step = Int32(max(1, length * CGFloat(autoScrollSpeed) / 8))
         autoScrollTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 300_000_000)
-            await self?.autoScrollLoop(point: point, step: step)
+            await self?.autoScrollLoop(point: point)
         }
     }
 
     /// Posts continuous pixel scrolls, which scroll utilities such as Mac Mouse Fix pass through without reversing or smoothing them.
-    private func autoScrollLoop(point: CGPoint, step: Int32) async {
+    private func autoScrollLoop(point: CGPoint) async {
         var failures = 0
+        // What a hand has scrolled is joined first. Together with one more step, it could be too far.
+        var isFirst = true
         while isActive && autoScrollActive && !Task.isCancelled {
             if isCapturing {
                 try? await Task.sleep(nanoseconds: 20_000_000)
@@ -374,9 +384,12 @@ final class ScrollCaptureController {
                 stopAutoScroll()
                 return
             }
-            let event = Self.scrollEvent(step: step, sideways: isTurned)
-            event?.location = point
-            event?.post(tap: .cghidEventTap)
+            if !isFirst {
+                let length = isTurned ? captureRect.width - frozenTopHeight : captureRect.height
+                let event = Self.scrollEvent(step: Int32(max(1, length * CGFloat(autoScrollSpeed) / 8)), sideways: isTurned)
+                event?.location = point
+                event?.post(tap: .cghidEventTap)
+            }
             isCapturing = true
             try? await Task.sleep(nanoseconds: 50_000_000)
             var step = Step.unmatched
@@ -385,8 +398,9 @@ final class ScrollCaptureController {
             }
             isCapturing = false
             guard isActive, autoScrollActive, !Task.isCancelled else { return }
-            if step == .appended {
+            if step == .appended || isFirst {
                 failures = 0
+                isFirst = false
             } else {
                 failures += 1
                 if failures >= maxMatchNotFound {
@@ -413,11 +427,11 @@ final class ScrollCaptureController {
     }
 
     private func startManualScrollMonitors() {
-        scrollMonitorGlobal = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { [weak self] _ in
-            self?.onManualScrollEvent()
+        scrollMonitorGlobal = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            self?.onManualScrollEvent(event)
         }
         scrollMonitorLocal = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            self?.onManualScrollEvent()
+            self?.onManualScrollEvent(event)
             return event
         }
     }
@@ -431,8 +445,14 @@ final class ScrollCaptureController {
         scrollMonitorLocal = nil
     }
 
-    private func onManualScrollEvent() {
+    func handScrolled(by delta: CGSize) {
+        scrolled.width += abs(delta.width)
+        scrolled.height += abs(delta.height)
+    }
+
+    private func onManualScrollEvent(_ event: NSEvent) {
         guard isActive, !isStopping, !autoScrollActive, captureRect.contains(NSEvent.mouseLocation) else { return }
+        handScrolled(by: CGSize(width: event.scrollingDeltaX, height: event.scrollingDeltaY))
 
         settlementTimer?.invalidate()
         settlementTimer = Timer.scheduledTimer(withTimeInterval: settlementInterval, repeats: false) { [weak self] _ in
@@ -460,7 +480,9 @@ final class ScrollCaptureController {
         isCapturing = true
         defer { isCapturing = false }
         guard let frame = await captureSettledFrame(), isActive else { return }
-        await process(frame, final: final)
+        let step = await process(frame, final: final)
+        // The parts join again as soon as they overlap.
+        onStatusMessage?(step == .lost ? "Moved too far. Scroll back a little." : nil)
     }
 
     private func detectRightMargin(current: CGImage, previous: CGImage) {

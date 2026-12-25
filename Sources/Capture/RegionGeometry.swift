@@ -55,11 +55,15 @@ nonisolated enum RegionGeometry {
         CGPoint(x: min(max(point.x + dx, bounds.minX), bounds.maxX - 1), y: min(max(point.y + dy, bounds.minY + 1), bounds.maxY))
     }
 
-    /// Right of the pointer and below it, or on the other side where the display ends.
-    static func frame(of size: CGSize, beside point: CGPoint, gap: CGFloat, within bounds: CGRect) -> CGRect {
+    /// Right of the pointer and below it, or on the other side where the display ends or `obstacle` lies.
+    /// The gap keeps it clear of the crosshair.
+    static func frame(of size: CGSize, beside point: CGPoint, gap: CGFloat, within bounds: CGRect, clearOf obstacle: CGRect? = nil) -> CGRect {
         let right = point.x + gap, below = point.y - gap - size.height
-        return CGRect(x: right + size.width <= bounds.maxX ? right : point.x - gap - size.width,
-                      y: below >= bounds.minY ? below : point.y + gap, width: size.width, height: size.height)
+        let frame = CGRect(x: right + size.width <= bounds.maxX ? right : point.x - gap - size.width,
+                           y: below >= bounds.minY ? below : point.y + gap, width: size.width, height: size.height)
+        guard let obstacle, frame.intersects(obstacle) else { return frame }
+        let other = CGRect(x: frame.minX, y: frame.minY < point.y ? point.y + gap : below, width: size.width, height: size.height)
+        return bounds.contains(other) && !other.intersects(obstacle) ? other : frame
     }
 
     /// Below the area, else above it, else inside it.
