@@ -3,6 +3,7 @@
 //  BetterShot
 //
 
+import CoreGraphics
 import Foundation
 
 enum VideoCompressionQuality: String, CaseIterable, Identifiable, Codable, Sendable {
@@ -84,23 +85,34 @@ enum VideoCompressionCodec: String, CaseIterable, Identifiable, Codable, Sendabl
 
 enum VideoCompressionResolution: String, CaseIterable, Identifiable, Codable, Sendable {
     case original = "Original"
+    case p2160 = "4K"
+    case p1440 = "1440p"
     case p1080 = "1080p"
     case p720 = "720p"
     case p480 = "480p"
 
     var id: String { rawValue }
 
-    var scaleFilter: String? {
+    private var height: CGFloat? {
         switch self {
-        case .original:
-            nil
-        case .p1080:
-            "-2:1080"
-        case .p720:
-            "-2:720"
-        case .p480:
-            "-2:480"
+        case .original: nil
+        case .p2160: 2160
+        case .p1440: 1440
+        case .p1080: 1080
+        case .p720: 720
+        case .p480: 480
         }
+    }
+
+    var scaleFilter: String? { height.map { "-2:\(Int($0))" } }
+
+    /// The size of the exported picture. A smaller recording keeps its size: enlarging adds no detail.
+    func outputSize(for source: CGSize) -> CGSize {
+        guard source.width > 0, source.height > 0 else {
+            return CGSize(width: 1920, height: 1080)
+        }
+        guard let height, source.height > height else { return source }
+        return CGSize(width: source.width * height / source.height, height: height)
     }
 }
 
@@ -133,7 +145,18 @@ struct VideoCompressionSettings: Codable, Equatable, Sendable {
     var quality: VideoCompressionQuality = .medium
     var speed: VideoCompressionSpeed = .fast
     var codec: VideoCompressionCodec = .h264
-    var resolution: VideoCompressionResolution = .original
+    var resolution: VideoCompressionResolution {
+        get { largeResolution ?? knownResolution }
+        set {
+            let isLarge = newValue == .p2160 || newValue == .p1440
+            largeResolution = isLarge ? newValue : nil
+            knownResolution = isLarge ? .original : newValue
+        }
+    }
+    /// Versions before 4K and 1440p take an unknown name for a damaged project and start over. They read
+    /// "Original" here, and the size is in a field of its own.
+    private var knownResolution = VideoCompressionResolution.original
+    private var largeResolution: VideoCompressionResolution?
     var removeAudio = false
     /// Optional so projects saved before the format picker keep decoding.
     /// A synthesized `Codable` decoder ignores property defaults and throws
@@ -146,6 +169,11 @@ struct VideoCompressionSettings: Codable, Equatable, Sendable {
     var effectiveFrameRate: VideoExportFrameRate { frameRate ?? .fps60 }
 
     var effectiveContainer: VideoExportContainer { container ?? .default }
+
+    private enum CodingKeys: String, CodingKey {
+        case quality, speed, codec, removeAudio, container, frameRate, largeResolution
+        case knownResolution = "resolution"
+    }
 }
 
 struct VideoCompressionResult: Sendable {

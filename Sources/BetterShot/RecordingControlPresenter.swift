@@ -31,6 +31,7 @@ extension RecordingBarPresenter {
 struct RecordingSessionControls: View {
     @State private var manager = ScreenRecordingManager.shared
     @State private var presenter = RecordingBarPresenter.shared
+    @State private var meter = MicrophoneMeter.shared
 
     private var isPaused: Bool {
         manager.state == .paused
@@ -65,14 +66,20 @@ struct RecordingSessionControls: View {
             }
             .buttonStyle(BarButtonStyle())
             .disabled(isSettling)
-            .help("Stop and save the recording")
+            .help(ShortcutService.shared.help("Stop and save the recording", for: .stopRecording))
             .accessibilityLabel("Stop and save recording, \(manager.formattedElapsedTime) elapsed")
+
+            if meter.activity != nil {
+                separator
+                microphone
+            }
 
             separator
             BarActionButton(
                 id: .pauseResume,
-                title: isPaused ? "Resume recording" : "Pause recording",
-                systemImage: isPaused ? "play.circle" : "pause.circle"
+                title: ShortcutService.shared.help(isPaused ? "Resume recording" : "Pause recording", for: .pauseRecording),
+                systemImage: isPaused ? "play.circle" : "pause.circle",
+                accessibility: isPaused ? "Resume recording" : "Pause recording"
             ) {
                 if isPaused { manager.resumeRecording() }
                 else { manager.pauseRecording() }
@@ -81,19 +88,46 @@ struct RecordingSessionControls: View {
             .disabled(isSettling)
 
             separator
-            BarActionButton(id: .restart, title: "Start over", systemImage: "arrow.counterclockwise") {
+            BarActionButton(id: .restart, title: ShortcutService.shared.help("Start over", for: .restartRecording),
+                            systemImage: "arrow.counterclockwise", accessibility: "Start over") {
                 presenter.confirmRecordingAction(.restartRecording)
             }
             .frame(width: 42)
             .disabled(isSettling)
 
             separator
-            BarActionButton(id: .discard, title: "Discard recording", systemImage: "trash") {
+            BarActionButton(id: .discard, title: ShortcutService.shared.help("Discard recording", for: .discardRecording),
+                            systemImage: "trash", accessibility: "Discard recording") {
                 presenter.confirmRecordingAction(.discardRecording)
             }
             .frame(width: 42)
             .disabled(isSettling)
         }
+    }
+
+    /// The voice that is being recorded, or the reason why there is none.
+    private var microphone: some View {
+        HStack(spacing: 6) {
+            VStack(spacing: 4) {
+                Image(systemName: meter.isMuted ? "mic.slash.fill" : "mic.fill")
+                    .font(.system(size: 12))
+                    .frame(height: 14)
+                MicrophoneLevelBar()
+            }
+            if meter.isMuted {
+                Text("Your microphone is muted")
+                    .font(.system(size: 11, weight: .medium))
+                    .fixedSize()
+            }
+        }
+        .foregroundStyle(meter.isMuted ? Color.orange : BarMetrics.activeTint)
+        .padding(.horizontal, 8)
+        .frame(height: BarMetrics.recordingHeight)
+        .help(meter.isMuted
+            ? "Raise the input volume in System Settings › Sound"
+            : "The microphone is recorded")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(meter.isMuted ? "Your microphone is muted" : "Microphone recording")
     }
 
     private var separator: some View {

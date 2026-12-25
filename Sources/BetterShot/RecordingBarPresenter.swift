@@ -13,6 +13,7 @@
 //
 
 import AppKit
+import ScreenCaptureKit
 import SwiftUI
 
 @Observable
@@ -29,13 +30,15 @@ final class RecordingBarPresenter {
     private(set) var isVisible = false
     private(set) var displayID: CGDirectDisplayID?
 
+    var showsRecordingOptions = false {
+        didSet { meterMicrophone() }
+    }
+    @ObservationIgnored private var isConfirmingRecordingAction = false
+
     /// The bar's frame inside the panel's content view, reported by SwiftUI.
     /// The panel is deliberately much larger than the bar, so this is what
     /// tells the hosting view which part of itself is real and satellite
     /// windows where to anchor.
-    var showsRecordingOptions = false
-    @ObservationIgnored private var isConfirmingRecordingAction = false
-
     var barFrameInPanel: CGRect = .zero
 
     @ObservationIgnored private var panel: NSPanel?
@@ -84,6 +87,32 @@ final class RecordingBarPresenter {
     private func restoreFocus() {
         previousApp?.activate()
         previousApp = nil
+    }
+
+    /// Return goes on: it opens the recording options, and there it records the display that the bar is on.
+    func returnPressed() {
+        guard showsRecordingOptions else {
+            showsRecordingOptions = true
+            return
+        }
+        // The bar can be dragged to another display than the one it was opened on.
+        let sources = RecordingSourceCatalog.shared
+        guard !sources.isLoading, let barFrame,
+              let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: barFrame.midX, y: barFrame.midY)) }),
+              let display = sources.displays.first(where: { $0.displayID == ActiveDisplayResolver.displayID(for: screen) })
+        else { return }
+        RecordingOptionsView.startRecording { RecordingCaptureEntry.recordFullscreen(display) }
+    }
+
+    /// The microphone is open only while its meter can be seen, so the orange dot goes with the bar.
+    /// During a recording the meter belongs to the recorder.
+    func meterMicrophone() {
+        guard mode == .picker else { return }
+        if isVisible, showsRecordingOptions {
+            MicrophoneMeter.shared.listen(to: BetterShotPreferences.recordingMicrophoneDeviceID)
+        } else {
+            MicrophoneMeter.shared.stop()
+        }
     }
 
     // MARK: Recording
@@ -150,15 +179,19 @@ final class RecordingBarPresenter {
         // Next appearance should always start as the picker, and without
         // animating out of a mode nobody can see.
         mode = .picker
+        meterMicrophone()
     }
 
-    /// The user backed out of the picker: hide it and give the keyboard
-    /// back. `hide()` alone keeps BetterShot active, which the selection
-    /// overlays that follow it (area recording, region capture) rely on:
-    /// their cursor and Esc only hold while this app is frontmost.
+    /// The user backed out of the picker, or of the countdown it started:
+    /// hide it and give the keyboard back. `hide()` alone keeps BetterShot
+    /// active, which the selection overlays that follow it (area recording,
+    /// region capture) rely on: their cursor and Esc only hold while this app
+    /// is frontmost.
     func dismiss() {
+        RecordingCaptureEntry.cancelStart()
         hide()
         restoreFocus()
+        Task { await CameraRecordingManager.shared.stopPreview() }
     }
 
     func containsScreenPoint(_ point: CGPoint) -> Bool {
@@ -300,7 +333,6 @@ private final class RecordingBarPanel: NSPanel {
         // recording that's already running.
         guard RecordingBarPresenter.shared.mode == .picker else { return }
         RecordingBarPresenter.shared.dismiss()
-        Task { await CameraRecordingManager.shared.stopPreview() }
     }
 }
 

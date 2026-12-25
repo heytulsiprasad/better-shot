@@ -1062,7 +1062,7 @@ struct RecordingSettingsTab: View {
                 }
                 SettingsDivider()
                 SettingRow("Microphone", caption: ScreenRecordingCaptureOptions.supportsMicrophone ? nil : "Requires macOS 15 or later.") {
-                    Picker("Microphone", selection: $microphoneID) {
+                    Picker("Microphone", selection: Binding(get: { microphoneID }, set: RecordingOptionsView.selectMicrophone)) {
                         Text("Off").tag("")
                         if !microphoneID.isEmpty && !microphones.contains(where: { $0.uniqueID == microphoneID }) {
                             Text("Selected microphone (disconnected)").tag(microphoneID)
@@ -1106,6 +1106,8 @@ struct RecordingSettingsTab: View {
                 SettingsDivider()
                 SettingToggle("Save to the save folder", caption: "Renders a video with the cursor and camera. Longer recordings take a while.", isOn: $saveToFolder)
             }
+
+            RecordingFeatureSettings()
 
             SettingsGroup("Default Video Export") {
                 SettingRow("Frame rate", caption: "60 fps keeps motion smoother. 30 fps renders faster.") {
@@ -1163,6 +1165,7 @@ struct RecordingSettingsTab: View {
                 saveToFolder = false
                 exportSettings = VideoCompressionSettings()
                 RecordingExportPreferences.lastSettings = exportSettings
+                AppPreferences.restoreRecordingFeatures()
             }
             Button("Cancel", role: .cancel) {}
         }

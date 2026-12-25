@@ -35,8 +35,7 @@ final class PreviewPanelPresenter {
     func show(displayID: CGDirectDisplayID?) {}
 
     func openEditor(for url: URL) {
-        let ext = url.pathExtension.lowercased()
-        if ext == "mov" || ext == "mp4" {
+        if CaptureKind.resolved(for: url) == .recording {
             onEditVideo?(url)
         } else {
             onAnnotate?(url)

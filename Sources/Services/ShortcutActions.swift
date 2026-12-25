@@ -18,11 +18,14 @@ extension ShortcutService {
             }
         case .recording, .recordingOptions:
             RecordingBarPresenter.shared.showPicker(recordingOptions: action == .recordingOptions)
-        case .recordArea:
+        case .recordArea, .recordGIF:
             guard !manager.isActive else { return }
             await RecordingBarPresenter.shared.hidePickerForCapture()
-            RecordingCaptureEntry.recordArea()
+            RecordingCaptureEntry.recordArea(output: action == .recordGIF ? .gif : AppPreferences.recordingOutput)
+        case .openVideo:
+            RecordingImport.chooseMovie()
         case .stopRecording:
+            if RecordingCaptureEntry.cancelStart() { return }
             guard manager.state == .recording || manager.state == .paused else { return }
             manager.stopRecording()
         case .pauseRecording:

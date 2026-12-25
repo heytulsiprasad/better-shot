@@ -54,11 +54,12 @@ build: generate ## Debug build
 		build 2>&1 | tail -3
 	@echo "==> $(APP_DEBUG)"
 
-release: generate ## Release build (unsigned)
+release: generate ## Release build for Apple silicon and Intel (unsigned)
 	@echo "==> Building $(SCHEME) (Release)..."
 	@xcodebuild -project $(PROJECT) \
 		-scheme $(SCHEME) \
 		-configuration $(CONFIG_REL) \
+		-destination 'generic/platform=macOS' \
 		-derivedDataPath $(DERIVED_DIR) \
 		CODE_SIGN_IDENTITY="" \
 		CODE_SIGNING_REQUIRED=NO \

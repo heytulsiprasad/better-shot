@@ -64,7 +64,8 @@ a PR unless explicitly requested.
 - Hide scroll indicators in both editors while preserving scrolling. Check narrow
   windows so tools, labels, values, and actions are not clipped or unreachable.
 - Keep one shared capture bar. Reuse `BarMetrics`: capture height 64 pt, recording
-  height 38 pt. The recording row contains Stop/timer, Pause, Restart, and Discard.
+  height 38 pt. The recording row contains Stop/timer, the microphone level while one
+  is recorded, Pause, Restart, and Discard.
 
 ### Interactions and accessibility
 
@@ -139,7 +140,8 @@ a PR unless explicitly requested.
   Preserve transparent backgrounds, contrasting outlines, the highest-resolution
   recorded representation, and cached decoding. Do not regenerate cursor PNGs per frame.
 - Keep Recorded/Arrow/Dark/Light/Dot (and legacy Hand), visibility, Natural/Smooth motion, press/ripple,
-  and idle hiding consistent in preview, export, and saved projects. Imported
+  idle hiding, and the looks of click marks and shortcut captions consistent in preview, export,
+  and saved projects. Imported
   footage with a baked-in cursor cannot be restyled; explain that in the UI.
 - Camera frame ratios are independent of the video canvas ratio. Use
   `RecordingStudioLayout` for preview and export, keep the frame within the canvas,

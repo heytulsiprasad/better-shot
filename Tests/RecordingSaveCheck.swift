@@ -7,6 +7,8 @@ struct RecordingSession {
     static func isSessionDirectory(_ url: URL) -> Bool { url.pathExtension == "bettershotrec" }
     func effectiveEditDocument() -> Int? { nil }
     func freshFinalURL(matching document: Int?) -> URL? { nil }
+    static var hasFreshGIF = true
+    var freshGIFURL: URL? { Self.hasFreshGIF ? directoryURL.appendingPathComponent("Test.gif") : nil }
     func loadProjectMetadata() -> RecordingProjectMetadata? { Self.metadata[directoryURL] }
     func updateProjectMetadata(_ mutate: (inout RecordingProjectMetadata) -> Void) {
         var metadata = Self.metadata[directoryURL] ?? RecordingProjectMetadata()
@@ -21,13 +23,18 @@ enum RecordingSessionRenderer {
     static var shouldFail = false
     static func ensureDeliverable(
         for session: RecordingSession,
-        progress: (Double) -> Void = { _ in }
+        onProgress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> URL {
         calls += 1
         try await Task.sleep(for: .milliseconds(10))
         if shouldFail { throw CocoaError(.fileReadCorruptFile) }
-        progress(1)
+        onProgress?(1)
         return session.directoryURL.appendingPathComponent("final.mp4")
+    }
+    static func ensureGIF(for session: RecordingSession, onProgress: (Double) -> Void) async throws -> URL {
+        let gif = session.directoryURL.appendingPathComponent("Test.gif")
+        try Data("after the edit".utf8).write(to: gif)
+        return gif
     }
 }
 
@@ -96,6 +103,21 @@ struct RecordingSaveCheck {
         try FileManager.default.removeItem(at: first)
         let afterMove = try await RecordingDeliverable.saveToDefaultLocation(for: raw)
         assert(afterMove != first && VideoFileActions.calls == 2, "a saved file that was moved away is written again as a new file")
+        // A recording that became a GIF is saved beside its video, and nothing is rendered for it.
+        let gif = session.appendingPathComponent("Test.gif")
+        try Data("animation".utf8).write(to: gif)
+        let renders = RecordingSessionRenderer.calls
+        let savedGIF = try await RecordingDeliverable.saveToDefaultLocation(for: gif)
+        let savedAgain = try await RecordingDeliverable.saveToDefaultLocation(for: gif)
+        assert(savedGIF.pathExtension == "gif" && savedAgain == savedGIF, "saving a GIF again replaces that file")
+        assert((try? Data(contentsOf: savedGIF)) == Data("animation".utf8))
+        assert(RecordingSessionRenderer.calls == renders && !RecordingDeliverable.needsRender(for: gif))
+        RecordingSession.hasFreshGIF = false
+        assert(RecordingDeliverable.needsRender(for: gif), "a GIF from before an edit is made again")
+        let savedAfterEdit = try await RecordingDeliverable.saveToDefaultLocation(for: gif)
+        assert(savedAfterEdit == savedGIF && (try? Data(contentsOf: savedGIF)) == Data("after the edit".utf8))
+        assert(RecordingDeliverable.exportURL(for: RecordingDeliverable.session(for: gif)!)?.path == afterMove.path
+               && (try? Data(contentsOf: afterMove)) == Data("flattened".utf8), "the saved video stays as it is")
         let standalone = root.appendingPathComponent("standalone.mp4")
         try Data("standalone".utf8).write(to: standalone)
         let copied = try await RecordingDeliverable.saveToDefaultLocation(for: standalone)
