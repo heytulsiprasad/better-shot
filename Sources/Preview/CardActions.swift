@@ -34,8 +34,19 @@ func runOutsideTasks(_ work: @escaping @MainActor () -> Void) {
     RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { work() } }
 }
 
-/// A dialog of a card or a pin needs the keyboard. Once it is closed, the app that had the keyboard gets it back.
+/// A dialog of a card, a pin, or a recording needs the keyboard. Once it is closed, the app that had the keyboard gets it back.
 struct KeyboardLoan {
+    /// macOS brings BetterShot to the front for a link, just before or after it arrives. When none of its own windows is there,
+    /// the app before still owns the menu bar. It goes to the front again, so captures show it as it was and it gets the keys.
+    static func endAfterLink() async {
+        for _ in 0..<10 where !NSApp.isActive { try? await Task.sleep(for: .milliseconds(20)) }
+        guard NSApp.isActive, NSApp.mainWindow == nil,
+              let app = NSWorkspace.shared.menuBarOwningApplication, app != .current else { return }
+        NSApp.yieldActivation(to: app)
+        app.activate(from: .current)
+        for _ in 0..<25 where !app.isActive { try? await Task.sleep(for: .milliseconds(20)) }
+    }
+
     /// Not `NSApp.isActive`: a pin can have the keyboard while another app is in front.
     private let owner = NSWorkspace.shared.frontmostApplication.flatMap { $0 == .current ? nil : $0 }
 

@@ -75,7 +75,10 @@ final class BetterShotDelegate: NSObject, NSApplicationDelegate {
         for url in urls {
             if url.isFileURL {
                 await OpenedFile.open(url)
-            } else if let action = CaptureURLAction(url: url) {
+                continue
+            }
+            await KeyboardLoan.endAfterLink()
+            if let action = CaptureURLAction(url: url) {
                 await perform(action, on: screen)
             } else {
                 await LinkCommands.run(url, on: screen)

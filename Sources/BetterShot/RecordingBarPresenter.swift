@@ -135,10 +135,12 @@ final class RecordingBarPresenter {
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: restarting ? "Start Over" : "Discard").hasDestructiveAction = true
         PreviewWindowCaptureExclusion.shared.register(window: alert.window)
-        NSApp.activate(ignoringOtherApps: true)
+        let keyboard = KeyboardLoan()
         // A sheet makes the transparent recording panel's full hosting area visible.
         // Present independently so the bar never becomes an alert backdrop.
-        guard alert.runModal() == .alertSecondButtonReturn,
+        let answer = alert.runModal()
+        keyboard.giveBack()
+        guard answer == .alertSecondButtonReturn,
               manager.state == .recording || manager.state == .paused else { return }
         if restarting { manager.restartRecording() }
         else { manager.deleteRecording() }
@@ -164,7 +166,9 @@ final class RecordingBarPresenter {
             mode = .recording
             position(panel, displayID: displayID)
         }
-        // Without the keyboard: what somebody types now belongs in the recording.
+        // Without the keyboard: what somebody types now belongs in the recording. The bar that opens with BetterShot has taken
+        // it with a click, while another app stayed in front.
+        if !NSApp.isActive, NSApp.keyWindow != nil { panel.orderOut(nil) }
         panel.orderFrontRegardless()
     }
 
