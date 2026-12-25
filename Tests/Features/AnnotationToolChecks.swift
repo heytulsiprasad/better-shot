@@ -850,7 +850,8 @@ private func snapshotToolOptions(pictureURL: URL) throws {
             defer { models.forEach { $0.releaseEditorResources() } }
             try snapshot(HStack(alignment: .top, spacing: 12) {
                 ForEach(models.indices, id: \.self) { index in
-                    AnnotationToolInspector(model: models[index], onEditorAction: {})
+                    // The inspector is a section and a divider, as the sidebar stacks them.
+                    VStack(spacing: 0) { AnnotationToolInspector(model: models[index], onEditorAction: {}) }
                         .frame(width: 260)
                         .background(EditorChrome.panel)
                 }
