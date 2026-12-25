@@ -13,5 +13,5 @@ for object in dd/Build/Intermediates.noindex/BetterShot.build/Debug/BetterShot.b
   [[ "$object" == */BetterShotApp.o ]] || objects+=("$object")
 done
 swiftc -O -parse-as-library -module-cache-path .build/ExportCheckModules -I dd/Build/Products/Debug proof/shifts.swift "${objects[@]}" \
-  dd/Build/Products/Debug/DockProgress.o -o "$RUNNER_TEMP/shifts" && "$RUNNER_TEMP/shifts" evidence/scrolling | tee evidence/checks/shifts.txt
+  dd/Build/Products/Debug/DockProgress.o -o "$RUNNER_TEMP/shifts" && "$RUNNER_TEMP/shifts" | tee evidence/checks/shifts.txt
 exit $status

@@ -2,7 +2,8 @@
 # The region selector and scrolling capture in both directions in the real app, with real keys and a real pointer.
 # ProofLog.swift writes the app's own view into app.log.
 source proof/lib.sh
-ROOT="$OUT"; H=1080
+ROOT="$OUT"; H=1080; failed=0
+fail() { note "FAILED: $*"; echo "::error::$*"; failed=1; }
 photo() { screencapture -x -C "$OUT/$1.png"; }                       # with the pointer
 part() { OUT="$ROOT/$1"; mkdir -p "$OUT"; note "== $1"; }
 restart() { quit; launch 3; }
@@ -68,6 +69,29 @@ magnifier() {
   # A person still holds the shortcut when the selector opens. Its ⌘ must not show the magnifier.
   ui key 21 cmd,shift 2500 & ui wait BetterShot 1900 1000 4000 > /dev/null; sleep 1; photo shortcut-still-held; wait $!
   ui hold cmd 1500 & sleep 0.7; photo command-again; wait $!; ui key 53; note "held shortcut: Escape closed it after $(closed) ms"
+}
+
+crosshair_lines() {
+  part crosshair-lines; local lines last picture
+  quit; pad 300 200 900 500; defaults delete com.bettershot.app bs_lastRegionRect; launch 4
+  open_selector; ui move 1000 500; sleep 0.3; photo faint; ui key 53; closed > /dev/null
+  quit; pref bs_regionCrosshairLines -string command; launch 4
+  open_selector; ui move 1000 500; sleep 0.3; photo command-up; ui hold cmd 1800 & sleep 0.8; photo command-held; wait $!; ui key 53; closed > /dev/null
+  quit; pref bs_regionCrosshairLines -string always; launch 4
+  open_selector; ui move 1000 500; sleep 0.3; photo clear; ui key 124 shift; ui key 125 shift; sleep 0.3; photo clear-after-arrows
+  ui drag 700 400 1400 800 "" 2500 & sleep 1.9; photo clear-in-a-drag; wait $!; sleep 0.3; photo clear-and-an-area
+  ui drag 1400 800 1300 750 "" 2500 & sleep 1.9; photo clear-in-a-resize; wait $!; ui key 53; note "Escape closed it after $(closed) ms"
+
+  # The same area with faint and with clear lines: the picture must not know the difference.
+  pref bs_captureRegionOnRelease -bool true
+  for lines in off always; do
+    quit; defaults delete com.bettershot.app bs_lastRegionRect 2>/dev/null; pref bs_regionCrosshairLines -string $lines; launch 4; last=$(newest); open_selector
+    ui drag 900 560 1300 760; closed > /dev/null; picture=$(result "$last")
+    [ -n "$picture" ] || { fail "no picture with the lines $lines"; continue; }
+    cp "$picture" "$OUT/captured-$lines.png"; sips -s format bmp "$picture" --out "$WORK/$lines.bmp" > /dev/null; note "lines $lines: picture $(size "$picture") (expected 400 200)"
+  done
+  if cmp "$WORK/off.bmp" "$WORK/always.bmp"; then note "the pictures with faint and with clear lines are the same"; else fail "the pictures with faint and with clear lines differ"; fi
+  quit; defaults delete com.bettershot.app bs_captureRegionOnRelease; defaults delete com.bettershot.app bs_regionCrosshairLines; kill "$PAD_PID"; PAD_PID=""
 }
 
 # Another app is in front, with a window at 300, 200 of 900 x 500 points.
@@ -151,23 +175,45 @@ scrolling() {
 }
 
 full_screen() {
-  part full-screen; show article; quit; launch 4
-  open -a Safari; sleep 1; ui key 3 ctrl,cmd; note "Safari is in full screen after $(ui wait Safari 1900 1000 20000) ms"; sleep 4; shot safari
+  part full-screen; sed 's/<title>article/<title>journal/' "$WORK/article.html" > "$WORK/journal.html"; show journal; quit; launch 4
+  open -a Safari; sleep 1; ui key 3 ctrl,cmd; sleep 12; shot safari; note "the page starts at $(page_top)"
   escape "over a full screen app"; open_selector; photo selector; ui key 53; closed > /dev/null
   ui move 960 600; ui scroll 0 -60 "" 5; sleep 1; shot safari-scrolled   # without BetterShot, for comparison
-  ui scroll 0 60 "" 5; sleep 1; scroll article 400 "$(page_top)" 1100 600 0 -60
+  ui scroll 0 60 "" 5; sleep 1; scroll journal 400 "$(page_top)" 1100 600 0 -60
+  [ -f "$OUT/journal-result.png" ] || fail "no picture of the page in full screen"
   open -a Safari; sleep 1; ui key 3 ctrl,cmd; sleep 3; pkill -x Safari
 }
 
+# control <roles> <row>: the middle of the control in the row with that name
+control() {
+  local row; row=$(ui ax center BetterShot "$2") || return
+  ui ax tree BetterShot 24 | awk -v roles="^($1)\$" -v row="${row#* }" '$1 ~ roles { split($(NF-1), p, ","); split($NF, s, "x"); m = p[2] + s[2] / 2; if (m - row < 30 && row - m < 30) { print int(p[1] + s[1] / 2), int(m); exit } }'
+}
+stored() { defaults read com.bettershot.app "$1" 2>/dev/null || echo nothing; }
+stores() { local value; value=$(stored "$1"); if [ "$value" = "$2" ]; then note "$1 = $value"; else fail "$1 = $value, expected $2"; fi; }
+
 settings() {
-  part settings; local row x y; quit; launch 4
+  part settings; local x y; quit; defaults delete com.bettershot.app bs_snapRegionToWindows 2>/dev/null; launch 4
   open -a "$APP" "bettershot://settings"; note "settings after $(ui wait BetterShot 500 400 8000) ms"; sleep 2; photo 1-open
-  ui click $(ui ax center BetterShot "Capture"); sleep 1.5; photo 2-capture
-  row=$(ui ax center BetterShot "Magnifier"); ui move $row; ui scroll 0 -40 "" 5; sleep 1.5
-  ui ax tree BetterShot 24 > "$OUT/tree.txt"; row=$(ui ax center BetterShot "Snap to windows" | awk '{ print $2 }')
-  read -r x y <<< "$(awk -v row="$row" '$1 == "AXCheckBox" { split($(NF-1), p, ","); split($NF, s, "x"); m = p[2] + s[2] / 2; if (m - row < 30 && row - m < 30) print int(p[1] + s[1] / 2), int(m) }' "$OUT/tree.txt" | head -1)"
-  note "Snap to windows is in the row at $row, its switch at $x,$y"; [ -n "$x" ] && ui click "$x" "$y"; sleep 1; photo 3-snap
-  note "after the click: bs_snapRegionToWindows = $(defaults read com.bettershot.app bs_snapRegionToWindows 2>&1 | tail -1)"
+  # On the Home page, a heading has the same name as the entry in the sidebar.
+  read -r x y <<< "$(ui ax tree BetterShot 24 | awk '$1 == "AXStaticText" && /\["Capture"\]/ { split($(NF-1), p, ","); split($NF, s, "x"); print int(p[1] + s[1] / 2), int(p[2] + s[2] / 2); exit }')"
+  [ -n "$x" ] || { fail "Capture is not in the sidebar"; return; }
+  ui click "$x" "$y"; sleep 1.5; photo 2-capture; ui ax tree BetterShot 24 > "$OUT/tree.txt"
+  ui move $(ui ax center BetterShot "Magnifier") || { fail "the row Magnifier is missing"; return; }
+  ui scroll 0 -40 "" 5; sleep 1.5; photo 3-scrolled
+
+  read -r x y <<< "$(control "AXCheckBox|AXSwitch" "Snap to windows")"; [ -n "$x" ] || { fail "the switch of Snap to windows is missing"; return; }
+  ui click "$x" "$y"; sleep 1; photo 4-snap; stores bs_snapRegionToWindows 1
+
+  read -r x y <<< "$(control "AXPopUpButton|AXMenuButton" "Crosshair lines")"; [ -n "$x" ] || { fail "the menu of Crosshair lines is missing"; return; }
+  ui click "$x" "$y"; sleep 0.8; photo 5-lines-menu; ui key 125; ui key 125; sleep 0.3; ui key 36; sleep 1; photo 6-lines; stores bs_regionCrosshairLines always
+
+  read -r x y <<< "$(control "AXPopUpButton|AXMenuButton" "Magnifier")"; [ -n "$x" ] || { fail "the menu of the magnifier is missing"; return; }
+  ui click "$x" "$y"; sleep 0.8; photo 7-magnifier-menu; ui key 126; sleep 0.3; ui key 36; sleep 1; photo 8-magnifier; stores bs_regionMagnifier off
+
+  ui ax press BetterShot "Restore Defaults…" || fail "no button Restore Defaults…"; sleep 1.5; photo 9-question
+  ui ax press BetterShot "Restore Defaults" || fail "no button Restore Defaults in the question"; sleep 1.5; photo 10-restored
+  for key in bs_snapRegionToWindows bs_regionCrosshairLines bs_regionMagnifier; do stores $key nothing; done
   alive
 }
 
@@ -181,6 +227,7 @@ recording_area() {
   alive; kill "$PAD_PID"; PAD_PID=""
 }
 
-keyboard; magnifier; over_another_app; scrolling; full_screen; settings; recording_area
+keyboard; magnifier; crosshair_lines; over_another_app; scrolling; full_screen; settings; recording_area
 quit
 grep -h "proof\]" "$ROOT"/keyboard/app.log | head -60
+exit $failed

@@ -409,6 +409,62 @@ private func checkScrollDirections(page: CGImage) async throws {
     }
     // Vision takes equal columns for one another.
     let sheet = widePage(columnWidths: [120])
+    // PROOF ONLY: what Vision says about drawn pages, with the pinned part and without it.
+    for (pageName, base, widths) in [("page", page, [110, 134, 96, 158, 121, 87, 143, 109, 171]), ("sheet", sheet, [120])] {
+        for isTinted in [false, true] {
+            for isDark in [false, true] {
+                let context = CGContext(data: nil, width: base.width, height: base.height, bitsPerComponent: 8, bytesPerRow: 0,
+                    space: base.colorSpace!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                context.draw(base, in: CGRect(x: 0, y: 0, width: base.width, height: base.height))
+                if isTinted {
+                    context.setBlendMode(.multiply)
+                    var (x, column) = (0, 0)
+                    while x < base.width {
+                        let tint = NSColor(hue: CGFloat(column * 47 % 360) / 360, saturation: 0.25, brightness: 1, alpha: 1).usingColorSpace(.sRGB)!
+                        context.setFillColor(tint.cgColor)
+                        context.fill(CGRect(x: x, y: 0, width: widths[column % widths.count], height: base.height))
+                        x += widths[column % widths.count]
+                        column += 1
+                    }
+                }
+                if isDark {
+                    context.setBlendMode(.difference)
+                    context.setFillColor(CGColor(gray: 1, alpha: 1))
+                    context.fill(CGRect(x: 0, y: 0, width: widths[0], height: base.height))
+                }
+                let candidate = context.makeImage()!
+                func turnedFrame(_ place: Int) -> CGImage { ScrollCaptureController.turned(frame(of: candidate, at: place, pinned: widths[0], hasScrollBar: false))! }
+                let frozen = ScrollFrameAnalyzer.frozenTopRows(current: turnedFrame(150), previous: turnedFrame(0), rightMarginPx: 0) ?? 0
+                let pageTitle = "MEASURED \(pageName)\(isTinted ? " tinted" : "")\(isDark ? " dark header" : "")"
+                for (old, new) in [(0, 25), (0, 150), (150, 330), (330, 230), (330, 500), (500, 690), (690, 720)] {
+                    let (first, second) = (turnedFrame(old), turnedFrame(new))
+                    let answers = [0, frozen].map { ScrollCaptureController.visionScrollOffset(previous: first, current: second, excludedTop: $0, excludedRight: 0).map(String.init) ?? "none" }
+                    print("\(pageTitle) \(old) to \(new), so \(new - old): with the header \(answers[0]), without its \(frozen) rows \(answers[1]), pixels \(ScrollFrameAnalyzer.rowShift(current: second, previous: first).map(String.init) ?? "none")")
+                }
+                let trial = ScrollCaptureController(captureRect: CGRect(x: -9000, y: -9000, width: 400, height: 640), screen: NSScreen.main!)
+                var place = 0
+                trial.frameSource = { turnedFrame(place) }
+                await trial.startSession()
+                var counts: [Int] = []
+                for next in [25, 150, 330, 230, 500, 690] {
+                    place = next
+                    await trial.settledCapture()
+                    counts.append(trial.stripCount)
+                }
+                place = 720
+                await withCheckedContinuation { continuation in
+                    trial.onSessionDone = { _ in continuation.resume() }
+                    trial.stopSession()
+                }
+                let isRight = trial.stitchedImage.map { rgba($0) == rgba(ScrollCaptureController.turned(candidate.cropping(to: CGRect(x: 0, y: 0, width: 1360, height: 400))!)!) }
+                print("\(pageTitle): strips \(counts), expected [1, 2, 3, 3, 4, 5]; height \(trial.stitchedImage?.height ?? 0), expected 1360; every pixel right: \(isRight ?? false)")
+                if isTinted || isDark {
+                    try save([(candidate, CGRect(x: 0, y: 0, width: 2000, height: 600))], size: CGSize(width: 2000, height: 600),
+                        as: "candidate-\(pageName)\(isTinted ? "-tinted" : "")\(isDark ? "-dark" : "")")
+                }
+            }
+        }
+    }
     for pinned in [0, 120, 320] {
         let (first, second, far) = (frame(of: sheet, at: 0, pinned: pinned, hasScrollBar: true), frame(of: sheet, at: 150, pinned: pinned, hasScrollBar: true),
             frame(of: sheet, at: 1100, pinned: pinned, hasScrollBar: true))
