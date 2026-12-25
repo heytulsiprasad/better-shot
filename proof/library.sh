@@ -12,7 +12,7 @@ count() {                                                    # what, then the ex
   printf '%-52s originals %5d   save folder %5d   history entries %5d\n' "$1" $got | tee -a "$OUT/counts.txt"
   [ "$got" = "$2 $3 $4" ] || { WRONG=$((WRONG + 1)); echo "   WRONG, expected $2 $3 $4" | tee -a "$OUT/counts.txt"; }
 }
-capture() { ui key 20 cmd,shift; note "$1: card after $(ui wait BetterShot 100 100) ms"; sleep 2.5; }
+capture() { ui move 500 500; ui key 20 cmd,shift; note "$1: card after $(ui wait BetterShot 100 100) ms"; sleep 1; shotrect "card-${2:-merged}" 1440 680 480 400; sleep 1.5; }   # the pointer is far from the card
 newest() { ls -t "$SAVES" | head -1; }
 newer() { local try; for try in $(seq 1 80); do [ "$(ls "$SAVES" | wc -l)" -gt "$1" ] && return; sleep 0.25; done; note "NO NEW FILE IN THE SAVE FOLDER"; }
 open_second() {                                              # ⌘⇧H, the second card, Return: the capture before the newest one
@@ -45,14 +45,15 @@ SAVED=$(ls "$SAVES" | wc -l)
 ui key 5 ctrl,opt; sleep 1.5; ui drag 500 300 1000 640; sleep 0.4; ui key 36; sleep 4; ui key 15 ctrl,opt; newer "$SAVED"; sleep 3
 shot 5-gif; note "the recording: $(newest)"
 count "after a GIF recording" 2262 "$(ls "$SAVES" | wc -l | tr -d ' ')" "$(entries)"
-ui windows BetterShot | awk '$5 >= 700 && $6 >= 500 { f = 1 } END { exit !f }' && close
+# The studio asks whether to keep the project of a new recording.
+ui windows BetterShot | awk '$5 >= 700 && $6 >= 500 { f = 1 } END { exit !f }' && { ui key 13 cmd; sleep 1.5; ui ax press BetterShot "Save and Close" > /dev/null; ui gone BetterShot 700 500 8000 > /dev/null || { note "THE STUDIO STAYS OPEN"; shot studio-open; }; }
 ORIGINALS=$(ls "$LIBRARY" | grep -c '\.png$'); FILES=$(ls "$SAVES" | wc -l | tr -d ' '); LIST=$(entries)
 ui key 5 cmd,shift; note "gallery after $(ui wait BetterShot 900 600 30000) ms"; sleep 4; shot 6-gallery
 quit; launch 5; count "after the next start" "$ORIGINALS" "$FILES" "$LIST"; quit
 
-APP="$STOCK"; launch 6; capture "stock 0.5.9 on this library"
+APP="$STOCK"; launch 6; capture "stock 0.5.9 on this library" stock
 count "stock 0.5.9 takes one more" $((ORIGINALS + 1)) "$(ls "$SAVES" | wc -l | tr -d ' ')" $((LIST + 1))
-ui key 5 cmd,shift; note "its gallery after $(ui wait BetterShot 900 600 30000) ms"; sleep 4; shot 7-stock-gallery; alive; quit
+ui key 4 cmd,shift; ui wait BetterShot 1900 200 > /dev/null; sleep 2; shot 7-stock-history-bar; ui key 53; sleep 1; alive; quit
 
 FILES=$(ls "$SAVES" | wc -l | tr -d ' ')
 APP="$NEW"; launch 6; count "the merged app again" $((ORIGINALS + 1)) "$FILES" $((LIST + 1))
