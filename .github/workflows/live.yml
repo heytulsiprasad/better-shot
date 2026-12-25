@@ -25,6 +25,18 @@ jobs:
           time ui ax tree Pad 6 > "$OUT/tree.txt"; wc -l "$OUT/tree.txt"; head -30 "$OUT/tree.txt"
           ui drag 260 490 500 200 "" 600; sleep 1; note "after dropping a file on the text: $(cat "$WORK/pad.txt")"
           shot pad
+      - name: Architectures of a Release build
+        run: |
+          cd proof/arch
+          build() { local dir=$1; shift; xcodebuild -project T.xcodeproj -scheme T -configuration Release -derivedDataPath "$dir" "$@" build 2>&1 | grep -E "arch:|BUILD|warning" | head -8; lipo -archs "$dir/Build/Products/Release/T"; }
+          echo "== no destination"; build one
+          echo "== generic"; build two -destination 'generic/platform=macOS'
+          for dir in one two; do
+            lipo "$dir/Build/Products/Release/T" -verify_arch arm64 x86_64; echo "$dir: file first, exit $?"
+            lipo -verify_arch arm64 x86_64 "$dir/Build/Products/Release/T"; echo "$dir: file last, exit $?"
+          done || true
+          lipo -version || true
+        shell: bash {0}
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: kit, path: evidence, retention-days: 3 }
