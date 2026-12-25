@@ -16,7 +16,13 @@ final class FileBox: NSView, NSDraggingSource {
         file.lastPathComponent.draw(at: NSPoint(x: 6, y: 22), withAttributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.white])
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    // The drag of another app can come by. It did not begin here.
+    private var isDown = false
+    override func mouseDown(with event: NSEvent) { isDown = true }
+    override func mouseUp(with event: NSEvent) { isDown = false }
     override func mouseDragged(with event: NSEvent) {
+        guard isDown else { return }
+        isDown = false
         let item = NSDraggingItem(pasteboardWriter: file as NSURL)
         item.setDraggingFrame(bounds, contents: NSImage(size: bounds.size, flipped: false) { NSColor.systemTeal.setFill(); $0.fill(); return true })
         beginDraggingSession(with: [item], event: event, source: self)
