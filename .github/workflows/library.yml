@@ -23,7 +23,7 @@ jobs:
         with: { ref: "${{ matrix.ref }}" }
       - run: git log -1 --format='%H %s'
       - id: tree
-        run: echo "key=app-tree-$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+        run: echo "key=app-release-$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
       - id: app
         uses: actions/cache@v4
         with: { path: dd/Build/Products/Debug/BetterShot.app, key: "${{ steps.tree.outputs.key }}" }
@@ -34,8 +34,12 @@ jobs:
           echo "090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"; export PATH="$RUNNER_TEMP/xcodegen/bin:$PATH"
           make generate
-          xcodebuild -quiet -project BetterShot.xcodeproj -scheme BetterShot -configuration Debug -derivedDataPath dd \
-            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= COMPILER_INDEX_STORE_ENABLE=NO build
+          # As people get it. Debug code takes 70 times as long to join two pictures of a scrolling capture.
+          xcodebuild -quiet -project BetterShot.xcodeproj -scheme BetterShot -configuration Release -derivedDataPath dd ARCHS=x86_64 \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= ENABLE_HARDENED_RUNTIME=NO DEBUG_INFORMATION_FORMAT=dwarf \
+            COMPILER_INDEX_STORE_ENABLE=NO build
+          mkdir -p dd/Build/Products/Debug && mv dd/Build/Products/Release/BetterShot.app dd/Build/Products/Debug/
+          codesign -dv dd/Build/Products/Debug/BetterShot.app
       - run: ditto -c -k --keepParent dd/Build/Products/Debug/BetterShot.app "$RUNNER_TEMP/${{ matrix.app }}.zip"
       - uses: actions/upload-artifact@v4
         with: { name: "app-${{ matrix.app }}", path: "${{ runner.temp }}/${{ matrix.app }}.zip", retention-days: 5 }

@@ -2,7 +2,7 @@
 # faults.sh <stock 0.5.9 app>: the same steps in 0.5.9 and in the merged app, for faults of 0.5.9 that this version repairs.
 . proof/lib.sh
 NEW="$APP"; [ -x "$1/Contents/MacOS/BetterShot" ] && [ -x "$NEW/Contents/MacOS/BetterShot" ] || { echo "an app is missing"; exit 1; }
-defaults write com.apple.dock autohide -bool true; killall Dock
+defaults write com.apple.dock autohide -bool true; killall Dock; sleep 6      # a card stands above a Dock that is still there
 defaults write com.apple.universalaccess reduceMotion -bool true 2>/dev/null
 part() { screencapture -x -C -R "$2,$3,$4,$5" "$OUT/$1.png"; }                # name x y width height, with the pointer
 buttons() { ui ax tree BetterShot 14 | grep -c 'AXButton.*"Copy"'; }          # cards that show their buttons
