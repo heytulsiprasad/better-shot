@@ -8,7 +8,17 @@ limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }                # seconds, co
 # panels too. Without the service everyone gets a plain icon at once (actions/runner-images 14751).
 icons() { local agent="gui/$UID/com.apple.iconservices.iconservicesagent"; limit 20 launchctl bootout "$agent"; limit 20 launchctl disable "$agent"; }
 hotkey() { pref "bs_hotkey_$1" -data "$(printf '{"keyCode":%d,"modifiers":%d,"enabled":true}' "$2" "$3" | xxd -p | tr -d '\n')"; }
-section() { note "--- $1, after $((SECONDS - START)) s"; ui answers BetterShot || alive; }
+section() { note "--- $1, after $((SECONDS - START)) s"; unblocked; ui answers BetterShot || alive; }
+# A question about the keychain covers everything until somebody answers it, so nothing after it would say anything.
+unblocked() { ui windows | grep -q SecurityAgent || return 0; note "macOS ASKS FOR THE KEYCHAIN PASSWORD"; shot keychain-question; exit 1; }
+WRONG=0
+check() {                                                          # what, then a test that gets some seconds to come true
+  local what="$1" try; shift
+  for try in $(seq 1 16); do "$@" && { note "ok     $what"; return 0; }; sleep 0.25; done
+  WRONG=$((WRONG + 1)); note "WRONG  $what. Windows: $(ui windows BetterShot | tr '\n' ';')"; shot "wrong-$WRONG"; return 1
+}
+# So many windows of a normal size, and still so many a moment later: a second one comes after the first.
+open_windows() { local n="$1"; same() { [ "$(ui windows BetterShot | awk '$2 == 0 && $5 >= 500 && $6 >= 400' | wc -l | tr -d ' ')" = "$n" ]; }; same && { sleep 1; same; }; }
 roll() { film "$1" "$2"; FILMS="${FILMS:-} $1"; }                  # name seconds; the films are converted at the end
 link() { note "link: $1"; open "bettershot://$1"; }
 # Frame of the first window with at least this size: frame <app> <min w> <min h>
@@ -60,12 +70,21 @@ fresh
 pref ApplePersistenceIgnoreState -bool true; pref NSQuitAlwaysKeepsWindows -bool false   # no window comes back by itself
 pref bs_r2_accountID 0123456789abcdef0123456789abcdef; pref bs_r2_bucket captures; pref bs_r2_privateBucket captures-private
 pref bs_r2_publicBaseURL https://share.example.com; pref bs_r2_enabled -bool true; pref bs_r2_enabledMigrated -bool true
-for key in accessKeyID secretAccessKey; do security add-generic-password -A -U -s com.bettershot.app.r2 -a $key -w EXAMPLE; done
+# macOS asks before an app reads a key that another program stored, unless the app is on the list of the item. Only the password of
+# the keychain opens that list, so the invented keys are in a keychain of their own.
+KEYS="$HOME/Library/Keychains/proof.keychain-db"
+security create-keychain -p proof "$KEYS"; security set-keychain-settings "$KEYS"; security unlock-keychain -p proof "$KEYS"
+security list-keychains -d user -s "$KEYS" $(security list-keychains -d user | tr -d '"'); security default-keychain -d user -s "$KEYS"
+for key in accessKeyID secretAccessKey; do security add-generic-password -A -U -s com.bettershot.app.r2 -a $key -w EXAMPLE "$KEYS"; done
+security set-generic-password-partition-list -S "apple-tool:,apple:,cdhash:$(codesign -dvvv "$APP" 2>&1 | sed -n 's/^CDHash=//p')" \
+  -s com.bettershot.app.r2 -k proof "$KEYS" > "$OUT/keychain.txt" 2>&1; note "the keychain says $?"
 hotkey 17 14 768                                                    # ⌘⇧E Edit Clipboard
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"
 /System/Library/CoreServices/pbs -update
 area="x=200&y=300&width=640&height=400"; note "screen: $(ui size)"; START=$SECONDS
 launch
+link settings; ui wait BetterShot 780 600 > /dev/null; press BetterShot AXStaticText Sharing; sleep 2; unblocked   # this page reads the keys
+check "a link for Settings opens Settings and nothing else" open_windows 1; shot 00-settings; close 780 600
 
 section "1 links"; roll 01-links 36
 link "capture/region?$area&action=upload"; toast 01-link-refused
@@ -73,6 +92,7 @@ settings; reveal AXCheckBox "Allow other apps"; around 01-permission-off 780 600
 press BetterShot AXCheckBox "Allow other apps"; sleep 0.7; around 01-permission-on 780 600 10; close 780 600
 link "capture/region?$area&action=copy,save"; toast 01-link-saved
 note "saved: $(ls "$SAVES")"; sips -g pixelWidth -g pixelHeight "$SAVES"/* | tail -2 | tee -a "$OUT/notes.txt"
+check "a link for a capture opens no window" open_windows 0
 link "capture/region?$area&action=upload"; note "question after $(ui wait BetterShot 240 300) ms"; sleep 1; shot 01-upload-question
 press BetterShot AXButton Cancel; sleep 1; shot 01-after-cancel
 link "capture/region?x=10&y=10&width=-5&height=40"; sleep 0.8; around 01-bad-value 200 50
@@ -82,7 +102,7 @@ section "2 Finder and the share options"; roll 02-finder-and-share 36
 open "$FILES"; for _ in $(seq 20); do at=$(ui ax center Finder Guide.png) && break; sleep 0.4; done
 ui click $at; sleep 0.5; press Finder AXMenuBarItem File; sleep 0.8; ui move $(spot Finder AXMenuItem "Open With"); sleep 2; shot 02-open-with
 press Finder AXMenuItem BetterShot || ui key 53
-note "editor after $(ui wait BetterShot 700 500 15000) ms"; sleep 2; shot 02-opened-from-finder
+note "editor after $(ui wait BetterShot 700 500 15000) ms"; check "Open With opens one editor and nothing else" open_windows 1; shot 02-opened-from-finder
 press BetterShot AXButton Share $(frame BetterShot 700 500); sleep 1
 press BetterShot AXCheckBox "Protect with a password"; sleep 0.8; around 02-share-password 280 250
 press BetterShot AXPopUpButton "Link stops working after"; sleep 0.8; shot 02-share-end-date-menu
@@ -101,12 +121,15 @@ wait "$FILM_PID"
 
 section "4 every other link, and a movie from the clipboard"
 for one in "capture/previous?action=save" "capture/fullscreen?display=1&delay=1&cursor=true&action=save" "ocr?x=200&y=300&width=640&height=400&linebreaks=false" \
-           "ocr?filepath=$FILES/Guide.png" "open?filepath=$FILES/Broken.png" "history" "history" "restore" "desktop-icons/toggle" "desktop-icons/toggle" "erase" "capture/region?x=1"; do
+           "ocr?filepath=$FILES/Guide.png" "open?filepath=$FILES/Broken.png" "history" "history" "restore" "desktop-icons/hide" "desktop-icons/show" "erase" "capture/region?x=1"; do
   link "$one"; sleep 1.8; name=${one%%\?*}; shot "04-$(printf %02d $((n = ${n:-0} + 1)))-${name//\//-}"
 done
 osascript -e "set the clipboard to (POSIX file \"$FILES/Walkthrough.mp4\")"; ui key 14 cmd,shift
 note "studio after $(ui wait BetterShot 700 500 15000) ms"; sleep 2.5; shot 04-movie-from-the-clipboard; close 700 500
 link "record?$area"; sleep 5; shot 04-recording-by-link; link record/pause; sleep 1; link record/pause; sleep 1; link record/stop; sleep 4; shot 04-recording-stopped
+link "settings?tab=sharing"; ui wait BetterShot 780 600 > /dev/null; sleep 1; shot 04-settings-page-by-link; close 780 600
+link annotate/clipboard; ui wait BetterShot 700 500 15000 > /dev/null; sleep 1; shot 04-clipboard-by-link; close 700 500
+link open; ui wait BetterShot 500 300 > /dev/null; sleep 1.5; shot 04-which-file; ui key 53; sleep 0.5
 find "$LIBRARY" -name "screen.mov" -exec ls -la {} \; | tee -a "$OUT/notes.txt"
 alive; count "after the links"
 
@@ -122,5 +145,14 @@ section "6 what the person with the link and the password sees"
 python3 -m http.server 8123 --bind 127.0.0.1 --directory proof/files > /dev/null 2>&1 & server=$!
 open -a Safari http://127.0.0.1:8123/capture.html; ui wait Safari 500 400 15000 > /dev/null; sleep 4; shot 06-password-page
 ui type abcd-efgh-jkmn-pqrs; ui key 36; sleep 6; shot 06-password-page-open
-kill $server; note "all done after $((SECONDS - START)) s"
+kill $server; ui key 13 cmd
+
+section "7 links and files that start the app"
+cold() {                                                           # what, how many windows, then what is opened
+  quit; open --env DYLD_INSERT_LIBRARIES="$WORK/icon.dylib" -a "$APP" "$3"
+  ui wait BetterShot 700 500 15000 > /dev/null; APP_PID=$(pgrep -x BetterShot | head -1); check "$1" open_windows "$2"; shot "07-${1// /-}"
+}
+cold "a link starts the app with Settings alone" 1 bettershot://settings
+cold "a picture starts the app with one editor" 1 "$FILES/Guide.png"
+alive; note "$WRONG steps went wrong"; note "all done after $((SECONDS - START)) s"
 for FILM in $FILMS; do cut; done
