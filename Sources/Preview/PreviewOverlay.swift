@@ -77,8 +77,8 @@ final class PreviewOverlay {
         items.removeAll { $0 == url }
         items.append(url)
         while items.count > Self.maxItems {
-            // Keep active transfers in the deck; evict the oldest idle card.
-            guard let evicted = items.first(where: { shareIDs[$0] == nil }) else { break }
+            // Keep active transfers and files in use in the deck; evict the oldest idle card.
+            guard let evicted = items.first(where: { shareIDs[$0] == nil && busyItems[$0] == nil }) else { break }
             remove(evicted)
         }
         targetScreen = screen

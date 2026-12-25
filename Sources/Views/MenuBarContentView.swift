@@ -76,29 +76,7 @@ struct MenuBarContentView: View {
 
             utilityStack
 
-            if PreviewOverlay.shared.isHidden {
-                TrayFullWidthButton(title: "Show Capture Deck", icon: "rectangle.stack") {
-                    dismissPopover()
-                    PreviewOverlay.shared.toggleVisibility()
-                }
-            }
-
-            if pins.hasPinnedWindows {
-                TrayFullWidthButton(title: pins.isHidden ? "Show All Pins" : "Hide All Pins", icon: pins.isHidden ? "eye" : "eye.slash") {
-                    pins.toggleHidden()
-                    dismissPopover()
-                }
-                if pins.hasLockedPins {
-                    TrayFullWidthButton(title: "Unlock Pins", icon: "lock.open") {
-                        pins.unlockAll()
-                        dismissPopover()
-                    }
-                }
-                TrayFullWidthButton(title: "Unpin All Windows", icon: "pin.slash") {
-                    pins.unpinAll()
-                    dismissPopover()
-                }
-            }
+            deckAndPins
 
             TrayDivider()
 
@@ -111,8 +89,6 @@ struct MenuBarContentView: View {
         .padding(.bottom, 10)
         .frame(width: 296)
     }
-
-    private var pins: PinnedScreenshotController { .shared }
 
     // MARK: - Capture Grid
 
@@ -186,6 +162,42 @@ struct MenuBarContentView: View {
                            icon: DesktopCover.shared.isShown(for: .user) ? "eye" : "eye.slash", action: .toggleDesktopIcons) {
                 dismissPopover()
                 Task { await ShortcutService.shared.performGlobal(.toggleDesktopIcons) }
+            }
+        }
+    }
+
+    // MARK: - Capture Deck and Pins
+
+    @ViewBuilder
+    private var deckAndPins: some View {
+        let deck = PreviewOverlay.shared, pins = PinnedScreenshotController.shared
+        if deck.isHidden || pins.hasPinnedWindows {
+            VStack(spacing: 6) {
+                if deck.isHidden {
+                    TrayFullWidthButton(title: "Show Capture Deck", icon: "rectangle.stack") {
+                        dismissPopover()
+                        deck.toggleVisibility()
+                    }
+                }
+
+                if pins.hasPinnedWindows {
+                    TrayFullWidthButton(title: pins.isHidden ? "Show All Pins" : "Hide All Pins", icon: pins.isHidden ? "eye" : "eye.slash") {
+                        pins.toggleHidden()
+                        dismissPopover()
+                    }
+
+                    if pins.hasLockedPins {
+                        TrayFullWidthButton(title: "Unlock Pins", icon: "lock.open") {
+                            pins.unlockAll()
+                            dismissPopover()
+                        }
+                    }
+
+                    TrayFullWidthButton(title: "Unpin All Windows", icon: "pin.slash") {
+                        pins.unpinAll()
+                        dismissPopover()
+                    }
+                }
             }
         }
     }
