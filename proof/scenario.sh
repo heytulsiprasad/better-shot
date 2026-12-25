@@ -140,7 +140,7 @@ def table(rows, columns, head):
     return ("<style>body{margin:0}table{border-spacing:0;table-layout:fixed;width:%dpx}td,th{width:120px;height:44px;box-sizing:border-box;padding:0 10px;"
             "border:1px solid #ccd;font:15px -apple-system;text-align:left}th{position:sticky;%s:0;background:#1d2433;color:#fff}</style><table>%s</table>") % (columns * 120, head, body)
 text = lambda: "<p>" + " ".join(random.choices(words + ["and", "the", "of", "in", "a", "to"], k=random.randint(30, 100))) + ".</p>"
-article = ("<style>body{margin:0;font:17px/1.5 -apple-system}header{position:sticky;top:0;height:56px;box-sizing:border-box;padding:16px 24px;background:#fffffff0;border-bottom:1px solid #ccc;font-weight:600}"
+article = ("<style>body{margin:0;font:17px/1.5 -apple-system}header{position:sticky;top:0;height:56px;box-sizing:border-box;padding:16px 24px;background:#ffffffb3;-webkit-backdrop-filter:blur(12px);border-bottom:1px solid #ccc;font-weight:600}"
            "main{max-width:720px;margin:0 auto}</style><header>Harbor Journal</header><main>" + "".join(text() for _ in range(38)) + "</main>")
 banner = article + ("<div style='position:fixed;left:0;right:0;bottom:0;height:580px;box-sizing:border-box;padding:24px;background:#1d2433;color:#fff'><b>We value your privacy</b>"
                     + "".join("<p>" + " ".join(random.choices(words, k=60)) + ".</p>" for _ in range(3)) + "<button>Accept</button></div>")
