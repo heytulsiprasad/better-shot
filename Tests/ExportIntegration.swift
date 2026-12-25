@@ -9,10 +9,20 @@ import UniformTypeIdentifiers
 
 @main
 struct ExportIntegration {
+    /// Every alert asks macOS for the program's icon, and an "Open in" menu asks for the icons of apps. On GitHub's Macs the
+    /// icon service never answers, and the program would wait forever. No check looks at such an icon.
+    @MainActor private static func answerIconRequests() {
+        let icon = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { _ in true }
+        let answer: @convention(block) (NSWorkspace, AnyObject) -> NSImage = { _, _ in icon }
+        for name in ["iconForFile:", "iconForFiles:", "iconForContentType:"] {
+            guard let method = class_getInstanceMethod(NSWorkspace.self, NSSelectorFromString(name)) else { continue }
+            method_setImplementation(method, imp_implementationWithBlock(answer))
+        }
+    }
+
     @MainActor static func main() {
         let app = NSApplication.shared
-        // This program has no icon of its own. macOS makes one on request, and on a CI machine that request can wait forever.
-        app.applicationIconImage = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { _ in true }
+        answerIconRequests()
         Task { @MainActor in
             do {
                 try await runChecks()
@@ -83,6 +93,7 @@ struct ExportIntegration {
         if ProcessInfo.processInfo.environment["BETTERSHOT_CHECK_VIDEO_EXPORTS"] == "1" {
             let movie = directory.appendingPathComponent("source.mov")
             try await makeMovie(at: movie, image: image)
+            try FileManager.default.createDirectory(atPath: ".build/editor-snapshots", withIntermediateDirectories: true)
             try checkFrameReuse(image: image)
             try await checkVideoExports(movie: movie, directory: directory)
             return
@@ -1313,7 +1324,7 @@ private func checkScreenshotCopyAndSave(source: URL, directory: URL) async throw
         let privateCapture = try await capture()
         let panel = NSApp.windows.first { $0.identifier?.rawValue == "BetterShot.CaptureOverlay" && $0.isVisible }!
         panel.setFrameOrigin(overlayOriginAwayFromPointer(for: panel))
-        try await Task.sleep(for: .milliseconds(250))
+        if keep { try await Task.sleep(for: .milliseconds(250)) } else { try await waitForDismissal(of: privateCapture) }
         precondition(PreviewOverlay.shared.items.contains(privateCapture) == keep,
                      "Only staged captures with Keep enabled bypass Hide After")
         precondition(FileManager.default.fileExists(atPath: privateCapture.path))
@@ -1329,7 +1340,7 @@ private func checkScreenshotCopyAndSave(source: URL, directory: URL) async throw
         // Keep the native panel visible, with the live pointer outside it.
         let panel = NSApp.windows.first { $0.identifier?.rawValue == "BetterShot.CaptureOverlay" && $0.isVisible }!
         panel.setFrameOrigin(overlayOriginAwayFromPointer(for: panel))
-        try await Task.sleep(for: .milliseconds(250))
+        try await waitForDismissal(of: automaticallySaved)
         precondition(!PreviewOverlay.shared.items.contains(automaticallySaved),
                      "Saved previews must follow Hide After even when Keep is enabled")
         precondition(FileManager.default.fileExists(atPath: automaticallySaved.path),

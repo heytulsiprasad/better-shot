@@ -1750,6 +1750,12 @@ func overlayOriginAwayFromPointer(for panel: NSWindow) -> NSPoint {
                    y: mouse.y < screen.midY ? screen.maxY - panel.frame.height : screen.minY)
 }
 
+/// Waits until the deck has let go of a card. A busy machine takes longer than the delay in Settings.
+@MainActor
+func waitForDismissal(of url: URL) async throws {
+    for _ in 0..<100 where PreviewOverlay.shared.items.contains(url) { try await Task.sleep(for: .milliseconds(50)) }
+}
+
 @MainActor
 private func checkPreviewOverlay(imageURL: URL) async throws {
     let defaults = UserDefaults.standard
@@ -1810,6 +1816,11 @@ private func checkPreviewOverlay(imageURL: URL) async throws {
     precondition(R2Uploader.shared.failedItems[id] == nil && R2Uploader.shared.uploadProgress[id] == nil,
                  "Cancelled preparation must never enter the R2 uploader")
 
+    // macOS keeps a visible panel out of the menu bar, so a pointer that rests up there can never be over the card.
+    let usableFrame = NSScreen.screens[0].visibleFrame
+    if !NSScreen.screens.contains(where: { $0.visibleFrame.contains(NSEvent.mouseLocation) }) {
+        CGWarpMouseCursorPosition(CGPoint(x: usableFrame.midX, y: NSScreen.screens[0].frame.maxY - usableFrame.midY))
+    }
     AppPreferences.overlayDismissDelay = 0.15
     overlay.show(url: imageURL)
     let livePanel = NSApp.windows.first { $0.identifier?.rawValue == "BetterShot.CaptureOverlay" && $0.isVisible }! as! NSPanel
@@ -1837,7 +1848,7 @@ private func checkPreviewOverlay(imageURL: URL) async throws {
     defer { otherWindow.close() }
     otherWindow.makeKeyAndOrderFront(nil) // Deliberately leave the tool focus flag set.
     precondition(!livePanel.isKeyWindow, "Moving keyboard focus must leave the preview panel")
-    try await Task.sleep(for: .milliseconds(350))
+    try await waitForDismissal(of: imageURL)
     precondition(!overlay.items.contains(imageURL), "Leaving the panel resumes dismissal without a focus-exit callback")
     precondition(FileManager.default.fileExists(atPath: imageURL.path), "Timer dismissal preserves retained files")
     AppPreferences.overlayDismissDelay = AppPreferences.overlayDismissNever
