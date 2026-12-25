@@ -163,11 +163,14 @@ downscaled off the main actor.
 There is one stitcher, and it only grows downwards. When the first clear movement
 goes sideways, `ScrollCaptureController.turned` swaps the rows and columns of every
 frame: pinned columns become the header, a scroll bar at the bottom comes to the
-right edge, and Stop turns the image back. `ScrollFrameAnalyzer.isShifted` must
-confirm a sideways move in the pixels, because registration also answers for frames
-that share nothing. A sideways capture grows to the right, shows its preview as a
-strip above or below the area, and lets Auto Scroll go on that way; before any
-movement Auto Scroll goes down. `frameSource` feeds the checks a synthetic page.
+right edge, and Stop turns the image back. Sideways shifts and pinned columns come
+from `ScrollFrameAnalyzer.rowShift` and `pinnedRows`, which try every shift on the
+pixels, and `Tests/ScrollShiftCheck.swift` covers them. Vision serves only captures
+that go down: in a sheet, pinned columns hold it in place, and it takes equal columns
+for one another. A change that moving up or down explains as well is no sideways move.
+A sideways capture grows to the right, shows its preview as a strip above or below
+the area, and lets Auto Scroll go on that way; before any movement Auto Scroll goes
+down. `frameSource` feeds the checks a synthetic page.
 `ScrollFrameAnalyzer` compares native pixel strides and channel layouts; never
 assume captured rows are packed. Auto Scroll posts continuous pixel-unit scroll
 events sized to the area, which mouse utilities such as Mac Mouse Fix pass

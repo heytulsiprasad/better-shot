@@ -84,7 +84,10 @@ private final class SelectorRig {
             windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
             isARepeat: false, keyCode: code)!
         switch type {
-        case .keyDown: view.keyDown(with: event)
+        case .keyDown:
+            // With ⌘, AppKit asks for a key equivalent first, and it never sends Escape to `keyDown`.
+            if flags.contains(.command), view.performKeyEquivalent(with: event) || code == Key.escape { return }
+            view.keyDown(with: event)
         case .keyUp: view.keyUp(with: event)
         default: view.flagsChanged(with: event)
         }
@@ -161,8 +164,11 @@ private func checkSelectorKeys() {
         "Without an area, arrow keys must move the pointer; it is at \(pointer)")
     rig.key(Key.space)
     expect(rig.wantsWindow && !rig.isCancelled, "Space without a drag must switch to window selection")
-    rig.key(Key.escape)
-    expect(rig.isCancelled)
+    for flags in [[], NSEvent.ModifierFlags.command] {
+        rig = SelectorRig()
+        rig.key(Key.escape, flags)
+        expect(rig.isCancelled, "Escape must cancel, also while ⌘ is held for the magnifier")
+    }
 
     rig = SelectorRig()
     rig.view.snapping = RegionSnapping(bounds: rig.view.bounds, windows: [CGRect(x: 200, y: 200, width: 300, height: 200)])
@@ -324,39 +330,57 @@ private func checkScrollDirections(page: CGImage) async throws {
     }
     expect(rgba(ScrollCaptureController.turned(turned)!) == rgba(upright), "Turning twice must give the image back")
 
-    // The first column of the table is pinned, like in a spreadsheet.
+    // The first column of the table is pinned, like in a spreadsheet, and the knob of a scroll bar starts below it.
     let viewport = CGRect(x: 0, y: 0, width: 640, height: 400)
-    func frame(at column: Int, pinned: Int = 110) -> CGImage {
+    func frame(of page: CGImage, at column: Int, pinned: Int, hasScrollBar: Bool) -> CGImage {
         let context = CGContext(data: nil, width: 640, height: 400, bitsPerComponent: 8, bytesPerRow: 0,
             space: page.colorSpace!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         context.draw(page.cropping(to: CGRect(x: column, y: 0, width: 640, height: 400))!, in: viewport)
         context.draw(page.cropping(to: CGRect(x: 0, y: 0, width: pinned, height: 400))!, in: CGRect(x: 0, y: 0, width: pinned, height: 400))
+        if hasScrollBar {
+            context.setFillColor(CGColor(gray: 0, alpha: 0.5))
+            context.fill(CGRect(x: 2 + column / 3, y: 2, width: 200, height: 8))
+        }
         return context.makeImage()!
     }
-    let (first, second, far) = (frame(at: 0), frame(at: 150), frame(at: 1100))
-    let right = ScrollCaptureController.sidewaysShift(previous: first, current: second)
-    expect(right == 150, "Scrolling right must give a positive shift, got \(String(describing: right))")
-    let back = ScrollCaptureController.sidewaysShift(previous: second, current: first)
-    expect(back == -150, "Scrolling back must give a negative shift, got \(String(describing: back))")
-    expect(ScrollCaptureController.sidewaysShift(previous: ScrollCaptureController.turned(first)!,
-        current: ScrollCaptureController.turned(second)!) == nil, "Scrolling down must not look like a sideways move")
-    expect(ScrollFrameAnalyzer.isShifted(current: second, previous: first, left: 150))
-    expect(ScrollFrameAnalyzer.isShifted(current: second, previous: first, left: 149), "Registration may be one pixel off")
-    expect(ScrollFrameAnalyzer.isShifted(current: frame(at: 150, pinned: 320), previous: frame(at: 0, pinned: 320), left: 150),
-        "Pinned columns must not hide a true move, even when they take half of the area")
-    for wrong in [-150, 80, 220] {
-        expect(!ScrollFrameAnalyzer.isShifted(current: second, previous: first, left: wrong), "A shift by \(wrong) must not be confirmed")
-        expect(!ScrollFrameAnalyzer.isShifted(current: far, previous: first, left: wrong), "Frames without overlap must not confirm \(wrong)")
+    // Vision takes equal columns for one another.
+    let sheet = widePage(columnWidths: [120])
+    for pinned in [0, 120, 320] {
+        let (first, second, far) = (frame(of: sheet, at: 0, pinned: pinned, hasScrollBar: true), frame(of: sheet, at: 150, pinned: pinned, hasScrollBar: true),
+            frame(of: sheet, at: 1100, pinned: pinned, hasScrollBar: true))
+        let right = ScrollCaptureController.sidewaysShift(previous: first, current: second)
+        expect(right == 150, "Scrolling right must give a positive shift, got \(String(describing: right)) with \(pinned) pinned")
+        let back = ScrollCaptureController.sidewaysShift(previous: second, current: first)
+        expect(back == -150, "Scrolling back must give a negative shift, got \(String(describing: back)) with \(pinned) pinned")
+        expect(ScrollCaptureController.sidewaysShift(previous: first, current: far) == nil, "Frames without overlap have no shift")
+        expect(ScrollCaptureController.sidewaysShift(previous: ScrollCaptureController.turned(first)!,
+            current: ScrollCaptureController.turned(second)!) == nil, "Scrolling down must not look like a sideways move")
     }
+    func stripes(at place: CGFloat) -> CGImage {
+        let context = CGContext(data: nil, width: 640, height: 400, bitsPerComponent: 8, bytesPerRow: 0,
+            space: page.colorSpace!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.setStrokeColor(CGColor(gray: 1, alpha: 1))
+        context.setLineWidth(12)
+        for x in stride(from: -400 - place, to: 700, by: 40) { context.strokeLineSegments(between: [CGPoint(x: x, y: -40), CGPoint(x: x + 480, y: 440)]) }
+        return context.makeImage()!
+    }
+    expect(ScrollFrameAnalyzer.rowShift(current: ScrollCaptureController.turned(stripes(at: 15))!, previous: ScrollCaptureController.turned(stripes(at: 0))!) == 15)
+    expect(ScrollCaptureController.sidewaysShift(previous: stripes(at: 0), current: stripes(at: 15)) == nil,
+        "When up or down explains the change as well, the capture must go on as always")
+
+    func part(_ y: Int, _ height: Int) -> CGImage { page.cropping(to: CGRect(x: 0, y: y, width: 640, height: height))! }
+    let joined = ScrollCaptureController.mergedImage(existing: part(0, 400), currentFrame: part(150, 400), offsetPx: 150, headerHeight: 390)!
+    expect(rgba(joined) == rgba(part(0, 550)), "A header that was taken too high must leave no gap")
 
     for sideways in [true, false] {
+        let page = sideways ? sheet : page
         func turn(_ image: CGImage) -> CGImage { sideways ? image : ScrollCaptureController.turned(image)! }
         let size = sideways ? viewport.size : CGSize(width: 400, height: 640)
         // Far from every window, so that the check brings no other app to the front.
         let controller = ScrollCaptureController(captureRect: CGRect(origin: CGPoint(x: -9000, y: -9000), size: size), screen: NSScreen.main!)
         var column = 0
         var preview = CGSize.zero
-        controller.frameSource = { turn(frame(at: column)) }
+        controller.frameSource = { turn(frame(of: page, at: column, pinned: sideways ? 120 : 110, hasScrollBar: sideways)) }
         controller.onPreviewUpdated = { preview = $0.size }
         await controller.startSession()
         expect(controller.stripCount == 1 && controller.stitchedPixelSize == size)
@@ -380,7 +404,10 @@ private func checkScrollDirections(page: CGImage) async throws {
         expect(result.width == expected.width && result.height == expected.height,
             "Expected \(expected.width) by \(expected.height) and got \(result.width) by \(result.height)")
         if sideways { try save([(result, CGRect(x: 0, y: 0, width: 1360, height: 400))], size: CGSize(width: 1360, height: 400), as: "scroll-sideways-result") }
-        expect(rgba(result) == rgba(expected), "Every pixel of the page must appear once, with the pinned part only at the start; sideways \(sideways)")
+        // The scroll bar is in every frame.
+        let clean = CGRect(x: 0, y: 0, width: result.width, height: result.height - (sideways ? 12 : 0))
+        expect(rgba(result.cropping(to: clean)!) == rgba(expected.cropping(to: clean)!),
+            "Every pixel of the page must appear once, with the pinned part only at the start; sideways \(sideways)")
     }
 }
 
@@ -542,9 +569,9 @@ func checkLiveSelector() async throws {
     await live.mouse(.leftMouseUp, to.x, to.y)
     await live.expectArea(other, "The area must snap to the other window")
     try await live.photograph("selector-live-snapped")
-    await live.press(Key.escape)
+    await live.press(Key.escape, .maskCommand)
     _ = await found { live.outcome }
-    expect(live.isCancelled, "Escape must cancel")
+    expect(live.isCancelled, "Escape must cancel, also with ⌘")
     precondition(failures == 0, "\(failures) checks of the live selector failed")
     print("PASS live region selector: magnifier picture, keys, size bar, ratio menu, frozen screen, and snapping")
 }
@@ -599,7 +626,7 @@ private final class LiveSelector {
 
     func open(frozenFrames: [CGDirectDisplayID: FrozenScreenFrame] = [:]) async -> SelectionView {
         outcome = nil
-        // The display with the pointer gets the keyboard.
+        // Always the same start, for the pictures.
         await mouse(.mouseMoved, 10, 10)
         Task { outcome = await RegionSelectionOverlay().selectRegion(frozenFrames: frozenFrames) }
         guard let view = await found({ self.view }) else { preconditionFailure("The selector must open") }
@@ -693,7 +720,7 @@ private final class LiveSelector {
 
 /// A wide table, drawn from made-up words.
 @MainActor
-private func widePage() -> CGImage {
+private func widePage(columnWidths widths: [CGFloat] = [110, 134, 96, 158, 121, 87, 143, 109, 171]) -> CGImage {
     let size = CGSize(width: 2000, height: 600)
     let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
         space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -705,7 +732,6 @@ private func widePage() -> CGImage {
     NSColor(srgbRed: 0.86, green: 0.9, blue: 0.95, alpha: 1).setFill()
     CGRect(x: 0, y: size.height - 40, width: size.width, height: 40).fill()
     let words = ["Amber", "Birch", "Cedar", "Delta", "Ember", "Fjord", "Grove", "Harbor", "Island", "Juniper", "Kelp", "Lagoon", "Maple"]
-    let widths: [CGFloat] = [110, 134, 96, 158, 121, 87, 143, 109, 171]
     var x: CGFloat = 0
     var column = 0
     while x < size.width {

@@ -37,8 +37,12 @@ struct RegionLoupe {
 
     func draw(in frame: CGRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
+        let box = NSBezierPath(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
         NSColor.black.withAlphaComponent(0.9).setFill()
-        NSBezierPath(roundedRect: frame, xRadius: 8, yRadius: 8).fill()
+        box.fill()
+        // On a dark screen, only this shows where the box ends.
+        NSColor.white.withAlphaComponent(0.25).setStroke()
+        box.stroke()
 
         let side = CGFloat(Self.count) * Self.cell
         let grid = CGRect(x: frame.minX + Self.inset, y: frame.maxY - Self.inset - side, width: side, height: side)

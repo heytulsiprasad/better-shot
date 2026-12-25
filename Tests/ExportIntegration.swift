@@ -9,10 +9,20 @@ import UniformTypeIdentifiers
 
 @main
 struct ExportIntegration {
+    /// Every alert asks macOS for the program's icon, and an "Open in" menu asks for the icons of apps. On GitHub's Macs the
+    /// icon service never answers, and the program would wait forever. No check looks at such an icon.
+    @MainActor private static func answerIconRequests() {
+        let icon = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { _ in true }
+        let answer: @convention(block) (NSWorkspace, AnyObject) -> NSImage = { _, _ in icon }
+        for name in ["iconForFile:", "iconForFiles:", "iconForContentType:"] {
+            guard let method = class_getInstanceMethod(NSWorkspace.self, NSSelectorFromString(name)) else { continue }
+            method_setImplementation(method, imp_implementationWithBlock(answer))
+        }
+    }
+
     @MainActor static func main() {
         let app = NSApplication.shared
-        // This program has no icon of its own. macOS makes one on request, and on a CI machine that request can wait forever.
-        app.applicationIconImage = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { _ in true }
+        answerIconRequests()
         Task { @MainActor in
             do {
                 try await runChecks()

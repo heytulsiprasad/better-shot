@@ -74,13 +74,10 @@ final class RegionSelectionOverlay {
         for screen in controlScreen.map({ [$0] }) ?? NSScreen.screens {
             let window = OverlayWindow(
                 contentRect: screen.frame,
-                styleMask: [.borderless, .nonactivatingPanel],
+                styleMask: .borderless,
                 backing: .buffered,
                 defer: false
             )
-            window.hidesOnDeactivate = false
-            // A panel fades out on its own, and the picture that follows must not show it.
-            window.animationBehavior = .none
             window.isOpaque = false
             window.backgroundColor = .clear
             window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.maximumWindow)))
@@ -122,17 +119,15 @@ final class RegionSelectionOverlay {
             } else {
                 window.contentView = overlayView
             }
-            window.orderFrontRegardless()
+            if controlScreen != nil { window.orderFrontRegardless() }
+            else { window.makeKeyAndOrderFront(nil) }
             overlayWindows.append(window)
             selectionViews.append(overlayView)
         }
 
         if controlScreen == nil {
             NSApp.activate(ignoringOtherApps: true)
-            // One display hears the keyboard: the one with the earlier area, else the one with the pointer.
-            let listener = selectionViews.first(where: \.hasSelection)
-                ?? selectionViews.first { NSMouseInRect(NSEvent.mouseLocation, $0.screen.frame, false) } ?? selectionViews.first
-            listener?.window?.makeKeyAndOrderFront(nil)
+            selectionViews.first(where: \.hasSelection)?.window?.makeKeyAndOrderFront(nil)
         }
         crosshair.push()
         crosshair.set()
@@ -198,8 +193,7 @@ final class RegionSelectionOverlay {
 
 // MARK: - Overlay Window (prevents AppKit cursor resets)
 
-/// A panel, because it hears the keyboard at once. A window of an accessory app does so only after a click.
-private final class OverlayWindow: NSPanel {
+private final class OverlayWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
@@ -657,6 +651,13 @@ final class SelectionView: NSView {
         default:
             break
         }
+    }
+
+    /// While ⌘ is held, as for the magnifier, Escape comes here and not to `keyDown`.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.keyCode == 53, window?.firstResponder === self else { return super.performKeyEquivalent(with: event) }
+        onCancel()
+        return true
     }
 
     override func keyUp(with event: NSEvent) {
