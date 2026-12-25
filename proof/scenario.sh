@@ -5,7 +5,7 @@
 source proof/lib.sh
 unset -f cut                                                        # the kit's film helper has the name of a command
 defaults write com.apple.dock autohide -bool true; killall Dock     # room for the cards
-ui wallpaper "$PWD/Resources/Onboarding/coast.png"
+wallpaper
 read -r W H _ <<< "$(ui size)"; note "screen: $(ui size)"
 WRONG=0; FILMS=""; GOT=""
 
