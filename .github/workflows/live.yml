@@ -15,15 +15,14 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      # The apps are built again only when their sources change, so a corrected scenario or check starts at once.
+      # The app is built again only when its sources change, so a corrected scenario or check starts at once.
       - id: app
         uses: actions/cache/restore@v4
         with:
           path: |
-            apps
             dd/Build/Products/Debug
             dd/Build/Intermediates.noindex/BetterShot.build/Debug/BetterShot.build/Objects-normal
-          key: apps-${{ hashFiles('Sources/**', 'Resources/**', 'project.yml', 'version.json', 'proof/before.swift', 'proof/build.sh') }}
+          key: apps-${{ hashFiles('Sources/**', 'Resources/**', 'project.yml', 'version.json', 'proof/build.sh') }}
       - name: Install XcodeGen
         if: steps.app.outputs.cache-hit != 'true'
         run: |
@@ -37,7 +36,6 @@ jobs:
         if: steps.app.outputs.cache-hit != 'true'
         with:
           path: |
-            apps
             dd/Build/Products/Debug
             dd/Build/Intermediates.noindex/BetterShot.build/Debug/BetterShot.build/Objects-normal
           key: ${{ steps.app.outputs.cache-primary-key }}

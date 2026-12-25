@@ -1,6 +1,6 @@
 // Drives the real app on a test Mac. Points, origin at the top left of the main display.
 //   ui size                                   width height menu-bar-height scale
-//   ui key <code> [cmd,shift,opt,ctrl]        one key press (53 Escape, 36 Return, 49 Space, 123-126 arrows)
+//   ui key <code> [cmd,shift,opt,ctrl] [ms]   one key press; the modifiers stay down for ms longer (53 Escape, 36 Return, 49 Space, 123-126 arrows)
 //   ui modifiers                              the modifier keys that are down now: none, or a number
 //   ui type <text>
 //   ui hold <code|cmd|shift|opt|ctrl> <ms>    holds one key down; run it in the background while you drag
@@ -12,6 +12,7 @@
 //   ui gone <owner> <min w> <min h> [ms]      waits until no window of that size is left
 //   ui answers <app name>                     fails when the app has not answered for 3 s, which means that it is stuck
 //   ui ax tree <app name> [depth]             accessibility tree with roles, names, frames
+//   ui ax place <app name> <role>             x y width height of the first element with that role
 //   ui ax press <app name> <name>             presses the first element with that title, description, or help text
 //   ui ax center <app name> <name>            x y of that element, for click, drag, or move
 import AppKit
@@ -129,6 +130,7 @@ case "front":
 case "key":
     holding(flags(3)) {
         for down in [true, false] { post(CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(Int(args[2])!), keyDown: down), flags(3)) }
+        if args.count > 4 { usleep(useconds_t(Int(args[4])! * 1_000)) }
     }
 case "type":
     for character in args[2] {
@@ -203,6 +205,14 @@ case "ax":
             children(element).forEach { walk($0, depth + 1) }
         }
         walk(app, 0)
+    case "place":
+        var queue = [app]
+        while !queue.isEmpty {
+            let element = queue.removeFirst(), box = frame(element)
+            if attribute(element, kAXRoleAttribute) as? String == args[4] { print(Int(box.minX), Int(box.minY), Int(box.width), Int(box.height)); exit(0) }
+            queue.append(contentsOf: children(element))
+        }
+        exit(4)
     case "press", "center":
         guard let element = find(args[4], in: app) else { print("not found: \(args[4])"); exit(4) }
         if args[2] == "center" { print(Int(frame(element).midX), Int(frame(element).midY)); break }

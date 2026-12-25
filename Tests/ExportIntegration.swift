@@ -51,6 +51,11 @@ struct ExportIntegration {
             return
         }
         if ProcessInfo.processInfo.environment["BETTERSHOT_CHECK_SELECTOR"] == "1" { return try await checkLiveSelector() }
+        if ProcessInfo.processInfo.environment["BETTERSHOT_CHECK_SELECTOR"] == "offline" {
+            let dot = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
+            return try await checkSelector(image: dot, source: URL(fileURLWithPath: "/"), directory: URL(fileURLWithPath: "/"))
+        }
         let succeeded = try ScreenCapture.validateCommandResult(status: 0, diagnostic: "")
         let cancelled = try ScreenCapture.validateCommandResult(status: 1, diagnostic: "\n")
         precondition(succeeded && !cancelled)
