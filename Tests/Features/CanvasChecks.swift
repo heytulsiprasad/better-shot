@@ -63,6 +63,15 @@ private func settle(_ model: AnnotationEditorModel) async {
     await model.imageChange?.value
 }
 
+/// Looks every few milliseconds, for some seconds at most.
+@MainActor
+private func waitUntil(_ isTrue: () -> Bool) async {
+    for _ in 0..<1000 {
+        if isTrue() { return }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+}
+
 /// Where a shape lies and how large it is, to a thousandth of a pixel.
 @MainActor
 private func frame(of shape: AnnoShape) -> [Double] {
@@ -787,7 +796,7 @@ private func checkPixels(capture: URL, picture: AnnoPicture, folder: URL) async 
         model.beginCropping()
         model.cropFill = fill
         model.updateCrop(handle: handle, toNormalized: point)
-        for _ in 0..<500 where waitsForColor && model.cropFillColor == nil { try await Task.sleep(for: .milliseconds(10)) }
+        if waitsForColor { await waitUntil { model.cropFillColor != nil } }
         expect((model.cropFillColor != nil) == (waitsForColor || fill == .color(.black)))
         model.applyCrop()
         await settle(model)
@@ -1132,7 +1141,7 @@ private func checkLongCapture(folder: URL) async throws {
     model.beginCropping()
     try await measure("the colour at its edges") {
         model.updateCrop(handle: .right, toNormalized: CGPoint(x: 1.1, y: 0.5))
-        for _ in 0..<2000 where model.cropFillColor == nil { try? await Task.sleep(for: .milliseconds(5)) }
+        await waitUntil { model.cropFillColor != nil }
     }
     expect(model.cropFillColor != nil)
     try await measure("expanding 1500 x 20000") {
@@ -1239,7 +1248,7 @@ private func snapshotCanvas(capture: URL, picture: AnnoPicture, folder: URL) asy
         seeThrough.combine(photo, on: .right, keepingSize: true)
         await settle(seeThrough)
         // The canvas looks for transparent parts in the background.
-        for _ in 0..<100 where !seeThrough.hasTransparency { try await Task.sleep(for: .milliseconds(50)) }
+        await waitUntil { seeThrough.hasTransparency }
         expect(seeThrough.hasTransparency, "Transparent parts show the checkerboard")
         try snapshot(AnnotationEditorWindow(url: .constant(nil), model: seeThrough),
                      scheme: scheme, width: 1280, to: snapshotURL("canvas-transparent-\(name)"))
