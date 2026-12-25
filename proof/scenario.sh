@@ -31,13 +31,13 @@ spot() {
 }
 press() {
   local at; at=$(spot "$@")
-  [ -n "$at" ] || { note "NOT FOUND: $2 “$3”"; ui ax tree "$1" 60 > "$OUT/missing-$2-${3//[^A-Za-z0-9]/-}.txt"; return 1; }
+  [ -n "$at" ] || { WRONG=$((WRONG + 1)); note "NOT FOUND: $2 “$3”"; ui ax tree "$1" 60 > "$OUT/missing-$2-${3//[^A-Za-z0-9]/-}.txt"; return 1; }
   ui click $at
 }
 # A picture of a window with a little of its surroundings: around <name> <min w> <min h> [margin]
 around() {
   local x y w h m="${4:-40}"; read -r x y w h < <(frame BetterShot "$2" "$3")
-  [ -n "${x:-}" ] || { note "NO WINDOW for $1"; shot "$1"; return; }
+  [ -n "${x:-}" ] || { WRONG=$((WRONG + 1)); note "NO WINDOW for $1"; shot "$1"; return; }
   x=$((x - m)); y=$((y - m)); w=$((w + 2 * m)); h=$((h + 2 * m))
   [ $x -lt 0 ] && { w=$((w + x)); x=0; }; [ $y -lt 0 ] && { h=$((h + y)); y=0; }
   shotrect "$1" $x $y $w $h
@@ -113,7 +113,7 @@ if [ -n "$at" ]; then
 fi
 [ -n "$at" ] || { note "Finder does not answer, so macOS opens the file with BetterShot"; open -a "$APP" "$FILES/Guide.png"; }
 note "editor after $(ui wait BetterShot 700 500 15000) ms"; check "Open With opens one editor and nothing else" open_windows 1; shot 02-opened-from-finder
-press BetterShot AXButton Share $(frame BetterShot 700 500); sleep 1
+press BetterShot AXButton '["Share",' $(frame BetterShot 700 500); sleep 1                # not “Share with Apps”
 press BetterShot AXCheckBox "Protect with a password"; sleep 0.8; around 02-share-password 280 250
 press BetterShot AXPopUpButton "Link stops working after"; sleep 0.8; shot 02-share-end-date-menu
 press BetterShot AXMenuItem "7 days"; sleep 0.8; around 02-share-end-date 280 250
