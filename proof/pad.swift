@@ -34,6 +34,7 @@ final class Pad: NSObject, NSApplicationDelegate, NSTextViewDelegate {
         let content = window.contentView!, lower = args.count > 6 ? 90.0 : 0
         text.frame = NSRect(x: 0, y: lower, width: content.bounds.width, height: content.bounds.height - lower)
         text.autoresizingMask = [.width, .height]
+        text.isVerticallyResizable = false   // else it shrinks to one line, and clicks and drops miss it
         text.font = .systemFont(ofSize: 18)
         text.delegate = self
         content.addSubview(text)
