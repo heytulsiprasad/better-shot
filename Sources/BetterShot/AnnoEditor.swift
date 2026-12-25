@@ -290,6 +290,12 @@ final class AnnoEditor {
             if geometry.hitTestPoint(localPoint, margin: margin, hitInside: shape.isFilled) {
                 return shape
             }
+            // The geometry of an arrow is its line, but a head or a tapered body is wider than that.
+            if shape.isArrow, document.renderElements(shape.id).contains(where: {
+                $0.fill != nil && $0.cgPath?.contains(localPoint.cgPoint) == true
+            }) {
+                return shape
+            }
         }
         return nil
     }

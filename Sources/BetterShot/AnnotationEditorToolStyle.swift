@@ -141,7 +141,7 @@ extension AnnotationEditorModel {
     }
 
     func setCounterUsesLetters(_ usesLetters: Bool) {
-        engine.counterSeries = []
+        if usesLetters != toolOptions.counterUsesLetters { engine.counterSeries = [] }
         setCounterOption(\.counterUsesLetters, to: usesLetters) { $0.usesLetters = usesLetters ? true : nil }
     }
 

@@ -21,7 +21,7 @@ struct AnnotationToolInspector: View {
                         if model.isRedactionStyleAvailable { strength }
                         switch tool {
                         case .highlighter: highlighterControls
-                        case .line, .arrow: arrowControls(isTapered: options.arrow.isTapered)
+                        case .line, .arrow: arrowControls(isTapered: tool == .arrow && options.arrow.isTapered)
                         case .text: textControls
                         case .numberedCircle: counterControls(options)
                         case .blur: blurControls(isSecure: options.isBlurSecure)
@@ -70,7 +70,7 @@ struct AnnotationToolInspector: View {
 
     @ViewBuilder
     private var highlighterControls: some View {
-        slider("Width", \.markerWidth, range: 4...48, format: .pixels) { model.setMarkerWidth($0) }
+        slider("Width", \.markerWidth, range: 4...48, format: .integer) { model.setMarkerWidth($0) }
         caption("On text, a stroke marks the line from word to word. Hold ⌘ to draw freehand, or ⇧ for a straight line.")
     }
 
