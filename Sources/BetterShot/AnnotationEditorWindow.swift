@@ -168,7 +168,7 @@ struct AnnotationEditorWindow: View {
             guard model.previewImage != nil, !isCopying, !isExporting else { return true }
             copyToClipboard()
         case .imageCopyObjects:
-            guard model.selectionCount > 0 else { return performShortcut(.imageCopy) }
+            guard model.showsSelection else { return performShortcut(.imageCopy) }
             model.copySelection()
         case .imageCut: model.cutSelection()
         case .imagePaste: model.paste()
@@ -307,7 +307,7 @@ struct AnnotationEditorWindow: View {
                 commandButton("Bring to Front", .imageBringToFront)
                 commandButton("Send to Back", .imageSendToBack)
             }
-            .disabled(model.selectionCount == 0)
+            .disabled(!model.showsSelection)
             Divider()
             commandButton("Resize Image…", .imageResize)
             Divider()

@@ -137,6 +137,8 @@ final class AnnotationEditorModel {
         switch engine.interaction {
         case .pressing, .translating, .resizing, .rotating, .draggingArrowHandle: true
         default: false
+    /// Whether the canvas shows a selection. A drawn object is selected too, but its tool stays on.
+    var showsSelection: Bool { selectedTool == .select && selectionCount > 0 }
         }
     }
 
