@@ -34,6 +34,7 @@ func checkRecordingFeatures(image: CGImage, source: URL, directory: URL) async t
         ("a still screen, a pause, and the end of a recording", checkStillScreen),
         ("pictures that come faster than the encoder", checkBusyEncoder),
         ("a camera film with pauses, and one on a full disk", checkCameraFilm),
+        ("a recording of a still screen on a full disk", checkFullDisk),
         ("clicks and keys around a pause", checkPauseTimes),
         ("microphone meter and mute warning", checkMicrophoneMeter),
         ("GIF pictures, length, edits, updates, and exports", checkGIF),
@@ -680,13 +681,8 @@ private func checkCameraFilm(_ fixture: RecordingFixture) async throws {
            "Three pauses of 2 s leave parts of 1 s, got \(length) s with \(grays)")
     expect(result.firstFrameUptime == 4_998, "The pause before the first frame is no delay, got \(result.firstFrameUptime)")
 
-    var limit = rlimit()
-    getrlimit(RLIMIT_FSIZE, &limit)
-    var full = limit
-    full.rlim_cur = 4_000_000
-    signal(SIGXFSZ, SIG_IGN)
-    setrlimit(RLIMIT_FSIZE, &full)
-    defer { setrlimit(RLIMIT_FSIZE, &limit) }
+    let makeRoom = limitFiles(to: 4_000_000)
+    defer { makeRoom() }
     let noise = CIFilter(name: "CIRandomGenerator")!.outputImage!, context = CIContext()
     try writer.setup(outputURL: movie, width: 640, height: 360)
     for picture in 0..<240 {
@@ -697,6 +693,37 @@ private func checkCameraFilm(_ fixture: RecordingFixture) async throws {
     }
     let rest = await writer.finish(), seconds = try await AVURLAsset(url: movie).load(.duration).seconds
     expect(rest != nil && seconds > 1 && seconds < 7, "What was written before the disk was full stays, got \(String(describing: rest)) and \(seconds) s")
+}
+
+/// No file of this process can grow beyond this, as on a full disk, until somebody makes room.
+private func limitFiles(to bytes: rlim_t) -> () -> Void {
+    var limit = rlimit()
+    getrlimit(RLIMIT_FSIZE, &limit)
+    var full = limit
+    full.rlim_cur = bytes
+    signal(SIGXFSZ, SIG_IGN)
+    setrlimit(RLIMIT_FSIZE, &full)
+    return { setrlimit(RLIMIT_FSIZE, &limit) }
+}
+
+/// A screen that stays the same gives one picture and then none. When the disk becomes full later, the sound up to there stays.
+@MainActor
+private func checkFullDisk(_ fixture: RecordingFixture) async throws {
+    let movie = fixture.folder.appendingPathComponent("full.mov"), writer = ScreenRecordingWriter()
+    try writer.setupWriter(outputURL: movie, videoWidth: 640, videoHeight: 360, includesSystemAudio: true, includesMicrophone: true)
+    func time(_ seconds: Double) -> CMTime { CMTime(seconds: 5_000 + seconds, preferredTimescale: 48_000) }
+    let makeRoom = limitFiles(to: 250_000)
+    defer { makeRoom() }
+    writer.writeVideoSample(try frame(makeBuffer(640, 360, gray: 0.5), at: time(0)))
+    for packet in 0..<1_500 {
+        for kind in [ScreenRecordingAudioKind.system, .microphone] {
+            writer.writeAudioSample(sample(.pcmFormatFloat32, 0.4, at: time(Double(packet) / 100)), kind: kind)
+        }
+        try await Task.sleep(for: .milliseconds(3))
+    }
+    let result = await writer.finishWriting(at: time(15)), length = try await AVURLAsset(url: movie).load(.duration).seconds
+    expect(result.error != nil && result.fileIsUsable && length > 2 && length < 14 && result.duration == length,
+           "What was written before the disk was full stays, got \(result) and \(length) s")
 }
 
 /// The film leaves pauses out, so clicks and keys after them move forward. It knows no time before its first picture.

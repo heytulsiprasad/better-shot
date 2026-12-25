@@ -1061,7 +1061,7 @@ nonisolated struct ScreenRecordingWriterResult: Sendable {
     /// Host-clock seconds of the first written video frame.
     let sessionStartUptime: TimeInterval?
     /// Duration of the written movie in seconds (pause time excluded).
-    let duration: TimeInterval
+    var duration: TimeInterval
 
     /// Whether there is a playable file worth keeping. Thanks to movie
     /// fragments, a writer that failed mid-recording still leaves usable
@@ -1221,7 +1221,7 @@ nonisolated final class ScreenRecordingWriter: @unchecked Sendable {
                 let sampleBuffer = sendableSampleBuffer.sampleBuffer
                 guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
                     // Nothing changed on the screen, so there is time for a picture that the encoder refused.
-                    if self.isPictureWaiting, self.pausedAt == nil { self.appendLastPicture(at: Self.now) }
+                    self.repeatLastPicture(at: Self.now)
                     return
                 }
                 let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
@@ -1253,6 +1253,14 @@ nonisolated final class ScreenRecordingWriter: @unchecked Sendable {
         }
     }
 
+    /// A part of the movie is complete only when the picture after it comes. So a still screen gives its picture again
+    /// each second. Without it, a crash or a full disk takes everything since the last change, with all the sound.
+    private func repeatLastPicture(at time: CMTime) {
+        guard pausedAt == nil, let latestAdjustedTime else { return }
+        let isOld = adjustedTime(time) - latestAdjustedTime > CMTime(value: 1, timescale: 1)
+        if isPictureWaiting || isOld { appendLastPicture(at: time) }
+    }
+
     func writeAudioSample(_ sampleBuffer: CMSampleBuffer, kind: ScreenRecordingAudioKind) {
         let sendableSampleBuffer = SendableSampleBuffer(sampleBuffer)
         writingQueue.sync { [weak self, sendableSampleBuffer] in
@@ -1280,6 +1288,7 @@ nonisolated final class ScreenRecordingWriter: @unchecked Sendable {
                       let retimed = Self.retime(sampleBuffer, to: adjustedPTS) else {
                     return
                 }
+                self.repeatLastPicture(at: time)
                 if !input.append(retimed) {
                     _ = self.checkWriterHealth()
                 }
@@ -1305,6 +1314,15 @@ nonisolated final class ScreenRecordingWriter: @unchecked Sendable {
     }
 
     func finishWriting(at end: CMTime) async -> ScreenRecordingWriterResult {
+        var result = await close(at: end)
+        // After a failure, such as a full disk, only the file knows how much of the recording it has.
+        if result.error != nil, let url = result.url {
+            result.duration = (try? await AVURLAsset(url: url).load(.duration).seconds) ?? 0
+        }
+        return result
+    }
+
+    private func close(at end: CMTime) async -> ScreenRecordingWriterResult {
         await withCheckedContinuation { continuation in
             writingQueue.async { [weak self] in
                 guard let self, let assetWriter else {
