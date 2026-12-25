@@ -50,7 +50,7 @@ The features of CleanShot X that BetterShot did not have. This version belongs t
 - With a mouse connected, the side panel of the image editor shows its whole width. A scroll bar cut off its right edge.
 - An arrow that is attached to an object ends in the same place in the saved picture as in the editor.
 - A `bettershot://` link or a file from Finder no longer opens an empty image editor beside the window it asks for.
-- Scrolling Capture joins pages whose header or first row stays in place, also when the page shines through that header, pages with a film, a banner, or photos that load late, sheets and lists whose rows look alike, and pages with much blank space. When a page has moved too far, it asks you to scroll back a little. Auto Scroll goes back by itself, and it tells you when it cannot find its place. Before, the parts were joined in a wrong place.
+- Scrolling Capture joins pages whose header or first row stays in place, also when the page shines through that header, pages with a bar that floats over the text, a film, a banner, or photos that load late, sheets and lists whose rows look alike, and pages with much blank space. When a page has moved too far, it asks you to scroll back a little. Auto Scroll goes back by itself, and it tells you when it cannot find its place. Before, the parts were joined in a wrong place.
 - `Escape` closes the region selector while the keys of its shortcut are still down.
 
 ## [0.5.9] - 2026-10-11

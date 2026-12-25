@@ -639,6 +639,16 @@ private func checkScrollDirections(page: CGImage) async throws {
     let clear = await capture([view(page, at: 0) { _ in }] + [150, 330, 500, 500].map { view(page, at: $0, header) })
     expect(clear.map(rgba) == rgba(ScrollCaptureController.turned(page.cropping(to: CGRect(x: 0, y: 0, width: 1140, height: 400))!)!),
         "A header that the page shines through must not be in the result")
+    // This one is narrower than the page. In the last look before Stop, it lies over rows that the result has already.
+    func floating(_ context: CGContext) {
+        context.setFillColor(CGColor(gray: 1, alpha: 0.8))
+        context.fill(CGRect(x: 12, y: 120, width: 48, height: 160))
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        for letter in 0..<8 { context.fill(CGRect(x: 28, y: 132 + letter * 17, width: 14, height: 9)) }
+    }
+    let open = await capture([view(page, at: 0) { _ in }] + [150, 330, 500, 500].map { view(page, at: $0, floating) })
+    expect(open.map(rgba) == rgba(ScrollCaptureController.turned(page.cropping(to: CGRect(x: 0, y: 0, width: 1140, height: 400))!)!),
+        "A bar that floats over the page must not be in the result")
     func photo(_ context: CGContext) { context.draw(part(0, 100), in: CGRect(x: 10, y: 40, width: 100, height: 300)) }
     let late = await capture([view(headlines, at: 100) { _ in }, view(headlines, at: 220) { _ in }, view(headlines, at: 220, photo)])
     let first = view(headlines, at: 100) { _ in }, last = view(headlines, at: 220, photo)

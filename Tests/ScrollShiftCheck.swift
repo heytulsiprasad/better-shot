@@ -10,7 +10,7 @@ enum ScrollShiftCheck {
             let moved = sheet(at: way, isLit: isLit)
             let (right, back) = (shift(from: start, to: moved), shift(from: moved, to: start))
             precondition(right == way && back == -way, "Expected \(way) and got \(String(describing: right)), \(String(describing: back))")
-            let pinned = ScrollFrameAnalyzer.headerRows(current: moved, previous: start, shift: way)
+            let pinned = headerRows(from: start, to: moved, way)
             precondition(pinned == (90, 90), "The first 90 rows are pinned, got \(pinned)")
         }
         precondition(shift(from: start, to: start) == 0)
@@ -101,9 +101,9 @@ enum ScrollShiftCheck {
             frame { x, y in hasHeader && x < 60 ? (cell(x + place, y) + 4 * (noise(x / 4, y / 4) % 5 == 0 ? 60 : 220)) / 5 : cell(x + place, y) }
         }
         for way in [40, 100, 200] {
-            let rows = ScrollFrameAnalyzer.headerRows(current: under(300 + way), previous: under(300), shift: way)
+            let rows = headerRows(from: under(300), to: under(300 + way), way)
             precondition((55...60).contains(rows.header) && rows.kept == rows.header, "The header has 60 rows, got \(rows) after \(way)")
-            precondition(ScrollFrameAnalyzer.headerRows(current: under(300 + way, hasHeader: false), previous: under(300, hasHeader: false), shift: way) == (0, 0))
+            precondition(headerRows(from: under(300, hasHeader: false), to: under(300 + way, hasHeader: false), way) == (0, 0))
         }
         // This one blurs what is below it, and it ends with a thin line.
         func glass(_ place: Int) -> CGImage {
@@ -116,8 +116,23 @@ enum ScrollShiftCheck {
             }
         }
         for way in [40, 120, 200] {
-            let rows = ScrollFrameAnalyzer.headerRows(current: glass(300 + way), previous: glass(300), shift: way)
+            let rows = headerRows(from: glass(300), to: glass(300 + way), way)
             precondition(rows == (57, 57), "The header has 57 rows, got \(rows) after \(way)")
+        }
+        // This one floats over the middle of the page. A step can be shorter than the bar is high, and in lines of text far apart
+        // the page above the bar shows more than what lies below it.
+        func floating(_ place: Int, hasLines: Bool) -> CGImage {
+            frame { x, y in
+                let x0 = x + place, page = !hasLines ? cell(x0, y) : x0 % 60 < 12 && noise(x0 / 60, y / 6) % 2 == 0 ? 30 : 250
+                guard (16..<72).contains(x), (80..<240).contains(y) else { return page }
+                return (40..<56).contains(x) && noise(x / 4, y / 4) % 3 == 0 ? 40 : (page + 4 * 250) / 5
+            }
+        }
+        for (way, hasLines) in [(50, false), (100, false), (200, false), (100, true), (200, true)] {
+            let (start, moved) = (floating(300, hasLines: hasLines), floating(300 + way, hasLines: hasLines))
+            let rows = ScrollFrameAnalyzer.headerRows(current: moved, previous: start, shift: way)
+            precondition((56...72).contains(rows.kept) && (68...80).contains(rows.bar.lowerBound) && (240...252).contains(rows.bar.upperBound),
+                         "The bar ends at row 72 and has the columns from 80 to 240, got \(rows) after \(way)")
         }
         // Beside a pinned side bar, a photo loads. The bar is no header, or the gray box would come back with the next strip.
         func besideBar(_ place: Int, isLoaded: Bool) -> CGImage {
@@ -128,15 +143,20 @@ enum ScrollShiftCheck {
             }
         }
         for way in [40, 60, 100] {
-            let rows = ScrollFrameAnalyzer.headerRows(current: besideBar(200 + way, isLoaded: true), previous: besideBar(200, isLoaded: false), shift: way)
+            let rows = headerRows(from: besideBar(200, isLoaded: false), to: besideBar(200 + way, isLoaded: true), way)
             precondition(rows.header == 0 && rows.kept <= 130 - way, "A side bar is no header, got \(rows) after \(way)")
         }
         // The row under the pointer has a tint. It must not stay when the page moves on.
         for way in [40, 80, 160] {
-            let rows = ScrollFrameAnalyzer.headerRows(current: table(at: 400 + way, pointer: 240), previous: table(at: 400, pointer: 240), shift: way)
+            let rows = headerRows(from: table(at: 400, pointer: 240), to: table(at: 400 + way, pointer: 240), way)
             precondition(rows == (0, 0), "A lit row is no header, got \(rows) after \(way)")
         }
-        print("PASS sideways shifts and pinned columns under a scroll bar, a lit cell, equal columns, a thin row, a film, a banner, late photos, blank space, equal rows, headers that the page shines through, a side bar, and a lit row")
+        print("PASS sideways shifts and pinned columns under a scroll bar, a lit cell, equal columns, a thin row, a film, a banner, late photos, blank space, equal rows, headers that the page shines through, a floating bar, a side bar, and a lit row")
+    }
+
+    static func headerRows(from previous: CGImage, to current: CGImage, _ way: Int) -> (header: Int, kept: Int) {
+        let rows = ScrollFrameAnalyzer.headerRows(current: current, previous: previous, shift: way)
+        return (rows.header, rows.kept)
     }
 
     static func shift(from previous: CGImage, to current: CGImage, way: Int = 0) -> Int? {

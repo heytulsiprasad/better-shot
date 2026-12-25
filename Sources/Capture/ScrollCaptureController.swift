@@ -46,6 +46,8 @@ final class ScrollCaptureController {
     private let captureQueue = DispatchQueue(label: "bettershot.scrollcapture", qos: .userInitiated)
 
     private var shotA: CGImage?
+    /// The frame of the last strip. The first one is the whole picture.
+    private var joined: CGImage?
     /// How far a hand, or Auto Scroll, has gone to the right and down since `shotA`.
     private var way = CGSize.zero
     /// The rows of a pinned header in the last strip, and the page that the top of this strip has covered.
@@ -73,7 +75,8 @@ final class ScrollCaptureController {
     /// The hand goes sideways, and no strip has given the capture its direction yet.
     private var isHandSideways: Bool { stripCount == 1 && !isTurned && scrolled.width > scrolled.height }
 
-    private enum Step { case appended, unchanged, tooSmall, unmatched, lost }
+    /// `above`: the page has gone back, and it is so many rows above the last strip.
+    private enum Step: Equatable { case appended, unchanged, tooSmall, above(Int), unmatched, lost }
 
     private typealias WindowListCreateImage = @convention(c) (
         CGRect, CGWindowListOption, CGWindowID, CGWindowImageOption) -> Unmanaged<CGImage>?
@@ -220,7 +223,8 @@ final class ScrollCaptureController {
         }
         guard let shift = sideways else { return .lost }
         guard shift != 0 else { return .unchanged }
-        guard shift > 0, let canvas = stitchedImage else { return .unmatched }
+        guard shift > 0 else { return .above(-shift) }
+        guard let canvas = stitchedImage else { return .unmatched }
         guard final || shift >= frame.width / 10 else { return .tooSmall }
         let turned = await onCaptureQueue { (previous: Self.turned(previous), canvas: Self.turned(canvas)) }
         guard let turnedPrevious = turned.previous, let turnedCanvas = turned.canvas else { return .unmatched }
@@ -252,7 +256,7 @@ final class ScrollCaptureController {
         }
         guard isActive, !isCancelled, !Task.isCancelled else { return .unmatched }
         guard let offset else { return .lost }
-        guard offset >= 0 else { return .unmatched }
+        guard offset >= 0 else { return .above(-offset) }
         guard offset > 0 || final else {
             compareNext(with: frame, after: way)
             return .unchanged
@@ -260,19 +264,28 @@ final class ScrollCaptureController {
         guard final || offset >= frame.height / 10 else { return .tooSmall }
 
         guard let existing = stitchedImage else { return .unmatched }
-        let (findsHeaders, lastHeader, covered) = (frozenDetectionEnabled, headerHeight, self.covered)
+        let (findsHeaders, lastHeader, covered, joined) = (frozenDetectionEnabled, headerHeight, self.covered, self.joined ?? existing)
         let strip = await onCaptureQueue { () -> (page: CGImage?, header: Int, covered: CGImage?) in
-            let (header, kept) = offset == 0 || !findsHeaders ? (lastHeader, lastHeader)
+            if offset == 0 {
+                // Only what has changed since the last strip is new. A bar that floats over the page was there before.
+                let changed = ScrollFrameAnalyzer.firstChange(current: frame, previous: joined, rightMarginPx: excludedRight)
+                return (Self.mergedImage(existing: existing, currentFrame: frame, offsetPx: 0, headerHeight: max(lastHeader, changed)), lastHeader, nil)
+            }
+            let (header, kept, bar) = !findsHeaders ? (0, 0, 0..<0)
                 : ScrollFrameAnalyzer.headerRows(current: frame, previous: previous, shift: offset, rightMarginPx: excludedRight)
             // The strip before has this header too, and it can be new there. Then the page comes back.
-            let uncovered = covered?.cropping(to: CGRect(x: 0, y: 0, width: frame.width, height: header))
+            let uncovered = [CGRect(x: 0, y: 0, width: frame.width, height: header),
+                             CGRect(x: bar.lowerBound, y: header, width: bar.count, height: kept - header)]
+                .compactMap { part in covered?.cropping(to: part).map { ($0, part.origin) } }
             let top = existing.height + offset - frame.height
             return (Self.mergedImage(existing: existing, currentFrame: frame, offsetPx: offset, headerHeight: kept, uncovered: uncovered), header,
-                    Self.picture(rows: min(frame.height / 5, frame.height - offset), of: [(existing, -top), (uncovered, -offset)]))
+                    Self.picture(rows: min(frame.height / 5, frame.height - offset), of: [(existing, CGPoint(x: 0, y: -top))]
+                                 + uncovered.map { ($0, CGPoint(x: $1.x, y: $1.y - CGFloat(offset))) }))
         }
         guard isActive, !isCancelled, !Task.isCancelled, let merged = strip.page else { return .unmatched }
 
         stitchedImage = merged
+        self.joined = frame
         headerHeight = strip.header
         self.covered = strip.covered
         compareNext(with: frame, after: way)
@@ -313,27 +326,28 @@ final class ScrollCaptureController {
     /// Appends `offsetPx` rows and redraws everything below the pinned header from the newer frame, so content that faded or loaded in late is kept settled.
     /// `uncovered` goes to the top of the strip before.
     nonisolated static func mergedImage(existing: CGImage, currentFrame: CGImage, offsetPx: Int, headerHeight: Int = 0,
-                                        uncovered: CGImage? = nil) -> CGImage? {
+                                        uncovered: [(image: CGImage, place: CGPoint)] = []) -> CGImage? {
         // A header that was taken too high must leave no gap after a longer step.
         let header = max(0, min(headerHeight, currentFrame.height - offsetPx))
         guard existing.width == currentFrame.width, offsetPx >= 0, header < currentFrame.height,
               currentFrame.height <= existing.height + offsetPx,
               let body = currentFrame.cropping(to: CGRect(x: 0, y: header, width: currentFrame.width,
                                                           height: currentFrame.height - header)) else { return nil }
-        let top = existing.height - currentFrame.height
-        return picture(rows: existing.height + offsetPx, of: [(existing, 0), (uncovered, top), (body, top + offsetPx + header)])
+        let top = CGFloat(existing.height - currentFrame.height)
+        return picture(rows: existing.height + offsetPx, of: [(existing, .zero)] + uncovered.map { ($0, CGPoint(x: $1.x, y: $1.y + top)) }
+                       + [(body, CGPoint(x: 0, y: top + CGFloat(offsetPx + header)))])
     }
 
-    /// Draws parts of a page over each other. `top` is the row where a part starts, and it can be outside of the picture.
-    nonisolated private static func picture(rows: Int, of parts: [(image: CGImage?, top: Int)]) -> CGImage? {
+    /// Draws parts of a page over each other. The place of a part is its upper left corner, and it can be outside of the picture.
+    nonisolated private static func picture(rows: Int, of parts: [(image: CGImage, place: CGPoint)]) -> CGImage? {
         guard let first = parts.first?.image else { return nil }
         let colorSpace = first.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
         let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         guard let context = CGContext(data: nil, width: first.width, height: rows,
                                       bitsPerComponent: 8, bytesPerRow: first.width * 4,
                                       space: colorSpace, bitmapInfo: bitmapInfo) else { return nil }
-        for case let (image?, top) in parts {
-            context.draw(image, in: CGRect(x: 0, y: rows - top - image.height, width: image.width, height: image.height))
+        for (image, place) in parts {
+            context.draw(image, in: CGRect(x: place.x, y: CGFloat(rows - image.height) - place.y, width: CGFloat(image.width), height: CGFloat(image.height)))
         }
         return context.makeImage()
     }
@@ -378,6 +392,8 @@ final class ScrollCaptureController {
         var isFirst = true
         // After a lost step, it goes back this way and looks again. By then, photos may have loaded.
         var back: Int32 = 0
+        // How often the page has ended since the last strip.
+        var ends = 0
         var goesSideways = false
         while isActive && autoScrollActive && !Task.isCancelled {
             if isCapturing {
@@ -413,11 +429,15 @@ final class ScrollCaptureController {
                 goesSideways = step == .tooSmall && isHandSideways
                 isFirst = false
                 back = 0
+                ends = 0
             } else if back > 0 {
-                if step == .unmatched {
-                    // It went back further than it had gone on, so this is the end of the page. A film or the scroll bar hid that.
+                if case .above(let rows) = step {
+                    // It went back further than it had gone on, so the page ended there. A film or the scroll bar hid that.
+                    // More of the page may load, or a shorter step may join its last rows.
                     scroll(by: back, sideways: sideways, at: point)
-                    return stopSession()
+                    ends += 1
+                    if ends == 3 { return Int(CGFloat(back) * backingScale) - rows > 2 ? loseAutoScroll() : stopSession() }
+                    failures = 0
                 }
                 back = 0
             } else {
@@ -429,15 +449,17 @@ final class ScrollCaptureController {
                     share = max(0.25, share / 2)
                 }
                 if failures >= maxMatchNotFound {
-                    guard step == .lost else { return stopSession() }
-                    // This is not the end of the page. A hand can go on from here.
-                    stopAutoScroll()
-                    onStatusMessage?("Auto Scroll lost its place. Scroll on by hand.")
-                    return
+                    return step == .lost ? loseAutoScroll() : stopSession()
                 }
             }
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
+    }
+
+    /// More of the page is there. A hand can go on from here.
+    private func loseAutoScroll() {
+        stopAutoScroll()
+        onStatusMessage?("Auto Scroll lost its place. Scroll on by hand.")
     }
 
     private func scroll(by step: Int32, sideways: Bool, at point: CGPoint) {

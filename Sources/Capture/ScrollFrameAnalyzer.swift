@@ -350,19 +350,30 @@ nonisolated enum ScrollFrameAnalyzer {
         }
     }
 
+    /// The first row in which two frames differ, or their height when they are the same.
+    static func firstChange(current: CGImage, previous: CGImage, rightMarginPx: Int = 0) -> Int {
+        guard current.width == previous.width, current.height == previous.height,
+              let a = frame(for: current), let b = frame(for: previous) else { return 0 }
+        let columns = 0..<max(1, a.width - rightMarginPx)
+        return (0..<a.height).first { row in columns.contains { abs(a.brightness(x: $0, y: row) - b.brightness(x: $0, y: row)) > 8 } } ?? a.height
+    }
+
     /// Rows at the top that stay in place while the page moves up by `shift` rows below them.
     ///
     /// `header` is what covers the page there. The page may shine through it. `kept` can reach further, for example beside a
-    /// pinned side bar: these rows look better in the frame before, where they are nearer to the middle.
+    /// pinned side bar: these rows look better in the frame before, where they are nearer to the middle. There, only the
+    /// columns of `bar` stay in place.
     ///
     /// Where both frames show the same, it does not matter from which one a row comes. So only pixels that differ count:
     /// for a header when the new one stays, and against it when the page itself has changed, such as a photo that has loaded.
-    static func headerRows(current: CGImage, previous: CGImage, shift: Int, rightMarginPx: Int = 0) -> (header: Int, kept: Int) {
+    static func headerRows(current: CGImage, previous: CGImage, shift: Int, rightMarginPx: Int = 0) -> (header: Int, kept: Int, bar: Range<Int>) {
         guard current.width == previous.width, current.height == previous.height, shift < current.height,
-              let a = frame(for: current), let b = frame(for: previous) else { return (0, 0) }
+              let a = frame(for: current), let b = frame(for: previous) else { return (0, 0, 0..<0) }
         var signs = [Int](repeating: 0, count: a.height - shift)
         var page = signs  // What moves in plain sight. Nothing covers it.
+        var bands = [[Int]](repeating: signs, count: 64)
         for x in stride(from: 0, to: max(1, a.width - rightMarginPx), by: max(1, a.width / 512)) {   // The foot of one letter counts too.
+            let band = x * 64 / a.width
             let (new, old) = (a.column(x), b.column(x))
             for row in signs.indices {
                 let moves = abs(new[row] - old[row + shift])
@@ -373,27 +384,38 @@ nonisolated enum ScrollFrameAnalyzer {
                     continue
                 }
                 let below = abs(new[row + shift] - old[row + shift])
+                let sign: Int
                 if stays <= 8, below <= 8 {
                     // One of the two is blank, and the other one is a header, or a banner of the old frame that covers the page.
-                    signs[row] += moves * moves * (signs.count - 2 * row) / a.height
+                    sign = moves * moves * (signs.count - 2 * row) / a.height
+                } else if row + shift < a.height / 5, 2 * stays >= moves, 2 * below < moves {
+                    continue  // In the old frame, the header covers this part of the page.
                 } else {
                     // Squares, because letters say more than the many pixels of a tint.
-                    signs[row] += 2 * stays < moves && stays < below ? moves * moves : -moves * moves
+                    sign = 2 * stays < moves && stays < below ? moves * moves : -moves * moves
                 }
+                signs[row] += sign
+                bands[band][row] += sign
             }
         }
         // Each of the two ends where the most speaks for it.
         var (header, mostForHeader, forHeader) = (0, 0, 0)
-        var (kept, most, sum, isPageSeen) = (0, 0, 0, false)
+        var (kept, most, sum, seen) = (0, 0, 0, 0)
         for (row, sign) in signs.enumerated() {
             sum += sign
             forHeader += sign - page[row]
             if forHeader > mostForHeader { (header, mostForHeader) = (row + 1, forHeader) }
-            if sum > most { (kept, most, isPageSeen) = (row + 1, sum, false) } else if page[row] > 0 { isPageSeen = true }
-            // What stays further down, below the open page, is no header. It can be a row that lights up under the pointer.
-            if isPageSeen, row - kept >= a.height / 16 { break }
+            // What stays below some of the open page is a bar when it has letters. A row that lights up under the pointer
+            // has only a tint. What stays far below is no header.
+            seen += page[row]
+            if sum > most, row - kept < a.height / 16 || sum - most > seen / 8 { (kept, most, seen) = (row + 1, sum, 0) }
+            if seen > 0, row - kept >= a.height / 8 { break }
         }
-        return (header, kept)
+        header = min(header, kept)
+        let bar = bands.indices.filter { bands[$0][header..<kept].reduce(0, +) > 0 }
+        guard let first = bar.first, let last = bar.last else { return (header, kept, 0..<0) }
+        // It can begin and end within the next band.
+        return (header, kept, max(0, first - 1) * a.width / 64..<min(64, last + 2) * a.width / 64)
     }
 }
 
