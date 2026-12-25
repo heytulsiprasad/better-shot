@@ -926,6 +926,7 @@ struct AnnotationEditorWindow: View {
                 from: resultURL, for: sourceURL, replacing: exportURL)
         }
         model.markSaved(snapshot)
+            model.sourceURL = resultURL
         closeGuard.refreshDocumentEdited()
         return resultURL
     }

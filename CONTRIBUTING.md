@@ -236,8 +236,11 @@ Image-editor Save commits to history and creates or atomically replaces the
 associated export, even for an untouched image. Copy and Share do not update
 that export. Export opens a save panel for a new destination. Print, Pin, Share
 with Apps, and the drag handle use temporary files from `AnnotationRendition`.
-A picture in history is replaced only by a complete copy, and a commit that fails
-is an error beside the action, never a save.
+A commit copies all files of an edit beside their places before it replaces one, and
+a commit that fails is an error beside the action, never a save. The base image is
+always the picture that the annotations were drawn on. An edit that can't be read
+opens as the picture it shows: nobody cleared its annotations, so saving must not
+bring back what they covered.
 
 A recording package's `exportPath` metadata names its save-folder file.
 `RecordingDeliverable.save` replaces that file in its own format while it exists,
