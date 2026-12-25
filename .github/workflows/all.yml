@@ -1,0 +1,56 @@
+name: Live proof of all lanes
+# Builds the merged app once and runs the live scenario of every lane against it. This branch is never merged.
+on:
+  push:
+    branches: ["proof/all"]
+concurrency:
+  group: all-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build the merged app
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    outputs:
+      key: ${{ steps.tree.outputs.key }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "try/merge" }
+      - run: git log -1 --format='%H %s'
+      - id: tree
+        run: echo "key=app-tree-$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - id: app
+        uses: actions/cache@v4
+        with: { path: dd/Build/Products/Debug/BetterShot.app, key: "${{ steps.tree.outputs.key }}" }
+      - name: Install XcodeGen
+        if: steps.app.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.45.4/xcodegen.zip
+          echo "090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP" && echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+      - name: Build
+        if: steps.app.outputs.cache-hit != 'true'
+        run: |
+          make generate
+          xcodebuild -quiet -project BetterShot.xcodeproj -scheme BetterShot -configuration Debug -derivedDataPath dd \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= COMPILER_INDEX_STORE_ENABLE=NO build
+  live:
+    name: ${{ matrix.lane }}
+    needs: build
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [selector, output, card, tools, canvas, recording, automation]
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "proof/live-${{ matrix.lane }}" }
+      - uses: actions/cache/restore@v4
+        with: { path: dd/Build/Products/Debug/BetterShot.app, key: "${{ needs.build.outputs.key }}", fail-on-cache-miss: true }
+      - run: bash proof/scenario.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "live-${{ matrix.lane }}", path: evidence, retention-days: 5 }
