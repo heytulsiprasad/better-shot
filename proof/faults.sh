@@ -59,10 +59,15 @@ print(n)
 PY
 }
 
+recording() {                                                                 # waits until it runs, and not while it is preparing
+  local try; for try in $(seq 1 300); do ui ax tree BetterShot | grep -q 'Stop and save recording, [0-9:]*[1-9] ' && return; sleep 0.2; done; note "NOT RECORDING"
+}
+
 steps() {                                                                     # name, app
   local which=$1 letters windows last picture try; APP="$2"
   fresh; pref bs_overlayDismissDelay -float 16
   hotkey 26 1 768; hotkey 40 0 6144; hotkey 41 15 6144                       # ⌘⇧S scrolling capture, ⌃⌥A record an area, ⌃⌥R stop
+  hotkey 43 2 6144                                                            # ⌃⌥D start over
   launch 5; ui move 500 500; ui key 20 cmd,shift; ui wait BetterShot 100 100 > /dev/null; sleep 2.5; part "$which-new-card" 1440 680 480 400
   row "$which" "A new card while the pointer is elsewhere" "$([ "$(buttons)" = 0 ] && echo "shows the picture" || echo "shows its buttons over the picture")"
 
@@ -80,9 +85,15 @@ steps() {                                                                     # 
   row "$which" "The link bettershot://settings" "opens: ${windows:-nothing}"
   quit
 
+  # Another app is in front, and it has the keyboard.
+  launch 4; pad 600 380 720 400; sleep 1; ui key 124; letters=$(typed); open -a "$APP" "bettershot://capture/fullscreen"; sleep 7; ui type hello; sleep 1; shot "$which-after-link"
+  row "$which" "A link takes a screenshot, then \"hello\" typed in the app" "$(($(typed) - letters)) of 5 letters arrive"; kill "$PAD_PID"; PAD_PID=""; quit
+  launch 4; pad 600 380 720 400; sleep 1; ui key 23 cmd,shift; ui wait BetterShot 500 100 > /dev/null; sleep 0.8; ui ax press BetterShot "Display - record the whole screen" || note "$which: NO BUTTON FOR THE SCREEN"; recording; sleep 1; ui key 124; letters=$(typed); ui type abc; sleep 1; [ $(($(typed) - letters)) = 3 ] || note "$which: LETTERS DID NOT ARRIVE BEFORE THE QUESTION"
+  ui key 2 ctrl,opt; sleep 2; shot "$which-question"; ui key 53; sleep 1.5; letters=$(typed); ui type hello; sleep 1; shot "$which-after-question"
+  row "$which" "Cancel after Start Over, then \"hello\" typed in the app" "$(($(typed) - letters)) of 5 letters arrive"; ui key 15 ctrl,opt; sleep 10; kill "$PAD_PID"; PAD_PID=""; quit
+
   # Nothing moves on this part of the screen.
-  launch 4; ui key 0 ctrl,opt; ui wait BetterShot 1900 1000 6000 > /dev/null; sleep 0.8; ui drag 500 300 1000 640; sleep 0.5; ui key 36; try=""
-  for try in $(seq 1 300); do ui ax tree BetterShot | grep -q 'Stop and save recording, [0-9:]*[1-9] ' && break; [ $try = 300 ] && note "NOT RECORDING"; sleep 0.2; done      # not while it is preparing
+  launch 4; ui key 0 ctrl,opt; ui wait BetterShot 1900 1000 6000 > /dev/null; sleep 0.8; ui drag 500 300 1000 640; sleep 0.5; ui key 36; recording
   sleep 6; shot "$which-still-screen-runs"; ui key 15 ctrl,opt; sleep 8; shot "$which-still-screen"
   last=$(find "$LIBRARY/Recordings" -name screen.mov 2>/dev/null | head -1); picture=""
   [ -n "$last" ] && picture=$(avmediainfo "$last" | awk '/^Duration/ { print $2; exit }')
