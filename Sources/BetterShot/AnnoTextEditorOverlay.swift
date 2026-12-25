@@ -46,7 +46,8 @@ final class AnnoTextEditorOverlay: NSTextView {
         importsGraphics = false
         drawsBackground = false
         isVerticallyResizable = true
-        isHorizontallyResizable = true
+        // The shape sets the width. A view that fits its own width puts centered letters at its left edge.
+        isHorizontallyResizable = false
         textContainerInset = .zero
         textContainer?.lineFragmentPadding = 0
         // The shape owns wrapping: it measures the text and sets the frame, so the container must
@@ -129,6 +130,8 @@ final class AnnoTextEditorOverlay: NSTextView {
             height = Swift.max(height, Double(ceil(used.height)))
         } else {
             textContainer?.size = CGSize(width: width - inset * 2, height: CGFloat.greatestFiniteMagnitude)
+            // Rounding must not make the view narrower than its container, which moves the letters too.
+            width += 1
         }
 
         frameRotation = 0
