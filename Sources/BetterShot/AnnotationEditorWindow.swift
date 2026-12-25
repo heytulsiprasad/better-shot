@@ -319,6 +319,7 @@ struct AnnotationEditorWindow: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .buttonStyle(.borderless)
+        .tint(Color.primary)
         .help("Objects, image size, projects, and printing")
         .disabled(isBusy || model.isSmartRedacting)
     }
