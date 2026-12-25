@@ -9,6 +9,7 @@
 //   ui windows [owner]                        on-screen windows: number level x y w h owner | title
 //   ui wait <owner> <min w> <min h> [ms]      waits for a window of at least that size, prints the milliseconds; fails after 10 s
 //   ui gone <owner> <min w> <min h> [ms]      waits until no window of that size is left
+//   ui answers <app name>                     fails when the app has not answered for 3 s, which means that it is stuck
 //   ui ax tree <app name> [depth]             accessibility tree with roles, names, frames
 //   ui ax press <app name> <name>             presses the first element with that title, description, or help text
 //   ui ax center <app name> <name>            x y of that element, for click, drag, or move
@@ -151,6 +152,11 @@ case "wait", "gone":
         usleep(15_000)
     }
     print(Int(-start.timeIntervalSinceNow * 1_000))
+case "answers":
+    let app = application(args[2])
+    AXUIElementSetMessagingTimeout(app, 3)
+    var role: CFTypeRef?
+    exit(AXUIElementCopyAttributeValue(app, kAXRoleAttribute as CFString, &role) == .success ? 0 : 6)
 case "ax":
     let app = application(args[3])
     switch args[2] {
