@@ -107,7 +107,7 @@ note "the pointer, the menu bar, and the desktop icons"
 deck; ui move 960 900; sleep 0.4; full 07-after
 check "the menu bar is gone" is 'size "$FILE"' "$(px $W $((H - BAR)))"
 part 07-screen-after 0 0 "$W" "$H"
-deck; ui key 2 ctrl,opt; sleep 1.2; photo 08-icons-hidden
+deck; ui key 2 ctrl,opt; sleep 3; photo 08-icons-hidden
 ui click $(role AXMenuBarItem BetterShot tail); sleep 1; photo 08-tray; ui ax press BetterShot "Show Desktop Icons"; sleep 1; photo 08-icons-back
 
 note "Settings, General"
