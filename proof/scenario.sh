@@ -35,7 +35,10 @@ write() {
     case "$(ui ax focus BetterShot)" in AXText*) break ;; esac; sleep 0.25
   done
   [ "$try" -lt 40 ] || note "WRONG  no field for: $3"
-  ui type "$3"; ui key 53; sleep 0.2
+  for try in 1 2 3 4; do
+    ui type "$3"; ui ax focus BetterShot | grep -qF "\"$3\"" && break
+    note "$([ $try = 4 ] && echo WRONG) typed again: $3, the field has $(ui ax focus BetterShot)"; ui key 0 cmd
+  done; ui key 53; sleep 0.2
 }
 keyboard() { note "the keyboard belongs to: $(ui ax focus BetterShot)"; }
 
