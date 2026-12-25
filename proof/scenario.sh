@@ -37,14 +37,14 @@ pick() {                                                                       #
   done
   note "NOT FOUND IN THE INSPECTOR: $1"; return 1
 }
-tray() { local x y w h; read -r x y w h _ <<< "$(ui item BetterShot)"; TRAY=$((x + w / 2)); ui click $TRAY $((y + h / 2)); sleep 0.7; }
+tray() { local x y w h; read -r x y w h _ <<< "$(ui item BetterShot)"; TRAY=$((x + w / 2)); ui click $TRAY $((y + h / 2)); ui wait BetterShot 250 250 5000 420 > /dev/null; sleep 0.5; }
 menu() { shotrect "$1" $((TRAY - 190)) 0 380 "${2:-640}"; }                    # the open menu, with the menu bar above it
 shows() { ui item BetterShot | grep -q "$1"; }
 files() { ls "$SAVES" | grep -c "\.$1\$"; }
 newest() { ls -t "$SAVES"/*."$1" | head -1; }
 studio() { ui wait BetterShot 900 600 "${1:-9000}" 1900 && { sleep 0.8; ui place BetterShot 60 40 1720 1000 > /dev/null; sleep 0.6; }; }
 inspector() { shotrect "$1" 60 40 420 1000; }
-close() { ui key 13 cmd; sleep 0.8; ui ax center BetterShot "Save and Close" > /dev/null && press "Save and Close" 1; }   # an edited film asks first
+close() { ui click 1100 54; sleep 0.4; ui key 13 cmd; sleep 0.8; ui ax center BetterShot "Save and Close" > /dev/null && press "Save and Close" 1; }   # an edited film asks first
 timer() { perl -MTime::HiRes=time -e 'printf "%.1f", time - $ARGV[0]' "${1:-0}"; }
 large() { ui windows | awk '$5 >= 400 && $6 >= 200' | wc -l | tr -d ' '; }     # windows of every app, because macOS draws the file panels
 more() { [ "$(large)" -gt "$1" ]; }
