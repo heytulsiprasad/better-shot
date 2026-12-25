@@ -378,6 +378,12 @@ final class ScrollCaptureController {
             }
             isCapturing = false
             guard isActive, autoScrollActive, !Task.isCancelled else { return }
+            if isFirst, let message = message(for: step) {
+                // The hand has left the reach of the last strip, and every step would lead further away.
+                stopAutoScroll()
+                onStatusMessage?(message)
+                return
+            }
             if step == .appended || isFirst {
                 failures = 0
                 // A short way to the side gives no strip yet, but it gives the direction.
@@ -477,9 +483,12 @@ final class ScrollCaptureController {
         defer { isCapturing = false }
         guard let frame = await captureSettledFrame(), isActive else { return }
         let step = await process(frame, final: final)
-        // The parts join again as soon as they overlap. After a short way, it is a film that has changed the page.
-        let isTooFar = step == .lost && handWay > min(captureRect.width, captureRect.height) / 3
-        onStatusMessage?(isTooFar ? "Moved too far. Scroll back a little." : nil)
+        onStatusMessage?(message(for: step))
+    }
+
+    /// The parts join again as soon as they overlap. After a short way, it is a film that has changed the page.
+    private func message(for step: Step) -> String? {
+        step == .lost && handWay > min(captureRect.width, captureRect.height) / 3 ? "Moved too far. Scroll back a little." : nil
     }
 
     private func detectRightMargin(current: CGImage, previous: CGImage) {

@@ -525,6 +525,32 @@ private func checkScrollDirections(page: CGImage) async throws {
     expect(down.size == CGSize(width: 400, height: 970), "What moves by itself must not turn a capture, got \(down.size)")
     let film = await session(CGSize(width: 400, height: 640), scrolled: CGSize(width: 0, height: -60), [landing(0, 0), landing(0, 90)])
     expect(film.size == CGSize(width: 400, height: 640) && film.message == nil, "The page rests while a part of it moves, got \(film)")
+    // A banner that stays covers the end of each view. In the result it comes once, at the end.
+    for sideways in [true, false] {
+        func view(_ content: CGImage) -> CGImage {
+            let context = CGContext(data: nil, width: content.width, height: 400, bitsPerComponent: 8, bytesPerRow: 0,
+                space: page.colorSpace!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            context.draw(content, in: CGRect(x: 0, y: 0, width: content.width, height: 400))
+            context.draw(sheet.cropping(to: CGRect(x: 40, y: 0, width: 220, height: 400))!, in: CGRect(x: content.width - 220, y: 0, width: 220, height: 400))
+            return sideways ? context.makeImage()! : ScrollCaptureController.turned(context.makeImage()!)!
+        }
+        let controller = ScrollCaptureController(captureRect: CGRect(origin: CGPoint(x: -9000, y: -9000),
+            size: sideways ? viewport.size : CGSize(width: 400, height: 640)), screen: NSScreen.main!)
+        var place = 0
+        controller.frameSource = { view(page.cropping(to: CGRect(x: place, y: 0, width: 640, height: 400))!) }
+        await controller.startSession()
+        controller.handScrolled(by: sideways ? CGSize(width: -60, height: 0) : CGSize(width: 0, height: -60))
+        for next in [150, 330, 500] {
+            place = next
+            await controller.settledCapture()
+        }
+        await withCheckedContinuation { continuation in
+            controller.onSessionDone = { _ in continuation.resume() }
+            controller.stopSession()
+        }
+        expect(controller.stitchedImage.map(rgba) == rgba(view(page.cropping(to: CGRect(x: 0, y: 0, width: 1140, height: 400))!)),
+            "A banner must appear once, at the end, sideways \(sideways), got \(controller.stitchedPixelSize)")
+    }
     // The first two frames share nothing. Joined anyway, the table would lack its columns in the middle. Its lines fit all the same.
     for sideways in [true, false] {
         let size = sideways ? viewport.size : CGSize(width: 400, height: 640), hand = sideways ? CGSize(width: -700, height: 0) : CGSize(width: 0, height: -700)
