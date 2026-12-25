@@ -27,6 +27,8 @@ nonisolated struct RecordingSession: Sendable, Equatable {
     /// The document that produced the current flattened deliverable, so a
     /// cached render can be proven fresh instead of assumed fresh.
     static let renderStampFileName = "render.json"
+    /// The same for the GIF. It outlives the file, so that an outdated GIF can be made again the way it was.
+    static let gifStampFileName = "gif.json"
     static let posterFileName = "poster.jpg"
     /// Base name for an imported soundtrack. The picked file is copied in
     /// beside the footage (keeping its own extension) so the project keeps
@@ -58,6 +60,7 @@ nonisolated struct RecordingSession: Sendable, Equatable {
     var draftDocumentURL: URL { directoryURL.appendingPathComponent(Self.draftDocumentFileName) }
     var projectMetadataURL: URL { directoryURL.appendingPathComponent(Self.projectMetadataFileName) }
     var renderStampURL: URL { directoryURL.appendingPathComponent(Self.renderStampFileName) }
+    var gifStampURL: URL { directoryURL.appendingPathComponent(Self.gifStampFileName) }
     var posterURL: URL { directoryURL.appendingPathComponent(Self.posterFileName) }
 
     /// True once the project has been committed with an explicit save. Every
@@ -99,9 +102,10 @@ nonisolated struct RecordingSession: Sendable, Equatable {
 
     /// Uses an existing flattened cache when one is available; otherwise
     /// history previews the screen master so the project can appear without
-    /// turning Stop into an implicit export.
+    /// turning Stop into an implicit export. A recording that was made as a
+    /// GIF is that GIF until it is edited.
     var deliverableURL: URL {
-        existingFinalURL ?? screenURL
+        freshGIFURL ?? existingFinalURL ?? screenURL
     }
 
     /// Drops every cached deliverable, whichever container it was rendered
@@ -283,6 +287,34 @@ nonisolated struct RecordingSession: Sendable, Equatable {
         if let document, Self.differsOnlyByExportContainer(document, stamp) { return existing }
         return nil
     }
+
+    // MARK: - GIF
+
+    func loadGIFStamp() -> RecordingGIFStamp? {
+        guard let data = try? Data(contentsOf: gifStampURL) else { return nil }
+        return try? CaptureManifest.decoder.decode(RecordingGIFStamp.self, from: data)
+    }
+
+    /// The GIF only when it shows the recording as it is edited now.
+    var freshGIFURL: URL? {
+        guard FileManager.default.fileExists(atPath: gifURL.path), let stamp = loadGIFStamp(),
+              stamp.document == effectiveEditDocument() else { return nil }
+        return gifURL
+    }
+
+    func installGIF(movingFrom temporaryURL: URL, madeWith stamp: RecordingGIFStamp) throws -> URL {
+        let data = try CaptureManifest.encoder.encode(stamp)
+        try? FileManager.default.removeItem(at: gifURL)
+        try data.write(to: gifStampURL, options: .atomic)
+        try FileManager.default.moveItem(at: temporaryURL, to: gifURL)
+        return gifURL
+    }
+}
+
+/// What the GIF of a recording was made from.
+struct RecordingGIFStamp: Codable {
+    var settings: RecordingGIFSettings
+    var document: RecordingEditDocument?
 }
 
 nonisolated struct CaptureManifest: Codable, Sendable, Equatable {

@@ -1420,6 +1420,7 @@ final class RecordingStudioModel {
     /// A cached flatten that no longer matches the edits is worse than no
     /// cache: History previews it and Share would upload it.
     private func dropStaleRender(for document: RecordingEditDocument, in session: RecordingSession) {
+        if session.freshGIFURL == nil { try? FileManager.default.removeItem(at: session.gifURL) }
         guard session.existingFinalURL != nil else { return }
         guard session.freshFinalURL(matching: document) == nil else { return }
         session.removeFinalVideos()
@@ -1448,6 +1449,8 @@ final class RecordingStudioModel {
             flashSaveConfirmation()
             if RecordingDeliverable.exportURL(for: session) != nil {
                 export(replacingExport: true)
+            } else if RecordingDeliverable.exportURL(for: session, at: \.gifExportPath) != nil {
+                export(replacingExport: true, gif: session.loadGIFStamp()?.settings ?? AppPreferences.recordingGIF)
             }
         } catch {
             print("Failed to save recording project: \(error)")
@@ -2473,7 +2476,12 @@ final class RecordingStudioModel {
                 defer { try? FileManager.default.removeItem(at: temporaryURL) }
                 try Task.checkCancellation()
                 let savedURL: URL
-                if gif != nil {
+                if let gif, let session, replacingExport {
+                    let gifURL = try session.installGIF(
+                        movingFrom: temporaryURL, madeWith: RecordingGIFStamp(settings: gif, document: renderedDocument))
+                    savedURL = try await RecordingDeliverable.save(
+                        gifURL, named: suggestedFileName, for: session, replacingExport: true)
+                } else if gif != nil {
                     savedURL = try await VideoFileActions.saveToDefaultLocation(
                         from: temporaryURL, suggestedFileName: suggestedFileName)
                 } else {

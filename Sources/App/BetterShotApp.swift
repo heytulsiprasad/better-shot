@@ -69,7 +69,14 @@ struct BetterShotApp: App {
                     return
                 }
                 RecordingGIFConversion.start(session, on: ActiveDisplayResolver.screen(for: displayID)) { gif in
-                    Self.deliverRecording(gif ?? historyURL, showsCard: gif != nil || !opensEditor, displayID: displayID)
+                    guard let gif else {
+                        // The recording is in History. Nobody asked for a video file, so nothing is saved.
+                        PreviewOverlay.shared.show(url: historyURL)
+                        return
+                    }
+                    // A second try can succeed while the card of the video is still there.
+                    PreviewOverlay.shared.remove(historyURL)
+                    Self.deliverRecording(gif, showsCard: true, displayID: displayID)
                 }
             }
         }

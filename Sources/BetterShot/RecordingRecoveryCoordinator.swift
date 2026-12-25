@@ -13,9 +13,21 @@ import AVFoundation
 
 @MainActor
 enum RecordingRecoveryCoordinator {
+    /// Makes the GIFs that BetterShot was still working on, or had not begun, when it quit.
+    static func finishGIFs(of sessions: [RecordingSession]) {
+        guard let finish = ScreenRecordingManager.shared.onFinishRecording else { return }
+        for session in sessions where session.loadProjectMetadata()?.awaitsGIF == true {
+            // Tried once, so that a recording that cannot become a GIF does not come back at every start.
+            session.updateProjectMetadata { $0.awaitsGIF = nil }
+            finish(session, nil, .gif)
+        }
+    }
+
     static func recoverInterruptedRecordings() {
         Task {
-            let candidates = RecordingSessionStore.allSessions().filter {
+            let sessions = RecordingSessionStore.allSessions()
+            finishGIFs(of: sessions)
+            let candidates = sessions.filter {
                 $0.loadCaptureManifest() == nil
             }
             guard !candidates.isEmpty else { return }

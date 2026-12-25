@@ -28,6 +28,8 @@ nonisolated struct RecordingProjectMetadata: Codable, Sendable, Equatable {
     var exportPath: String?
     /// The same for the GIF of a recording that was made as one.
     var gifExportPath: String?
+    /// True while the GIF is still to be made, so that quitting does not lose it.
+    var awaitsGIF: Bool?
 
     init(
         version: Int? = RecordingProjectMetadata.currentVersion,

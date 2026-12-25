@@ -491,6 +491,10 @@ final class ScreenRecordingManager {
                 .joined(separator: "\n\n")
         }
 
+        if output == .gif, action == .preview || action == .terminate {
+            session.updateProjectMetadata { $0.awaitsGIF = true }
+        }
+
         switch action {
         case .preview:
             RecordingControlPresenter.shared.hide()
