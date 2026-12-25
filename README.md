@@ -49,9 +49,10 @@ subtitles and teleprompter speech tracking need macOS 26.
 - **Screenshots:** region, window, fullscreen, and scrolling capture, plus OCR and a color picker.
 - **Image editor:** arrows, shapes, text, numbered markers, highlights, blur, and pixelate.
   Crop, rotate, flip, and frame captures with backgrounds, padding, corners, and shadow.
-- **Recording:** a display, window, or area, with system audio, microphone, camera, and a teleprompter.
+- **Recording:** a display, window, or area as a video or a GIF, with system audio, microphone,
+  camera, and a teleprompter. Notifications and desktop icons can stay out of it.
 - **Video editor:** cuts, speed, zooms, captions, masks, camera layouts, cursor styles, and 3D shots.
-  Export MP4 or MOV at 30 or 60 fps.
+  Export MP4 or MOV at 30 or 60 fps, or a GIF. Open Video… edits a copy of an existing movie.
 - **Sharing:** copy, save, pin, or drag from the floating preview, browse everything in the
   Media Gallery, and share links through your own Cloudflare R2 bucket.
 

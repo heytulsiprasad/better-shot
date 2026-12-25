@@ -208,7 +208,7 @@ shadow options, native pixel dimensions, and private PNG staging.
 OCR and color results copy through `CaptureOrchestrator.completeTextCapture`;
 empty OCR must not erase the clipboard.
 Recording areas use BetterShot's adjustable AppKit selector.
-`RecordingPickerControls` owns the compact `RecordingOptionsView`. Keep the 0.5.4 Display/Window/Area and Camera/Mic/Audio/Script strip in the floating bar.
+`RecordingPickerControls` owns the compact `RecordingOptionsView`. Keep the 0.5.4 Display/Window/Area and Camera/Mic/Audio/Script strip in the floating bar, below the Video/GIF choice.
 Discard and Start Over, including their shortcuts, use
 `RecordingBarPresenter.confirmRecordingAction` and a standalone `NSAlert.runModal()`.
 Do not attach SwiftUI alerts or sheets to the transparent recording panel: its
@@ -241,6 +241,8 @@ A recording package's `exportPath` metadata names its save-folder file.
 and otherwise writes a new file and records it. Video-editor Save re-renders it;
 video-editor Export always writes a new file. `checkStudioSaveUpdatesSavedVideo`
 in `Tests/ExportIntegration.swift` covers this against the production editor.
+`gifExportPath` names the saved GIF in the same way, so a GIF never stands in for a
+saved video. With both, Save updates the video.
 
 [ScreenshotFileNaming](Sources/BetterShot/ScreenshotFileNaming.swift) is the shared,
 Foundation-only deliverable name renderer. Preserve sanitization and keep
@@ -276,6 +278,26 @@ Recording capture starts at `RecordingCaptureEntry` and `ScreenRecordingManager`
 Packages retain `screen.mov`, optional `camera.mov`, input/capture/edit metadata,
 and a flattened deliverable. Source movies remain unchanged. Input capture is
 limited to the supported pointer and shortcut events; never record plain typing.
+`RecordingCaptureEntry.start` runs the countdown and `cancelStart` ends it, for
+Escape, the bar's close button, and the stop action.
+
+A recording made as a GIF keeps its movie. `RecordingGIFConversion` makes the GIF after
+the recording from the exporter's frames and hands it to the after-capture actions; a
+canceled or failed one is never replaced by a video in the save folder. `gif.json` holds
+the options and the edits a GIF was made with, so `freshGIFURL` ignores an old one, and
+`awaitsGIF` finishes one after a quit. `RecordingImport` turns an opened movie into a
+package with a copy of the file; it is a project, not a capture in History.
+
+`RecordingExclusions` decides which windows a display or area recording leaves out.
+`DesktopCover` keeps one window per display, because a running stream knows them by
+number; `ScreenRecordingManager` gives it a new filter when they change. `MicrophoneMeter`
+opens the microphone only while the recording options are visible and otherwise reads the
+recorded samples. New projects start with the click and caption looks from Settings and
+keep their own. `RecordingAudioMix` serves the editor and the exports: volumes up to 100%
+and mute need no processing tap, so a muted track stays silent when a tap fails. New
+fields in `edit.json` are optional, and sizes and mutes that 0.5.9 cannot read are stored
+beside a value that it can. Marks blend in sRGB, as SwiftUI does in the editor.
+`Tests/Features/RecordingFeatureChecks.swift` covers these rules.
 
 `RecordingStudioLayout`, in
 [RecordingStudioStyle.swift](Sources/BetterShot/RecordingStudioStyle.swift), supplies
