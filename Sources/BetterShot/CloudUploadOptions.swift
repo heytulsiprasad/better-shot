@@ -120,9 +120,7 @@ struct CloudUploadOptionsPopover: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Share to Cloud")
                         .font(.system(size: 13, weight: .semibold))
-                    Text("Uploads a compressed copy and copies the link.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                    hint("Uploads a compressed copy and copies the link.")
                 }
             }
 
