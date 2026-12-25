@@ -1,7 +1,7 @@
 import AppKit
 
 /// The highlighter has to find a line of text where it was drawn, and each of its words.
-@main
+@main @MainActor
 enum HighlighterTextCheck {
     static let words = ["Mark", "these", "words", "today."]
     static let font = NSFont.systemFont(ofSize: 40)

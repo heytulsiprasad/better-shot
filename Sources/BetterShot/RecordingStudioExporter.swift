@@ -361,6 +361,8 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
             throw ExportError.cancelled
         }
 
+        // AAC sound comes in whole packets, so it can run on after the last frame.
+        writer.endSession(atSourceTime: exportTimeRange.end)
         await withCheckedContinuation { continuation in
             writer.finishWriting {
                 continuation.resume()

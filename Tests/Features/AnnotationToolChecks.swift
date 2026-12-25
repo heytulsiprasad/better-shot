@@ -244,9 +244,9 @@ private func styledObjects() -> [(name: String, shape: AnnoShape)] {
 
     // On the other three.
     func redaction(
-        _ kind: RedactionKind, seed: UUID? = nil, swatch: AnnotationSwatch? = nil, height: Double = 96
+        _ kind: RedactionKind, seed: UUID? = nil, swatch: AnnotationSwatch? = nil, width: Double = 132, height: Double = 96
     ) -> AnnoShapeKind {
-        .redaction(RedactionProps(kind: kind, w: 132, h: height, seed: seed, swatch: swatch))
+        .redaction(RedactionProps(kind: kind, w: width, h: height, seed: seed, swatch: swatch))
     }
     add("smooth blur", x: 20, y: 152, redaction(.blur))
     add("secure blur", x: 166, y: 152, redaction(.blur, seed: seed))
@@ -255,7 +255,7 @@ private func styledObjects() -> [(name: String, shape: AnnoShape)] {
     add("black out", x: 604, y: 152, redaction(.blackout))
     add("red black out", x: 750, y: 152, redaction(.blackout, swatch: .red))
     add("turned random blocks", x: 910, y: 160, redaction(.pixelate, seed: seed, height: 60), rotation: 0.15)
-    add("secure blur at the edge", x: 1110, y: 152, redaction(.blur, seed: seed))
+    add("secure blur at the edge", x: 1050, y: 650, redaction(.blur, seed: seed, width: 200))
 
     func arrow(to end: Vec? = nil, _ change: (inout ArrowProps) -> Void = { _ in }) -> AnnoShapeKind {
         var props = ArrowProps()
