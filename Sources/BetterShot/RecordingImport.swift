@@ -56,7 +56,8 @@ enum RecordingImport {
         let card = Task {
             // Most movies open at once. A copy from another disk or a conversion shows that it is working.
             try await Task.sleep(for: .seconds(0.6))
-            guard let screen else { return }
+            // A sleep that is over throws nothing: when the app was busy, the movie can be open by now.
+            guard !Task.isCancelled, let screen else { return }
             toast.show(TransferStatusCard(
                 status: .working(stage: TransferStage(label: "Opening the video", icon: "film"), progress: nil),
                 onCancel: {
