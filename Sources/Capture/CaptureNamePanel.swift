@@ -10,23 +10,30 @@ final class CaptureNamePanel {
 
     enum Answer: Equatable { case name(String), discard }
 
-    /// What the text field holds: the name without its extension.
+    /// What the text field holds: the name without its ending.
     var name = ""
     private(set) var suggestion = ""
+    /// `@2x`, when the file name of this capture gets that, else nothing.
+    private var suffix = ""
+    private var pathExtension: String { URL(fileURLWithPath: suggestion).pathExtension }
+    /// What follows the name in any case, such as `@2x.png`.
+    var ending: String { "\(suffix).\(pathExtension)" }
     @ObservationIgnored private var picture: URL?
     @ObservationIgnored private var panel: NSPanel?
     @ObservationIgnored private var continuation: CheckedContinuation<Answer, Never>?
 
     var isOpen: Bool { continuation != nil }
 
-    func suggest(_ fileName: String) {
+    /// `fileName` ends in `suffix` and its extension.
+    func suggest(_ fileName: String, suffix: String = "") {
         suggestion = fileName
-        name = URL(fileURLWithPath: fileName).deletingPathExtension().lastPathComponent
+        self.suffix = suffix
+        name = String(fileName.dropLast(ending.count))
     }
 
-    func ask(for picture: URL, suggesting fileName: String, on screen: NSScreen? = nil) async -> Answer {
+    func ask(for picture: URL, suggesting fileName: String, suffix: String, on screen: NSScreen? = nil) async -> Answer {
         guard !isOpen else { return .name(fileName) }
-        suggest(fileName)
+        suggest(fileName, suffix: suffix)
         self.picture = picture
         return await withCheckedContinuation { continuation in
             self.continuation = continuation
@@ -36,18 +43,18 @@ final class CaptureNamePanel {
 
     /// A name with nothing usable in it, such as one of only dots, gives the suggested one.
     func save() {
-        let pathExtension = URL(fileURLWithPath: suggestion).pathExtension
-        finish(.name(ScreenshotFileNaming.fileName(typed: name, extension: pathExtension) ?? suggestion))
+        finish(.name(ScreenshotFileNaming.fileName(typed: name, extension: pathExtension, suffix: suffix) ?? suggestion))
     }
 
     func cancel() { finish(.name(suggestion)) }
 
     func discard() { finish(.discard) }
 
-    /// Quitting leaves no time for the rest of the capture, so an unnamed one goes straight into History.
+    /// Quitting leaves no time for the rest of the capture, so an unnamed one goes straight into History, or
+    /// into the save folder when History cannot take it.
     func keepOnQuit() {
-        guard isOpen, let picture else { return }
-        _ = HistoryStore.shared.importCapture(from: picture, named: suggestion)
+        guard isOpen, let picture, HistoryStore.shared.importCapture(from: picture, named: suggestion) == nil else { return }
+        _ = try? ScreenshotFileActions.saveToDefaultLocation(from: picture, suggestedFileName: suggestion)
     }
 
     private func finish(_ answer: Answer) {
@@ -90,7 +97,7 @@ struct CaptureNameView: View {
                     .focused($isNameFocused)
                     .onSubmit { prompt.save() }
                     .accessibilityLabel("Screenshot name")
-                Text(".\(URL(fileURLWithPath: prompt.suggestion).pathExtension)")
+                Text(prompt.ending)
                     .foregroundStyle(.secondary)
             }
 

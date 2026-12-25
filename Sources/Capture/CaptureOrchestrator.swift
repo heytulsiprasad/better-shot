@@ -99,7 +99,7 @@ final class CaptureOrchestrator {
                 if let area = request.area {
                     return try await ScreenCapture.shared.captureArea(area, includesCursor: request.includesCursor ?? AppPreferences.includesPointer)
                 }
-                return try await ScreenCapture.shared.captureRegion()
+                return try await ScreenCapture.shared.captureRegion(includesCursor: request.includesCursor ?? AppPreferences.includesPointer)
             }
         case .fullscreen:
             await captureAndProcess(request) {
@@ -147,15 +147,15 @@ final class CaptureOrchestrator {
         return try await capture()
     }
 
-    /// The app in front and the title of its front window. BetterShot itself never counts: when one of its
-    /// windows is in front, the first window of another app does.
-    private static func subjectInFront() -> ScreenshotFileNaming.Subject {
+    /// The app in front and the title of its front window, which can be empty. BetterShot itself never counts:
+    /// when one of its windows is in front, the first window of another app does.
+    static func subjectInFront() -> ScreenshotFileNaming.Subject {
         let windows = OnScreenWindow.all().filter { $0.layer == 0 && $0.ownerPID != getpid() }
         let front = NSWorkspace.shared.frontmostApplication
         let app = front?.processIdentifier == getpid()
             ? windows.first.flatMap { NSRunningApplication(processIdentifier: $0.ownerPID) } : front
         return .init(app: app?.localizedName ?? "",
-                     window: windows.first { $0.ownerPID == app?.processIdentifier && !$0.title.isEmpty }?.title ?? "")
+                     window: windows.first { $0.ownerPID == app?.processIdentifier }?.title ?? "")
     }
 
     private func performColorPick() async {
@@ -219,13 +219,20 @@ final class CaptureOrchestrator {
         let window = ScreenCapture.shared.takeWindowDetails()
         // The capture is named once, here. Its raw source, library copy, and
         // every later Copy or Save keep this name.
+        let suffix = Self.retinaSuffix(for: url)
         var fileName = ScreenshotFileNaming.currentFileName(
             extension: AppPreferences.exportFormat.fileExtension,
-            subject: window?.subject ?? captureSubject, suffix: Self.retinaSuffix(for: url))
-        if afterCapture == nil, AppPreferences.asksForName {
-            switch await CaptureNamePanel.shared.ask(for: url, suggesting: fileName, on: captureScreen) {
+            subject: window?.subject ?? captureSubject, suffix: suffix)
+        // A capture that waits already would answer the panel at once, so the panel does not open for it.
+        if afterCapture == nil, AppPreferences.asksForName, pendingCaptures.isEmpty {
+            switch await CaptureNamePanel.shared.ask(for: url, suggesting: fileName, suffix: suffix, on: captureScreen) {
             case .name(let name): fileName = name
-            case .discard: if discard(url, named: fileName) { return }
+            case .discard:
+                guard let kept = discard(url, named: fileName) else { return }
+                // The Trash did not take it. Its card is the way to it, and nothing else happens to it.
+                ScreenCapture.shared.windowDetails = window
+                await processCapturedImage(kept, action: action, afterCapture: [.showOverlay])
+                return
             }
         }
         let (stagedURL, thumbnail) = await stageCapture(url, named: fileName, look: window?.look)
@@ -275,17 +282,16 @@ final class CaptureOrchestrator {
         }
     }
 
-    /// Puts a capture in the Trash under its name. False when that fails, and then it is still at `url`.
-    private func discard(_ url: URL, named fileName: String) -> Bool {
+    /// Puts a capture in the Trash under its name. When that fails, this is where the picture still is.
+    private func discard(_ url: URL, named fileName: String) -> URL? {
         let named = Self.unstagedCapture(url, named: fileName)
         do {
             try moveToTrash(named)
-            return true
+            return nil
         } catch {
-            try? FileManager.default.moveItem(at: named, to: url)
             ToastWindow.shared.show(isError: true, title: "Couldn’t move the screenshot to the Trash",
                 message: error.localizedDescription, systemIcon: "exclamationmark.triangle", on: captureScreen)
-            return false
+            return named
         }
     }
 
