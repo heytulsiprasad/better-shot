@@ -1604,10 +1604,35 @@ private func checkGalleryDeletion(imageURL: URL, movieURL: URL, root: URL) async
     precondition(video.captureIDs == [videoRecord.id])
     precondition(MediaGalleryItem.deletionTargets(video.deletionURLs) == [session.directoryURL],
                  "Delete a recording package as one unit, including its sidecars")
+    let editor = RecordingStudioModel(url: session.directoryURL)
+    await editor.load()
+    do {
+        try video.deleteLocal(history: history, edits: edits) { _ in preconditionFailure("An open recording must stay in place") }
+        preconditionFailure("Deleting a recording that is open in the editor must fail")
+    } catch {}
+    editor.teardown()
     try video.deleteLocal(history: history, edits: edits) { url in
         try fm.moveItem(at: url, to: trash.appendingPathComponent(url.lastPathComponent))
     }
     precondition(!fm.fileExists(atPath: session.directoryURL.path) && history.records.isEmpty)
+
+    // Two captures can share one saved file, after the first export moved away, and a third can have the name of
+    // the first one's base image. Deleting the first may cost the others nothing.
+    let saves = ["Report.png", "Report.base.png"].map(root.appendingPathComponent)
+    for url in saves { try fm.copyItem(at: imageURL, to: url) }
+    let captures = [saves[0], saves[0], saves[1]].map { save in
+        let record = history.importCapture(from: imageURL, named: save.lastPathComponent, deleteSource: false)!
+        history.setBeautifiedPath(save.path, for: record.id)
+        return history.records.first { $0.id == record.id }!
+    }
+    precondition(MediaGalleryItem.collect(history: history, edits: [], projects: []).count == 3, "Every original is a capture of its own")
+    try MediaGalleryItem.collect(history: history, records: [captures[0]], edits: [], projects: []).first!
+        .deleteLocal(history: history, edits: edits) { url in
+            try fm.moveItem(at: url, to: trash.appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent))
+        }
+    precondition(!fm.fileExists(atPath: history.urlForRecord(captures[0]).path) && Set(history.records.map(\.id)) == Set(captures.dropFirst().map(\.id)))
+    precondition((saves + captures.dropFirst().map(history.urlForRecord)).allSatisfy { fm.fileExists(atPath: $0.path) },
+                 "Deleting one capture must keep every file of the others")
     print("PASS local deletion failure/retry, source/edit/package cleanup, cloud/local preservation, and cloud origin validation")
 }
 
