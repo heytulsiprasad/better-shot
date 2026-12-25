@@ -425,14 +425,21 @@ private func checkRedactions(pictureURL: URL, directory: URL) throws {
             kind: kind, w: Double(area.width), h: Double(area.height), seed: seed
         )))
     }
-    let stack = [
+    let mixed = [
         redaction(.blackout, CGRect(x: 120, y: 60, width: 160, height: 60), rotation: 0.1),
         redaction(.blur, CGRect(x: 100, y: 40, width: 300, height: 70)),
         redaction(.pixelate, CGRect(x: 200, y: 50, width: 300, height: 90), seed: UUID()),
     ]
-    let stacked = Pixels(try TestPage.export(stack, of: pictureURL, in: directory))
-        .difference(from: Pixels(TestPage.canvas(stack, over: TestPage.picture)), in: CGRect(x: 80, y: 20, width: 440, height: 160))
-    expect(stacked.visible < 20, "Redactions above each other: \(stacked.visible) pixels differ, \(stacked.mean) on average")
+    // The work must not double with every redaction, or this pile never ends.
+    let pile = (0..<30).map {
+        redaction(.pixelate, CGRect(x: 100 + CGFloat($0) * 4, y: 40, width: 200, height: 90), seed: UUID())
+    }
+    for (name, stack) in [("Three redactions", mixed), ("A pile of redactions", pile)] {
+        let stacked = Pixels(try TestPage.export(stack, of: pictureURL, in: directory)).difference(
+            from: Pixels(TestPage.canvas(stack, over: TestPage.picture)), in: CGRect(x: 80, y: 20, width: 440, height: 160)
+        )
+        expect(stacked.visible < 20, "\(name): \(stacked.visible) pixels differ, \(stacked.mean) on average")
+    }
 
     // The text of a transparent picture must not stay in its transparency.
     let context = TestPage.bitmap(TestPage.size)

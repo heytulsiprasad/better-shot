@@ -65,13 +65,15 @@ enum AnnoShapeDrawing {
             drawBackdrop(under: shape, in: context, target: target)
         }
 
-        let redactions = shapes.filter(\.isRedaction)
-        for (index, shape) in redactions.enumerated() {
+        var covers: [Cover] = []
+        for shape in shapes where shape.isRedaction {
             var layered = target
             if target.backdrop != nil {
-                layered.sample = { sample($0, over: redactions[..<index], document: document, target: target) }
+                layered.sample = { [covers] in sample($0, under: covers, target: target) }
             }
-            drawRedaction(shape, document: document, in: context, target: layered)
+            guard let paint = drawRedaction(shape, document: document, in: context, target: layered),
+                  let bounds = document.pageBounds(shape.id) else { continue }
+            covers.append((bounds.cgRect.applying(target.transform), paint))
         }
 
         drawSpotlight(shapes.filter { $0.isHighlight }, in: context, target: target)
@@ -361,17 +363,20 @@ enum AnnoShapeDrawing {
 
     // MARK: - Redaction
 
+    /// A drawn redaction: the part of the context that it covers, and how to draw its pixels again.
+    private typealias Cover = (bounds: CGRect, paint: (CGContext) -> Void)
+
+    @discardableResult
     private static func drawRedaction(
         _ shape: AnnoShape,
         document: AnnoDocument,
         in context: CGContext,
         target: Target
-    ) {
+    ) -> ((CGContext) -> Void)? {
         if let props = shape.redactionProps, props.kind == .blackout || props.seed != nil {
-            drawSecureRedaction(props, of: shape, in: context, target: target)
-            return
+            return drawSecureRedaction(props, of: shape, in: context, target: target)
         }
-        guard case let .redaction(props) = shape.kind, let sample = target.sample else { return }
+        guard case let .redaction(props) = shape.kind, let sample = target.sample else { return nil }
 
         // Sample the axis-aligned bounding box in context space, process it upright, then lay it
         // back down clipped to the shape's own rotated rect. A rotated blur then blurs the pixels
@@ -379,58 +384,41 @@ enum AnnoShapeDrawing {
         let localRect = CGRect(x: 0, y: 0, width: props.w, height: props.h)
         let full = shape.pageTransform.cgAffineTransform.concatenating(target.transform)
         let contextBounds = localRect.applying(full).integral
-        guard contextBounds.width >= 1, contextBounds.height >= 1 else { return }
+        guard contextBounds.width >= 1, contextBounds.height >= 1 else { return nil }
 
-        guard let sampled = sample(contextBounds) else { return }
+        guard let sampled = sample(contextBounds) else { return nil }
         let processed: CGImage? = switch props.kind {
         case .blur: blurred(sampled, density: props.density, scale: target.sampleScale)
         case .pixelate: pixelated(sampled, density: props.density, scale: target.sampleScale)
         case .blackout: nil
         }
-        guard let processed else { return }
+        guard let processed else { return nil }
 
-        context.saveGState()
-        context.concatenate(full)
-        context.clip(to: localRect)
-        // Back to context space, where the sampled rect is axis-aligned.
-        context.concatenate(full.inverted())
-        context.interpolationQuality = props.kind == .pixelate ? .none : .high
-        if target.isFlippedContext {
-            context.translateBy(x: 0, y: contextBounds.midY)
-            context.scaleBy(x: 1, y: -1)
-            context.translateBy(x: 0, y: -contextBounds.midY)
+        let paint = { (context: CGContext) in
+            context.saveGState()
+            context.concatenate(full)
+            context.clip(to: localRect)
+            // Back to context space, where the sampled rect is axis-aligned.
+            context.concatenate(full.inverted())
+            context.interpolationQuality = props.kind == .pixelate ? .none : .high
+            drawUpright(processed, in: contextBounds, context: context, target: target)
+            context.restoreGState()
         }
-        context.draw(processed, in: contextBounds)
-        context.restoreGState()
+        paint(context)
+        return paint
     }
 
     /// On the canvas, a sample is a part of the screenshot itself. The redactions further down belong into
     /// it: the export finds them in its picture, and nobody should see again what they hide.
-    private static func sample(
-        _ rect: CGRect, over redactions: ArraySlice<AnnoShape>, document: AnnoDocument, target: Target
-    ) -> CGImage? {
+    private static func sample(_ rect: CGRect, under covers: [Cover], target: Target) -> CGImage? {
         guard let image = target.sample?(rect) else { return nil }
-        let reached = redactions.indices.filter { index in
-            document.pageBounds(redactions[index].id)?.cgRect.applying(target.transform).intersects(rect) == true
-        }
-        guard !reached.isEmpty, let bitmap = reduced(image, width: image.width, height: image.height) else { return image }
+        let reached = covers.filter { $0.bounds.intersects(rect) }
+        guard !reached.isEmpty else { return image }
+        guard let bitmap = reduced(image, width: image.width, height: image.height) else { return nil }
         // The origin of the bitmap is at the bottom, where the canvas has its largest y.
-        let isFlipped = target.isFlippedContext
-        let toBitmap = CGAffineTransform(translationX: -rect.minX, y: isFlipped ? -rect.maxY : -rect.minY).concatenating(
-            CGAffineTransform(
-                scaleX: CGFloat(image.width) / rect.width,
-                y: CGFloat(image.height) / rect.height * (isFlipped ? -1 : 1)
-            )
-        )
-        for index in reached {
-            var part = target
-            part.transform = target.transform.concatenating(toBitmap)
-            part.isFlippedContext = false
-            part.sample = { area in
-                sample(area.applying(toBitmap.inverted()), over: redactions[..<index], document: document, target: target)
-            }
-            drawRedaction(redactions[index], document: document, in: bitmap, target: part)
-        }
+        bitmap.scaleBy(x: CGFloat(image.width) / rect.width, y: -CGFloat(image.height) / rect.height)
+        bitmap.translateBy(x: -rect.minX, y: -rect.maxY)
+        for cover in reached { cover.paint(bitmap) }
         return bitmap.makeImage()
     }
 
@@ -480,7 +468,7 @@ enum AnnoShapeDrawing {
         of shape: AnnoShape,
         in context: CGContext,
         target: Target
-    ) {
+    ) -> (CGContext) -> Void {
         let pageTransform = shape.pageTransform.cgAffineTransform
         let localRect = CGRect(x: 0, y: 0, width: props.w, height: props.h)
         let full = pageTransform.concatenating(target.transform)
@@ -489,27 +477,34 @@ enum AnnoShapeDrawing {
         var region = localRect.applying(pageTransform).integral
         if let limit = target.sampleLimit { region = region.intersection(limit) }
         let contextRegion = region.applying(target.transform)
+        let hasBlocks = props.kind != .blackout && region.width >= 1 && region.height >= 1
+        let blocks = hasBlocks
+            ? target.sample?(contextRegion).flatMap { scrambled($0, props: props, size: region.size) } : nil
 
-        context.saveGState()
-        context.concatenate(full)
-        if props.kind == .blackout {
-            context.setFillColor((props.swatch ?? .black).nsColor.withAlphaComponent(1).cgColor)
-            context.fill(localRect)
-        } else if region.width >= 1, region.height >= 1 {
-            context.clip(to: localRect)
-            context.concatenate(full.inverted())
-            // A transparent screenshot must not show its own pixels through the blocks.
-            context.setBlendMode(.copy)
-            if let blocks = target.sample?(contextRegion).flatMap({ scrambled($0, props: props, size: region.size) }) {
-                context.interpolationQuality = props.kind == .pixelate ? .none : .high
-                drawUpright(blocks, in: contextRegion, context: context, target: target)
-            } else {
-                // Whatever went wrong, the original must not stay readable.
-                context.setFillColor(NSColor.black.cgColor)
-                context.fill(contextRegion)
+        let paint = { (context: CGContext) in
+            context.saveGState()
+            context.concatenate(full)
+            if props.kind == .blackout {
+                context.setFillColor((props.swatch ?? .black).nsColor.withAlphaComponent(1).cgColor)
+                context.fill(localRect)
+            } else if hasBlocks {
+                context.clip(to: localRect)
+                context.concatenate(full.inverted())
+                // A transparent screenshot must not show its own pixels through the blocks.
+                context.setBlendMode(.copy)
+                if let blocks {
+                    context.interpolationQuality = props.kind == .pixelate ? .none : .high
+                    drawUpright(blocks, in: contextRegion, context: context, target: target)
+                } else {
+                    // Whatever went wrong, the original must not stay readable.
+                    context.setFillColor(NSColor.black.cgColor)
+                    context.fill(contextRegion)
+                }
             }
+            context.restoreGState()
         }
-        context.restoreGState()
+        paint(context)
+        return paint
     }
 
     /// - Parameter size: the size of the covered area in page units.
