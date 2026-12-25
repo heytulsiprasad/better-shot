@@ -240,7 +240,7 @@ final class RecordingStudioModel {
     private var screenAsset: AVURLAsset?
     private var isDraggingSlider = false
     private var lastStreamed: (path: AnyKeyPath, time: Date)?
-    private let editUndoManager = UndoManager()
+    let editUndoManager = UndoManager()
     private(set) var undoRevision = 0
     private var zoomEditSnapshot: [ZoomCue]?
     /// The document as of the last explicit save. Everything the user does
