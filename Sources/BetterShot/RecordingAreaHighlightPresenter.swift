@@ -8,13 +8,15 @@ import ScreenCaptureKit
 
 /// Dims everything outside the selected region while an area recording is in
 /// progress, so the recording boundary stays visible under whatever windows
-/// the user brings to the front. Purely decorative: click-through, and
-/// excluded from the recording itself via `PreviewWindowCaptureExclusion`.
+/// the user brings to the front. Purely decorative: click-through, and never
+/// part of the recording, whose filter leaves out `windowIDs`.
 @MainActor
 final class RecordingAreaHighlightPresenter {
     static let shared = RecordingAreaHighlightPresenter()
 
     private var panel: NSPanel?
+
+    var windowIDs: Set<CGWindowID> { panel.map { [CGWindowID($0.windowNumber)] } ?? [] }
 
     private init() {}
 
@@ -49,7 +51,8 @@ final class RecordingAreaHighlightPresenter {
         )
         panel.contentView = RecordingAreaHighlightView(
             frame: CGRect(origin: .zero, size: screen.frame.size),
-            highlightRect: localRect
+            highlightRect: localRect,
+            isDark: AppPreferences.darkenAroundRecordingArea
         )
 
         PreviewWindowCaptureExclusion.shared.register(window: panel)
@@ -63,11 +66,14 @@ final class RecordingAreaHighlightPresenter {
     }
 }
 
-private final class RecordingAreaHighlightView: NSView {
+final class RecordingAreaHighlightView: NSView {
     private let highlightRect: CGRect
+    /// Darkens the rest of the screen in both appearances instead of only marking the area.
+    private let isDark: Bool
 
-    init(frame frameRect: NSRect, highlightRect: CGRect) {
+    init(frame frameRect: NSRect, highlightRect: CGRect, isDark: Bool) {
         self.highlightRect = highlightRect
+        self.isDark = isDark
         super.init(frame: frameRect)
         wantsLayer = true
     }
@@ -78,9 +84,9 @@ private final class RecordingAreaHighlightView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let isDarkMode = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        let overlayColor = isDarkMode
-            ? NSColor.white.withAlphaComponent(0.16)
-            : NSColor.black.withAlphaComponent(0.28)
+        let overlayColor = isDark
+            ? NSColor.black.withAlphaComponent(0.6)
+            : isDarkMode ? NSColor.white.withAlphaComponent(0.16) : NSColor.black.withAlphaComponent(0.28)
         overlayColor.setFill()
         bounds.fill()
 

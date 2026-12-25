@@ -56,10 +56,18 @@ struct BetterShotApp: App {
             openWindow(id: "VIDEO_EDITOR", value: directoryURL)
         }
 
-        ScreenRecordingManager.shared.onFinishRecording = { session, displayID in
+        ScreenRecordingManager.shared.onFinishRecording = { session, displayID, output in
             let actions = AfterCaptureActions.enabledActions(for: .recording)
             Task { @MainActor in
-                await AfterCaptureActions.finishRecording(session, actions: actions, displayID: displayID)
+                guard output == .gif else {
+                    return await AfterCaptureActions.finishRecording(session, actions: actions, displayID: displayID)
+                }
+                // The footage is in History, and in the editor when that is on, before its GIF is made.
+                await AfterCaptureActions.finishRecording(session, actions: actions.intersection([.openVideoEditor]), displayID: displayID)
+                RecordingGIFConversion.start(session, on: ActiveDisplayResolver.screen(for: displayID)) { gif in
+                    let rest = AfterCaptureActions.actions(onceMade: gif, from: actions)
+                    Task { await AfterCaptureActions.finishRecording(session, actions: rest, displayID: displayID, media: gif) }
+                }
             }
         }
     }

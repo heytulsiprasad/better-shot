@@ -81,6 +81,8 @@ nonisolated final class RecordingAudioExporter: @unchecked Sendable {
         /// the edited timeline's length.
         let replacementURL: URL?
         let format: RecordingAudioFormat
+        var sources: [RecordingAudioSource] = []
+        var levels = RecordingAudioLevels()
     }
 
     enum ExportError: LocalizedError {
@@ -133,6 +135,10 @@ nonisolated final class RecordingAudioExporter: @unchecked Sendable {
         )
         let output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: nil)
         output.alwaysCopiesSampleData = false
+        if configuration.replacementURL == nil {
+            output.audioMix = RecordingAudioMix.make(
+                tracks: tracks, sources: configuration.sources, levels: configuration.levels)
+        }
         reader.add(output)
 
         let outputURL = Self.temporaryOutputURL(pathExtension: configuration.format.fileExtension)

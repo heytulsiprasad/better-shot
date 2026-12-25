@@ -1106,6 +1106,8 @@ struct RecordingSettingsTab: View {
                 SettingToggle("Teleprompter", caption: "Floats your script over the recording area without appearing in the capture.", isOn: $teleprompterEnabled)
             }
 
+            RecordingFeatureSettings()
+
             SettingsGroup("Default Video Export") {
                 SettingRow("Frame rate", caption: "60 fps keeps motion smoother. 30 fps renders faster.") {
                     Picker("Frame rate", selection: Binding(
@@ -1160,6 +1162,7 @@ struct RecordingSettingsTab: View {
                 teleprompterEnabled = false
                 exportSettings = VideoCompressionSettings()
                 RecordingExportPreferences.lastSettings = exportSettings
+                AppPreferences.restoreRecordingFeatures()
             }
             Button("Cancel", role: .cancel) {}
         }

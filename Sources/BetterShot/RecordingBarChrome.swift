@@ -82,6 +82,11 @@ enum BarTooltip {
     /// How long after leaving a control the bar stays "warm" - hover another
     /// control inside this window and its tooltip appears with no delay.
     static let warmWindow = Duration.milliseconds(500)
+
+    /// Names a key that only the bar listens to, in the form of `ShortcutService.help`.
+    static func text(_ title: String, key: Int) -> String {
+        "\(title) (\(KeyLabel.name(for: UInt32(key))))"
+    }
 }
 
 /// Stable identity per control, so the pill can glide between controls

@@ -55,15 +55,22 @@ final class DesktopCover {
         generation += 1
         let current = generation
         let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        var covers: [NSWindow] = []
-        for screen in NSScreen.screens {
-            covers.append(Self.makeWindow(on: screen, showing: await Self.wallpaper(of: screen, in: content)))
+        let screens = NSScreen.screens
+        var pictures: [CGImage?] = []
+        for screen in screens {
+            pictures.append(await Self.wallpaper(of: screen, in: content))
         }
         // A newer rebuild or a hide may have overtaken the wallpaper pictures.
         guard current == generation else { return }
-        covers.forEach { $0.orderFrontRegardless() }
-        windows.forEach { $0.orderOut(nil) }
-        windows = covers
+        if windows.map(\.frame) == screens.map(\.frame) {
+            // A running recording knows these windows by their number, so they stay when only the Space changed.
+            for (window, picture) in zip(windows, pictures) { window.contentView?.layer?.contents = picture }
+        } else {
+            let covers = zip(screens, pictures).map { Self.makeWindow(on: $0, showing: $1) }
+            covers.forEach { $0.orderFrontRegardless() }
+            windows.forEach { $0.orderOut(nil) }
+            windows = covers
+        }
         CATransaction.flush()
         try? await Task.sleep(for: .milliseconds(80))
     }

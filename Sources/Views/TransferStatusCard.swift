@@ -414,11 +414,41 @@ struct TransferToast: NSViewRepresentable {
     }
 }
 
+/// Shows the card at the shared screen-toast position, also for work that has no window.
+@MainActor
+final class TransferToastPanel {
+    private var panel: NSPanel?
+    private var hostingView: NSHostingView<TransferStatusCard>?
+
+    func show(_ card: TransferStatusCard, on screen: NSScreen, appearance: NSAppearance? = nil) {
+        if let hostingView {
+            hostingView.rootView = card
+        } else {
+            let hostingView = NSHostingView(rootView: card)
+            self.hostingView = hostingView
+            panel = ToastWindow.makePanel(hostingView: hostingView)
+            panel?.identifier = NSUserInterfaceItemIdentifier("BetterShot.TransferToast")
+            panel?.title = "Export and sharing status"
+        }
+        guard let panel else { return }
+        panel.appearance = appearance
+        panel.setFrameOrigin(ToastWindow.origin(for: panel.frame.size, in: screen.visibleFrame))
+        // Progress updates must not raise windows or steal keyboard focus.
+        if !panel.isVisible { panel.orderFrontRegardless() }
+    }
+
+    func hide() {
+        panel?.orderOut(nil)
+        panel?.contentView = nil
+        hostingView = nil
+        panel = nil
+    }
+}
+
 @MainActor
 final class TransferToastAnchorView: NSView {
     private var card: TransferStatusCard?
-    private var panel: NSPanel?
-    private var hostingView: NSHostingView<TransferStatusCard>?
+    private let toast = TransferToastPanel()
 
     func update(card: TransferStatusCard?) {
         self.card = card
@@ -445,25 +475,9 @@ final class TransferToastAnchorView: NSView {
 
     @objc private func refresh() {
         guard let card, let window, window.isVisible, let screen = window.screen else {
-            panel?.orderOut(nil)
-            panel?.contentView = nil
-            hostingView = nil
-            panel = nil
+            toast.hide()
             return
         }
-        if let hostingView {
-            hostingView.rootView = card
-        } else {
-            let hostingView = NSHostingView(rootView: card)
-            self.hostingView = hostingView
-            panel = ToastWindow.makePanel(hostingView: hostingView)
-            panel?.identifier = NSUserInterfaceItemIdentifier("BetterShot.TransferToast")
-            panel?.title = "Export and sharing status"
-        }
-        guard let panel else { return }
-        panel.appearance = window.appearance
-        panel.setFrameOrigin(ToastWindow.origin(for: panel.frame.size, in: screen.visibleFrame))
-        // Progress updates must not raise windows or steal keyboard focus.
-        if !panel.isVisible { panel.orderFrontRegardless() }
+        toast.show(card, on: screen, appearance: window.appearance)
     }
 }

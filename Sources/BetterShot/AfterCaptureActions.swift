@@ -179,6 +179,13 @@ enum AfterCaptureActions {
         }
     }
 
+    /// What is left for a recording that was made for a GIF, after History and the editor have its footage. Nobody asked
+    /// for the video, so when the GIF was canceled or failed, the video only shows its card.
+    static func actions(onceMade gif: URL?, from actions: Set<AfterCaptureAction>) -> Set<AfterCaptureAction> {
+        if gif != nil { return actions.subtracting([.openVideoEditor]) }
+        return actions.contains(.openVideoEditor) ? [] : actions.intersection([.showOverlay])
+    }
+
     static func enabledActions(for type: AfterCaptureType) -> Set<AfterCaptureAction> {
         Set(AfterCaptureAction.actions(for: type).filter { isEnabled($0, for: type) })
     }

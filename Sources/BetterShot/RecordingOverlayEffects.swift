@@ -2,65 +2,15 @@
 //  RecordingOverlayEffects.swift
 //  BetterShot
 //
-//  Post-record input feedback drawn by Studio: the click pulse and the
-//  keystroke caption. Both are reconstructed from the input.json sidecar on
-//  the source timeline, so they can be toggled and styled in the editor and
-//  render pixel-identically in the live preview and the offline exporter.
+//  Post-record input feedback drawn by Studio: the keystroke caption (the
+//  click mark is in RecordingPressEffect). It is reconstructed from the
+//  input.json sidecar on the source timeline, so it can be toggled and styled
+//  in the editor and renders pixel-identically in the live preview and the
+//  offline exporter.
 //
 
 import CoreGraphics
 import Foundation
-
-// MARK: - Click feedback
-
-nonisolated struct PointerPressEffectGeometry: Sendable {
-    var impactRadius: CGFloat
-    var impactOpacity: Double
-    var rippleRadius: CGFloat
-    var rippleOpacity: Double
-    var rippleLineWidth: CGFloat
-}
-
-/// Shared preview/export math for a crisp impact followed by a quieter ripple.
-/// The effect stays anchored to the recorded press coordinate rather than the
-/// cursor spring, so the marked target is exact even during a fast movement.
-nonisolated enum PointerPressEffectStyle {
-    /// macOS system blue.
-    static let color: (red: Double, green: Double, blue: Double) = (0, 122.0 / 255.0, 1)
-    static let duration: TimeInterval = 0.4
-    private static let impactDuration: TimeInterval = 0.12
-    private static let rippleDelay: TimeInterval = 0.06
-
-    /// `referenceHeight` is the unzoomed content height. Camera transforms move
-    /// the effect but never inflate its on-screen size.
-    static func geometry(
-        progress: Double,
-        referenceHeight: CGFloat,
-        cursorScale: CGFloat
-    ) -> PointerPressEffectGeometry {
-        let age = min(max(progress, 0), 1) * duration
-        let base = referenceHeight * CGFloat(21.0 / 1_080.0) * cursorScale
-        let impactProgress = min(max(age / impactDuration, 0), 1)
-        let impactEase = easeOutCubic(impactProgress)
-        let rippleProgress = min(max(
-            (age - rippleDelay) / (duration - rippleDelay),
-            0
-        ), 1)
-        let rippleEase = easeOutCubic(rippleProgress)
-        return PointerPressEffectGeometry(
-            impactRadius: base * CGFloat(0.38 + 0.34 * impactEase),
-            impactOpacity: age <= impactDuration ? 0.38 * (1 - impactEase) : 0,
-            rippleRadius: base * CGFloat(0.62 + 0.93 * rippleEase),
-            rippleOpacity: age >= rippleDelay ? 0.44 * (1 - rippleEase) : 0,
-            rippleLineWidth: max(1, base * CGFloat(0.14 - 0.07 * rippleEase))
-        )
-    }
-
-    private static func easeOutCubic(_ progress: Double) -> Double {
-        let clamped = min(max(progress, 0), 1)
-        return 1 - pow(1 - clamped, 3)
-    }
-}
 
 // MARK: - Keystroke caption placement
 
@@ -181,11 +131,24 @@ nonisolated struct KeystrokeCaptionTimeline: Sendable {
     }
 }
 
+// MARK: - Keystroke caption look
+
+/// How a shortcut caption is drawn. The defaults draw the caption of earlier versions.
+nonisolated struct KeystrokeCaptionLook: Codable, Equatable, Sendable {
+    enum Style: String, Codable, CaseIterable, Sendable {
+        case dark, light, outline
+
+        var title: String { rawValue.capitalized }
+    }
+
+    var size = RecordingMarkSize.medium
+    var style = Style.dark
+}
+
 // MARK: - Keystroke caption metrics
 
-/// Geometry shared verbatim by the SwiftUI preview and the CoreGraphics
-/// exporter. Everything derives from the recording card's height so the
-/// caption is stable under zoom and identical at any render resolution.
+/// Everything derives from the recording card's height so the caption is
+/// stable under zoom and identical at any render resolution.
 nonisolated struct KeystrokeCaptionMetrics: Sendable {
     let fontSize: CGFloat
     let paddingHorizontal: CGFloat
@@ -193,7 +156,6 @@ nonisolated struct KeystrokeCaptionMetrics: Sendable {
     let cornerRadius: CGFloat
     let margin: CGFloat
 
-    static let backgroundAlpha: Double = 0.62
     static let modifierAlpha: Double = 0.7
 
     /// The caption text drawn for a frame: modifiers, a space, then the key.
@@ -202,8 +164,8 @@ nonisolated struct KeystrokeCaptionMetrics: Sendable {
         return (modifiers.isEmpty ? "" : modifiers + " ", frame.key)
     }
 
-    init(cardHeight: CGFloat) {
-        fontSize = max(11, cardHeight * 0.033)
+    init(cardHeight: CGFloat, size: RecordingMarkSize = .medium) {
+        fontSize = max(11, cardHeight * 0.033) * size.scale
         paddingHorizontal = fontSize * 0.72
         paddingVertical = fontSize * 0.46
         // One rounded container; radius stays proportional to the pill so it

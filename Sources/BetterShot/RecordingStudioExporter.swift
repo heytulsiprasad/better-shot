@@ -5,9 +5,9 @@
 //  Offline compositor for studio exports: decodes the screen (and camera)
 //  recordings frame by frame, draws each frame through the same
 //  RecordingStudioLayout / ViewportTimeline math the live preview
-//  uses, and writes a new H.264 or HEVC movie. Audio tracks (system + microphone)
-//  are mixed and passed through on the unchanged timeline, unless the
-//  project imported a soundtrack to replace them.
+//  uses, and writes a new H.264 or HEVC movie, or a silent GIF. Audio tracks
+//  (system + microphone) are mixed and passed through on the unchanged timeline,
+//  unless the project imported a soundtrack to replace them.
 //
 //  Static backgrounds, clipping masks, and camera decoration are cached.
 //  Core Image composites media directly into the encoder buffer; Quartz
@@ -63,6 +63,12 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
         let crop: CGRect
         let masks: [RecordingMaskSegment]
         let timeline3D: Recording3DTimeline
+        /// Non-nil writes a silent GIF with its own size and frame rate instead of a movie.
+        let gif: RecordingGIFSettings?
+        let keystrokeLook: KeystrokeCaptionLook
+        /// What the audio tracks of `screenURL` hold, in order, and how loud each one plays.
+        let audioSources: [RecordingAudioSource]
+        let audioLevels: RecordingAudioLevels
 
         init(
             screenURL: URL,
@@ -85,7 +91,11 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
             fitContentAspect: CGFloat? = nil,
             crop: CGRect = RecordingVideoCrop.unit,
             masks: [RecordingMaskSegment] = [],
-            timeline3D: Recording3DTimeline = .empty
+            timeline3D: Recording3DTimeline = .empty,
+            gif: RecordingGIFSettings? = nil,
+            keystrokeLook: KeystrokeCaptionLook = KeystrokeCaptionLook(),
+            audioSources: [RecordingAudioSource] = [],
+            audioLevels: RecordingAudioLevels = RecordingAudioLevels()
         ) {
             self.screenURL = screenURL
             self.cameraURL = cameraURL
@@ -108,6 +118,14 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
             self.crop = crop
             self.masks = masks
             self.timeline3D = timeline3D
+            self.gif = gif
+            self.keystrokeLook = keystrokeLook
+            self.audioSources = audioSources
+            self.audioLevels = audioLevels
+        }
+
+        var framesPerSecond: Double {
+            Double(gif?.frameRate ?? exportSettings.effectiveFrameRate.framesPerSecond)
         }
     }
 
@@ -181,10 +199,8 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
             duration: CMTime(seconds: clipTimeline.duration, preferredTimescale: 600)
         )
 
-        let outputSize = Self.outputSize(
-            source: configuration.canvasSize,
-            resolution: configuration.exportSettings.resolution
-        )
+        let outputSize = configuration.gif?.canvasSize(for: configuration.canvasSize)
+            ?? configuration.exportSettings.resolution.outputSize(for: configuration.canvasSize)
         let canvasWidth = max(2, Int(outputSize.width.rounded()) & ~1)
         let canvasHeight = max(2, Int(outputSize.height.rounded()) & ~1)
         let canvasSize = CGSize(width: canvasWidth, height: canvasHeight)
@@ -208,7 +224,7 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
         // while the screen reader stays on the composed video.
         var audioOutput: AVAssetReaderAudioMixOutput?
         var replacementReader: AVAssetReader?
-        if !configuration.exportSettings.removeAudio {
+        if configuration.gif == nil, !configuration.exportSettings.removeAudio {
             if let replacementURL = configuration.audioReplacementURL {
                 let replacementAsset = AVURLAsset(url: replacementURL)
                 let replacementTracks = try await replacementAsset.loadTracks(withMediaType: .audio)
@@ -232,6 +248,8 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
                     audioSettings: nil
                 )
                 output.alwaysCopiesSampleData = false
+                output.audioMix = RecordingAudioMix.make(
+                    tracks: audioTracks, sources: configuration.audioSources, levels: configuration.audioLevels)
                 screenReader.add(output)
                 audioOutput = output
             }
@@ -242,9 +260,44 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
             offset: configuration.cameraOffset
         )
 
+        if let gif = configuration.gif {
+            let outputURL = Self.temporaryOutputURL(fileExtension: RecordingGIFFile.fileExtension)
+            defer {
+                screenReader.cancelReading()
+                cameraFeed?.cancel()
+            }
+            do {
+                guard screenReader.startReading() else {
+                    throw screenReader.error ?? ExportError.writerFailed(nil)
+                }
+                let writer = try RecordingGIFWriter(
+                    url: outputURL, width: canvasWidth, height: canvasHeight, loops: gif.loops)
+                try await pumpVideo(
+                    output: videoOutput,
+                    sink: .gif(writer),
+                    compositor: StudioFrameCompositor(configuration: configuration, canvasSize: canvasSize,
+                                                      includeBubble: cameraFeed != nil),
+                    cameraFeed: cameraFeed,
+                    clipTimeline: clipTimeline,
+                    frameRate: configuration.framesPerSecond,
+                    cancelFlag: cancelFlag,
+                    progress: progress
+                )
+                if screenReader.status == .failed {
+                    throw screenReader.error ?? ExportError.writerFailed(nil)
+                }
+                try writer.finish(at: clipTimeline.duration)
+            } catch {
+                try? FileManager.default.removeItem(at: outputURL)
+                throw error
+            }
+            progress(1)
+            return outputURL
+        }
+
         // Writer
         let container = configuration.exportSettings.effectiveContainer
-        let outputURL = Self.temporaryOutputURL(container: container)
+        let outputURL = Self.temporaryOutputURL(fileExtension: container.fileExtension)
         let writer = try AVAssetWriter(outputURL: outputURL, fileType: container.fileType)
         // Faststart puts the index ahead of the media so a shared link plays
         // before it finishes downloading. The writer pays for that with an
@@ -323,13 +376,11 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
         do {
             async let videoDone: Void = pumpVideo(
                 output: videoOutput,
-                input: videoInput,
-                adaptor: adaptor,
+                sink: .movie(writer, videoInput, adaptor),
                 compositor: compositor,
                 cameraFeed: cameraFeed,
                 clipTimeline: clipTimeline,
-                frameRate: Double(configuration.exportSettings.effectiveFrameRate.framesPerSecond),
-                writer: writer,
+                frameRate: configuration.framesPerSecond,
                 cancelFlag: cancelFlag,
                 progress: progress
             )
@@ -376,15 +427,26 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
         return outputURL
     }
 
+    /// Where rendered frames go.
+    private nonisolated enum FrameSink {
+        case movie(AVAssetWriter, AVAssetWriterInput, AVAssetWriterInputPixelBufferAdaptor)
+        case gif(RecordingGIFWriter)
+
+        var pixelBufferPool: CVPixelBufferPool? {
+            switch self {
+            case .movie(_, _, let adaptor): adaptor.pixelBufferPool
+            case .gif(let writer): writer.pixelBufferPool
+            }
+        }
+    }
+
     private func pumpVideo(
         output: AVAssetReaderTrackOutput,
-        input: AVAssetWriterInput,
-        adaptor: AVAssetWriterInputPixelBufferAdaptor,
+        sink: FrameSink,
         compositor: StudioFrameCompositor,
         cameraFeed: CameraFrameFeed?,
         clipTimeline: RecordingClipTimeline,
         frameRate: Double,
-        writer: AVAssetWriter,
         cancelFlag: CancelFlag,
         progress: @escaping @Sendable (Double) -> Void
     ) async throws {
@@ -412,23 +474,31 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
 
         // Three retained frames overlap decode, GPU work, and hardware encoding
         // without allowing a long export to accumulate full-resolution buffers.
-        var pendingFrames: [(task: CIRenderTask, image: CIImage, buffer: CVPixelBuffer, time: CMTime)] = []
+        var pendingFrames: [(task: CIRenderTask, image: CIImage, buffer: CVPixelBuffer, time: TimeInterval)] = []
         defer {
             for frame in pendingFrames {
                 withExtendedLifetime(frame.image) { _ = try? frame.task.waitUntilCompleted() }
             }
         }
         func appendFirstFrame() async throws {
-            while !input.isReadyForMoreMediaData {
-                if cancelFlag.isCancelled { throw ExportError.cancelled }
-                try Task.checkCancellation()
-                guard writer.status == .writing else { throw ExportError.writerFailed(writer.error) }
-                try await Task.sleep(nanoseconds: 2_000_000)
+            if case .movie(let writer, let input, _) = sink {
+                while !input.isReadyForMoreMediaData {
+                    if cancelFlag.isCancelled { throw ExportError.cancelled }
+                    try Task.checkCancellation()
+                    guard writer.status == .writing else { throw ExportError.writerFailed(writer.error) }
+                    try await Task.sleep(nanoseconds: 2_000_000)
+                }
             }
             let frame = pendingFrames.removeFirst()
             try withExtendedLifetime(frame.image) { try frame.task.waitUntilCompleted() }
-            if !adaptor.append(frame.buffer, withPresentationTime: frame.time) {
-                throw ExportError.writerFailed(writer.error)
+            switch sink {
+            case .movie(let writer, _, let adaptor):
+                let time = CMTime(seconds: frame.time, preferredTimescale: 600)
+                if !adaptor.append(frame.buffer, withPresentationTime: time) {
+                    throw ExportError.writerFailed(writer.error)
+                }
+            case .gif(let writer):
+                try writer.append(frame.buffer, until: min(frame.time + 1 / frameRate, duration))
             }
         }
 
@@ -458,7 +528,7 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
             // render.
             guard let sourceBuffer = currentBuffer ?? pending?.buffer else { break }
 
-            guard let pool = adaptor.pixelBufferPool else {
+            guard let pool = sink.pixelBufferPool else {
                 throw ExportError.writerFailed(nil)
             }
             var destinationBuffer: CVPixelBuffer?
@@ -482,8 +552,7 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
                     into: destinationBuffer
                 )
 
-                let pts = CMTime(seconds: editorTime, preferredTimescale: 600)
-                pendingFrames.append((render.task, render.image, destinationBuffer, pts))
+                pendingFrames.append((render.task, render.image, destinationBuffer, editorTime))
             }
             if pendingFrames.count == 3 { try await appendFirstFrame() }
             if frame % 10 == 0 {
@@ -495,7 +564,7 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
             try Task.checkCancellation()
             try await appendFirstFrame()
         }
-        input.markAsFinished()
+        if case .movie(_, let input, _) = sink { input.markAsFinished() }
     }
 
     private func pumpAudio(
@@ -522,33 +591,12 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
         input.markAsFinished()
     }
 
-    private static func temporaryOutputURL(container: VideoExportContainer) -> URL {
+    private static func temporaryOutputURL(fileExtension: String) -> URL {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("BetterShot", isDirectory: true)
             .appendingPathComponent("StudioExports", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return directory.appendingPathComponent("\(UUID().uuidString).\(container.fileExtension)")
-    }
-
-    private static func outputSize(
-        source: CGSize,
-        resolution: VideoCompressionResolution
-    ) -> CGSize {
-        guard source.width > 0, source.height > 0 else {
-            return CGSize(width: 1920, height: 1080)
-        }
-        let requestedHeight: CGFloat?
-        switch resolution {
-        case .original: requestedHeight = nil
-        case .p1080: requestedHeight = 1080
-        case .p720: requestedHeight = 720
-        case .p480: requestedHeight = 480
-        }
-        guard let requestedHeight, source.height > requestedHeight else { return source }
-        return CGSize(
-            width: source.width * requestedHeight / source.height,
-            height: requestedHeight
-        )
+        return directory.appendingPathComponent("\(UUID().uuidString).\(fileExtension)")
     }
 
     /// sRGB tagging needs macOS 15; earlier writers keep the BT.709 transfer for encoder and buffers alike.
@@ -651,6 +699,7 @@ nonisolated final class StudioFrameCompositor: @unchecked Sendable {
     private let showsPressEffects: Bool
     private let keystrokeTimeline: KeystrokeCaptionTimeline?
     private let keystrokePlacement: RecordingKeystrokePlacement
+    private let keystrokeLook: KeystrokeCaptionLook
     private let subtitleTimeline: SubtitleTimeline?
     private let subtitleStyle: SubtitleBarStyle
     private let karaokeTimeline: KaraokeTimeline?
@@ -743,7 +792,8 @@ nonisolated final class StudioFrameCompositor: @unchecked Sendable {
         crop: CGRect = RecordingVideoCrop.unit,
         masks: [RecordingMaskSegment] = [],
         timeline3D: Recording3DTimeline = .empty,
-        maximumBlurSamples: Int = 4
+        maximumBlurSamples: Int = 4,
+        keystrokeLook: KeystrokeCaptionLook = KeystrokeCaptionLook()
     ) {
         self.style = style
         self.maximumBlurSamples = max(1, maximumBlurSamples)
@@ -760,6 +810,7 @@ nonisolated final class StudioFrameCompositor: @unchecked Sendable {
         self.showsPressEffects = showsPressEffects
         self.keystrokeTimeline = keystrokeTimeline
         self.keystrokePlacement = keystrokePlacement
+        self.keystrokeLook = keystrokeLook
         self.subtitleTimeline = subtitleTimeline
         self.subtitleStyle = subtitleStyle
         self.karaokeTimeline = karaokeTimeline
@@ -785,11 +836,13 @@ nonisolated final class StudioFrameCompositor: @unchecked Sendable {
                   keystrokeTimeline: c.keystrokeTimeline, keystrokePlacement: c.keystrokePlacement,
                   subtitleTimeline: preview ? nil : c.subtitleTimeline, subtitleStyle: c.subtitleStyle,
                   karaokeTimeline: preview ? nil : c.karaokeTimeline, includeBubble: includeBubble,
-                  outputFrameInterval: 1 / Double(c.exportSettings.effectiveFrameRate.framesPerSecond),
+                  outputFrameInterval: 1 / c.framesPerSecond,
                   reframe: c.reframe, fitContentAspect: c.fitContentAspect, crop: c.crop,
                   // The AVPlayerItem supplies masked pixels to its video output.
                   masks: preview ? [] : c.masks, timeline3D: c.timeline3D,
-                  maximumBlurSamples: c.exportSettings.speed.motionBlurSamples)
+                  // At the long frames of a GIF the samples would show as separate copies.
+                  maximumBlurSamples: c.gif == nil ? c.exportSettings.speed.motionBlurSamples : 1,
+                  keystrokeLook: c.keystrokeLook)
     }
 
     /// The preview calls this on its serial render owner. Existing GPU graphs retain
@@ -935,9 +988,7 @@ nonisolated final class StudioFrameCompositor: @unchecked Sendable {
             // through the same viewport transform and rounded-card clip as the
             // source pixels.
             if pointerTimeline != nil {
-                result = try raster { context in
-                    drawPointer(editorTime: editorTime, in: context)
-                }.composited(over: result)
+                result = try overlaying(result) { drawPointer(editorTime: editorTime, in: $0) }
             }
         }
 
@@ -971,10 +1022,10 @@ nonisolated final class StudioFrameCompositor: @unchecked Sendable {
             result = try flattened(result, in: canvas)
         }
         if keystrokeTimeline != nil {
-            result = try raster { drawKeystrokeCaption(at: sourceTime, in: $0) }.composited(over: result)
+            result = try overlaying(result) { drawKeystrokeCaption(at: sourceTime, in: $0) }
         }
         if subtitleTimeline != nil {
-            result = try raster { drawSubtitleBar(at: sourceTime, in: $0) }.composited(over: result)
+            result = try overlaying(result) { drawSubtitleBar(at: sourceTime, in: $0) }
         }
         return result
     }
@@ -987,6 +1038,14 @@ nonisolated final class StudioFrameCompositor: @unchecked Sendable {
         guard let buffer else { throw RecordingStudioExporter.ExportError.writerFailed(nil) }
         renderContext.render(image, to: buffer, bounds: canvas, colorSpace: colorSpace)
         return CIImage(cvPixelBuffer: buffer, options: [.colorSpace: colorSpace])
+    }
+
+    /// Blends a drawing over the picture in sRGB, as SwiftUI does in the studio preview.
+    /// Core Image blends in linear light, where a translucent dark shape comes out lighter.
+    private func overlaying(_ picture: CIImage, with draw: (CGContext) -> Void) throws -> CIImage {
+        let drawing = try raster(draw)
+        return CIBlendKernel.sourceOver.apply(foreground: drawing, background: picture, colorSpace: colorSpace)
+            ?? drawing.composited(over: picture)
     }
 
     private func raster(_ draw: (CGContext) -> Void) throws -> CIImage {
@@ -1061,38 +1120,23 @@ nonisolated final class StudioFrameCompositor: @unchecked Sendable {
                 x: drawRect.minX + press.location.x * drawRect.width,
                 y: canvasSize.height - (drawRect.minY + press.location.y * drawRect.height)
             )
-            let effect = PointerPressEffectStyle.geometry(
-                progress: press.progress,
-                referenceHeight: layout.contentFillSize.height,
-                cursorScale: pointerScale
-            )
-            let accent = PointerPressEffectStyle.color
+            let look = style.cursor.pressLook ?? PointerPressLook()
             context.saveGState()
-            context.setFillColor(CGColor(
-                red: accent.red,
-                green: accent.green,
-                blue: accent.blue,
-                alpha: press.impactEnabled ? effect.impactOpacity : 0
-            ))
-            context.fillEllipse(in: CGRect(
-                x: pressTip.x - effect.impactRadius,
-                y: pressTip.y - effect.impactRadius,
-                width: effect.impactRadius * 2,
-                height: effect.impactRadius * 2
-            ))
-            context.setStrokeColor(CGColor(
-                red: accent.red,
-                green: accent.green,
-                blue: accent.blue,
-                alpha: press.rippleEnabled ? effect.rippleOpacity : 0
-            ))
-            context.setLineWidth(effect.rippleLineWidth)
-            context.strokeEllipse(in: CGRect(
-                x: pressTip.x - effect.rippleRadius,
-                y: pressTip.y - effect.rippleRadius,
-                width: effect.rippleRadius * 2,
-                height: effect.rippleRadius * 2
-            ))
+            for shape in press.shapes(
+                for: look, referenceHeight: layout.contentFillSize.height, cursorScale: pointerScale) {
+                let color = CGColor(srgbRed: look.red, green: look.green, blue: look.blue, alpha: shape.opacity)
+                let circle = CGRect(
+                    x: pressTip.x - shape.radius, y: pressTip.y - shape.radius,
+                    width: shape.radius * 2, height: shape.radius * 2)
+                if let lineWidth = shape.lineWidth {
+                    context.setStrokeColor(color)
+                    context.setLineWidth(lineWidth)
+                    context.strokeEllipse(in: circle)
+                } else {
+                    context.setFillColor(color)
+                    context.fillEllipse(in: circle)
+                }
+            }
             context.restoreGState()
         }
 
@@ -1121,70 +1165,11 @@ nonisolated final class StudioFrameCompositor: @unchecked Sendable {
     }
 
     private func drawKeystrokeCaption(at time: TimeInterval, in context: CGContext) {
-        guard let keystrokeTimeline,
-              let caption = keystrokeTimeline.frame(at: time) else {
-            return
-        }
-
-        let metrics = KeystrokeCaptionMetrics(cardHeight: layout.cardRect.height)
-        let font = Self.captionFont(size: metrics.fontSize)
-        let (modifierText, keyText) = KeystrokeCaptionMetrics.text(for: caption)
-
-        let text = NSMutableAttributedString()
-        if !modifierText.isEmpty {
-            text.append(NSAttributedString(string: modifierText, attributes: [
-                NSAttributedString.Key(kCTFontAttributeName as String): font,
-                NSAttributedString.Key(kCTForegroundColorAttributeName as String):
-                    CGColor(gray: 1, alpha: KeystrokeCaptionMetrics.modifierAlpha)
-            ]))
-        }
-        text.append(NSAttributedString(string: keyText, attributes: [
-            NSAttributedString.Key(kCTFontAttributeName as String): font,
-            NSAttributedString.Key(kCTForegroundColorAttributeName as String):
-                CGColor(gray: 1, alpha: 1)
-        ]))
-
-        let line = CTLineCreateWithAttributedString(text)
-        var ascent: CGFloat = 0
-        var descent: CGFloat = 0
-        var leading: CGFloat = 0
-        let textWidth = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
-        guard textWidth > 0 else { return }
-
-        let pillSize = CGSize(
-            width: textWidth + metrics.paddingHorizontal * 2,
-            height: ascent + descent + metrics.paddingVertical * 2
+        guard let caption = keystrokeTimeline?.frame(at: time) else { return }
+        KeystrokeCaptionDrawing.draw(
+            caption, look: keystrokeLook, placement: keystrokePlacement,
+            cardRect: layout.cardRect, canvasHeight: canvasSize.height, in: context
         )
-        let origin = metrics.pillOrigin(
-            pillSize: pillSize,
-            cardRect: layout.cardRect,
-            placement: keystrokePlacement
-        )
-        let pillRect = flipped(CGRect(origin: origin, size: pillSize))
-
-        context.saveGState()
-        context.setAlpha(CGFloat(caption.opacity))
-        context.translateBy(x: pillRect.midX, y: pillRect.midY)
-        context.scaleBy(x: CGFloat(caption.scale), y: CGFloat(caption.scale))
-        context.translateBy(x: -pillRect.midX, y: -pillRect.midY)
-
-        let radius = min(metrics.cornerRadius, pillRect.height / 2)
-        context.addPath(CGPath(
-            roundedRect: pillRect,
-            cornerWidth: radius,
-            cornerHeight: radius,
-            transform: nil
-        ))
-        context.setFillColor(CGColor(gray: 0, alpha: KeystrokeCaptionMetrics.backgroundAlpha))
-        context.fillPath()
-
-        context.textMatrix = .identity
-        context.textPosition = CGPoint(
-            x: pillRect.minX + metrics.paddingHorizontal,
-            y: pillRect.midY - (ascent - descent) / 2
-        )
-        CTLineDraw(line, context)
-        context.restoreGState()
     }
 
     private func drawSubtitleBar(at time: TimeInterval, in context: CGContext) {
@@ -1202,7 +1187,7 @@ nonisolated final class StudioFrameCompositor: @unchecked Sendable {
         var fontSize = metrics.fontSize
         var wrappedLines: [CTLine] = []
         for _ in 0..<3 {
-            let font = Self.captionFont(size: fontSize)
+            let font = KeystrokeCaptionDrawing.font(size: fontSize)
             let attributed = subtitleAttributedText(plainText: text, at: time, font: font)
             wrappedLines = Self.wrapLines(attributed, width: maximumTextWidth)
             if wrappedLines.count <= SubtitleBarMetrics.maximumLineCount || fontSize <= 11 {
@@ -1314,12 +1299,6 @@ nonisolated final class StudioFrameCompositor: @unchecked Sendable {
             ))
         }
         return text
-    }
-
-    private static func captionFont(size: CGFloat) -> CTFont {
-        let descriptor = NSFont.systemFont(ofSize: size, weight: .semibold).fontDescriptor
-        let rounded = descriptor.withDesign(.rounded) ?? descriptor
-        return CTFontCreateWithFontDescriptor(rounded as CTFontDescriptor, size, nil)
     }
 
     private func artwork(

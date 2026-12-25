@@ -113,6 +113,11 @@ private func checkAfterRecording(image: CGImage, _ fixture: CardFixture) async t
         }
         overlay.clearAll()
     }
+    precondition(AfterCaptureActions.actions(onceMade: fixture.source, from: [.showOverlay, .save, .openVideoEditor]) == [.showOverlay, .save],
+                 "A GIF goes where the list says; the editor is open already")
+    precondition(AfterCaptureActions.actions(onceMade: nil, from: [.showOverlay, .save, .copy, .upload]) == [.showOverlay]
+        && AfterCaptureActions.actions(onceMade: nil, from: [.showOverlay, .save, .openVideoEditor]).isEmpty,
+                 "Without its GIF the video is only shown, never saved, copied, or uploaded")
     print("PASS after-recording actions: History first, editor instead of the card, Save, Copy, Upload, and other media")
 }
 

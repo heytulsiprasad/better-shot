@@ -114,7 +114,8 @@ final class CloudUploader {
     /// Downscales and re-encodes the render before a single byte is uploaded;
     /// the original file always wins when it is already the smaller one.
     nonisolated private static func compressedImage(at url: URL, named name: String, into directory: URL) -> URL {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+        // A smaller copy of an animation would show only its first picture.
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(source) == 1,
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             return url
         }

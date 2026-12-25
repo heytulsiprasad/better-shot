@@ -96,6 +96,17 @@ struct RecordingSaveCheck {
         try FileManager.default.removeItem(at: first)
         let afterMove = try await RecordingDeliverable.saveToDefaultLocation(for: raw)
         assert(afterMove != first && VideoFileActions.calls == 2, "a saved file that was moved away is written again as a new file")
+        // A recording that became a GIF is saved beside its video, and nothing is rendered for it.
+        let gif = session.appendingPathComponent("Test.gif")
+        try Data("animation".utf8).write(to: gif)
+        let renders = RecordingSessionRenderer.calls
+        let savedGIF = try await RecordingDeliverable.saveToDefaultLocation(for: gif)
+        let savedAgain = try await RecordingDeliverable.saveToDefaultLocation(for: gif)
+        assert(savedGIF.pathExtension == "gif" && savedAgain == savedGIF, "saving a GIF again replaces that file")
+        assert((try? Data(contentsOf: savedGIF)) == Data("animation".utf8))
+        assert(RecordingSessionRenderer.calls == renders && !RecordingDeliverable.needsRender(for: gif))
+        assert(RecordingDeliverable.exportURL(for: RecordingDeliverable.session(for: gif)!)?.path == afterMove.path
+               && (try? Data(contentsOf: afterMove)) == Data("flattened".utf8), "the saved video stays as it is")
         let standalone = root.appendingPathComponent("standalone.mp4")
         try Data("standalone".utf8).write(to: standalone)
         let copied = try await RecordingDeliverable.saveToDefaultLocation(for: standalone)

@@ -58,6 +58,8 @@ extension ShortcutService {
         case pauseRecording = 42
         case restartRecording = 43
         case discardRecording = 44
+        case recordGIF = 45
+        case openVideo = 46
         case togglePreviews = 50
         case savePreviews = 51
         case closePreviews = 52
@@ -165,6 +167,8 @@ extension ShortcutService {
             case .pauseRecording: "Pause / Resume Recording"
             case .restartRecording: "Restart Recording"
             case .discardRecording: "Discard Recording"
+            case .recordGIF: "Record Area as GIF"
+            case .openVideo: "Open Video from File"
             case .togglePreviews: "Hide / Show Capture Deck"
             case .savePreviews: "Save All Captures in Deck"
             case .closePreviews: "Close All Captures in Deck"
@@ -248,6 +252,8 @@ extension ShortcutService {
             case .region, .fullscreen, .window, .previousRegion, .timedRegion, .regionCopy, .regionSave, .regionEdit, .regionPin, .scrollCapture: .screenshots
             case .ocr, .ocrSingleLine, .colorPicker, .ocrFile: .ocr
             case .recordingOptions, .recordArea, .stopRecording, .pauseRecording, .restartRecording, .discardRecording: .recording
+            case .recordGIF: .recording
+            case .openVideo: .general
             case .togglePreviews, .savePreviews, .closePreviews: .preview
             case .imageBackground, .imageSelect, .imageCrop, .imageRectangle, .imageFilledRectangle, .imageEllipse, .imageLine, .imageArrow, .imageFreehand, .imageCounter, .imageText, .imageHighlight, .imagePixelate, .imageBlur: .imageTools
             case .imageSave, .imageExport, .imageCopy, .imageShare, .imageUndo, .imageRedo, .imageSelectAll, .imageDelete, .imageZoomIn, .imageZoomOut, .imageFit, .imageActualSize, .imageIncreaseSize, .imageDecreaseSize, .imageRotateLeft, .imageRotateRight, .imageFlipHorizontal, .imageFlipVertical: .imageEditing

@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 final class MenuBarPopoverController: NSObject {
     static let shared = MenuBarPopoverController()
 
-    private var statusItem: NSStatusItem?
+    private(set) var statusItem: NSStatusItem?
     private var panel: NSPanel?
     private(set) var isOpen = false
     private var eventMonitor: Any?
@@ -37,6 +37,33 @@ final class MenuBarPopoverController: NSObject {
         }
 
         statusItem = item
+        followRecording()
+    }
+
+    /// Shows how long a recording runs beside the icon, because the recording controls can be hidden.
+    private func followRecording() {
+        let recorder = ScreenRecordingManager.shared
+        withObservationTracking {
+            // Read in any case, so that the setting takes effect with the next second.
+            let time = recorder.formattedElapsedTime
+            let isPaused = recorder.state == .paused
+            let isShown = (isPaused || recorder.state == .recording) && AppPreferences.showRecordingTimeInMenuBar
+            showRecordingTime(isShown ? time : nil, isPaused: isPaused)
+        } onChange: {
+            Task { @MainActor in MenuBarPopoverController.shared.followRecording() }
+        }
+    }
+
+    private func showRecordingTime(_ time: String?, isPaused: Bool) {
+        let isDimmed = time != nil && isPaused
+        guard let statusItem, let button = statusItem.button,
+              button.title != time ?? "" || button.appearsDisabled != isDimmed else { return }
+        button.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        button.title = time ?? ""
+        button.imagePosition = time == nil ? .imageOnly : .imageLeading
+        button.appearsDisabled = isDimmed
+        button.setAccessibilityLabel(time.map { "BetterShot, \(isPaused ? "recording paused" : "recording"), \($0)" } ?? "BetterShot")
+        statusItem.length = time == nil ? NSStatusItem.squareLength : NSStatusItem.variableLength
     }
 
     func setVisible(_ visible: Bool) {
