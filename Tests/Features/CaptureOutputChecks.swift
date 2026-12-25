@@ -95,9 +95,8 @@ private func checkFormats(directory: URL) async throws {
     let longSave = try ScreenshotFileActions.saveCapture(from: longCard)
     precondition(longCard.pathExtension == "png" && longSave.pathExtension == "png",
                  "A picture that is too long for WebP becomes a PNG, got \(longCard.lastPathComponent) and \(longSave.lastPathComponent)")
-    let shortCard = try await capture(short)
+    let shortCard = try await capture(short), shortRaw = ScreenshotHistoryStore.shared.annotationEditorURL(for: shortCard)
     let shortSave = try ScreenshotFileActions.saveCapture(from: shortCard), shortData = try Data(contentsOf: shortSave)
-    let shortRaw = ScreenshotHistoryStore.shared.annotationEditorURL(for: shortCard)
     let grown = try await ScreenshotFileActions.saveCaptureInBackground(from: long, for: shortRaw, replacing: shortSave)
     let keptData = try? Data(contentsOf: shortSave)
     precondition(shortSave.pathExtension == "webp" && keptData == shortData && grown.pathExtension == "png"
