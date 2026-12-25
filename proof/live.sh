@@ -4,6 +4,7 @@
 label="$1"; app="$2"; stock="${3:-}"; out="$PWD/evidence/$label"; work="$(mktemp -d)"; mkdir -p "$out"
 lib="$HOME/Library/Application Support/BetterShot"; saves="$HOME/Pictures/BetterShot"
 swiftc -O proof/gen.swift -o "$work/gen" && swiftc -O proof/ui.swift -o "$work/ui" || exit 1
+clang -dynamiclib -fobjc-arc -framework AppKit proof/icon.m -o "$work/icon.dylib" || exit 1
 ui() { "$work/ui" "$@"; }
 note() { echo "$*" | tee -a "$out/notes.txt"; }
 "$work/gen" "$lib" "$saves" 2261
@@ -14,7 +15,7 @@ count() {
     "$(ls "$lib" | grep -c '\.png$')" "$(ls "$lib/bases" | wc -l)" "$(ls "$saves" | wc -l)" \
     "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$lib/history.json")" | tee -a "$out/counts.txt"
 }
-launch() { "$1/Contents/MacOS/BetterShot" >> "$out/app.log" 2>&1 & pid=$!; sleep "$2"; }
+launch() { DYLD_INSERT_LIBRARIES="$work/icon.dylib" "$1/Contents/MacOS/BetterShot" >> "$out/app.log" 2>&1 & pid=$!; sleep "$2"; }
 quit() { kill "$pid"; wait "$pid" 2>/dev/null; sleep 1; }
 shot() { screencapture -x "$out/$1.png"; }
 capture() { ui key 20 cmd,shift; note "$1: card after $(ui wait BetterShot 100 100) ms"; sleep 2; }
