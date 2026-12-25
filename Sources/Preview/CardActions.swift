@@ -103,12 +103,14 @@ extension AnnotationEditorModel {
 /// The share menu of macOS. The keyboard goes back when nobody chooses a service, or when the chosen one is done.
 private final class SharePicker: NSObject, NSSharingServicePickerDelegate, NSSharingServiceDelegate {
     private static var current: SharePicker?
+    private let keyWindow = NSApp.keyWindow
     private let keyboard = KeyboardLoan()
 
     static func show(_ file: URL, relativeTo frame: NSRect, of view: NSView, preferredEdge edge: NSRectEdge) {
         let picker = NSSharingServicePicker(items: [file])
         current = SharePicker()
         picker.delegate = current
+        view.window?.makeKey()  // Without the keyboard, Escape would not reach the menu.
         picker.show(relativeTo: frame, of: view, preferredEdge: edge)
     }
 
@@ -124,6 +126,7 @@ private final class SharePicker: NSObject, NSSharingServicePickerDelegate, NSSha
     func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: Error) { finish() }
 
     private func finish() {
+        keyWindow?.makeKey()
         keyboard.giveBack()
         Self.current = nil
     }

@@ -787,7 +787,8 @@ final class PreviewOverlay {
     }
 
     private func dismissalIsPaused(for url: URL) -> Bool {
-        if QuickLookPanel.isShowing(url) { return true }
+        // VoiceOver reads a card without the pointer or the keyboard on it, and that takes its time.
+        if QuickLookPanel.isShowing(url) || NSWorkspace.shared.isVoiceOverEnabled { return true }
         guard let panel, panel.isVisible else { return false }
         // The menu of a card reaches beyond the panel, and the pointer with it.
         return panel.frame.contains(NSEvent.mouseLocation) || RunLoop.main.currentMode == .eventTracking
@@ -1058,8 +1059,8 @@ struct PreviewCardView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(isVideo ? "Recording preview" : "Screenshot preview")
         .task(id: url) { await loadThumbnail() }
-        .task(id: isActive) {
-            guard isActive else { return }
+        .task(id: [isActive, showsActions]) {
+            guard showsActions else { return }
             // The film of a recording can be rendered, or drop out of date, while its card is up.
             if info == nil || RecordingDeliverable.session(for: url) != nil { info = await CaptureInfo.load(from: url) }
             if apps.isEmpty { apps = PreviewOverlay.apps(toOpen: url) }
