@@ -50,7 +50,7 @@ reveal() {
   ui move $((wx + ww - 260)) $((wy + wh / 2))
   for try in 1 2 3 4 5 6 7 8 9 10; do
     read -r x y < <(spot BetterShot "$1" "$2")
-    [ -n "${y:-}" ] || { note "NOT FOUND: $2"; return 1; }
+    [ -n "${y:-}" ] || { sleep 0.6; continue; }                       # the page is still on its way
     [ "$y" -gt $((wy + 90)) ] && [ "$y" -lt $((wy + wh - 90)) ] && return
     if [ "$y" -gt $((wy + wh - 90)) ]; then ui scroll 0 -60 "" 5; else ui scroll 0 60 "" 3; fi
     sleep 0.4
@@ -108,7 +108,7 @@ roll 02-finder-and-share 36
 if [ -n "$at" ]; then
   # Finder answers slowly on these machines, so the keyboard chooses the app in the menu.
   ui click $at; sleep 0.5; press Finder AXMenuBarItem File; sleep 0.8; ui move $(spot Finder AXMenuItem "Open With"); sleep 2; shot 02-open-with
-  ui key 124; sleep 0.5; ui type Better; sleep 0.8; shot 02-open-with-bettershot; ui key 36
+  ui key 124; sleep 0.8; ui key 125; sleep 0.8; shot 02-open-with-bettershot; ui key 36   # below the default app
   limit 10 "$WORK/ui" wait BetterShot 700 500 9000 > /dev/null || { ui key 53; ui key 53; at=""; }
 fi
 [ -n "$at" ] || { note "Finder does not answer, so macOS opens the file with BetterShot"; open -a "$APP" "$FILES/Guide.png"; }
