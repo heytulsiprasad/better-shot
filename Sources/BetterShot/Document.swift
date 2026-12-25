@@ -247,6 +247,8 @@ enum AnnoShapeGeometry {
                 return Polygon2d(points: outline.map { Vec.addXY(Vec($0), radius, radius) }, isFilled: true)
             }
             return Ellipse2d(width: props.diameter, height: props.diameter, isFilled: true)
+        case let .image(props):
+            return Rectangle2d(width: props.w, height: props.h, isFilled: true)
         }
     }
 

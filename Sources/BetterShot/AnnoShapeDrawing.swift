@@ -14,7 +14,8 @@ import Foundation
 /// with. Then come three passes, in this order:
 ///  1. Redactions, which transform screenshot pixels and so must sit under everything.
 ///  2. The spotlight: one dimming layer over the image with a hole punched per highlight shape.
-///  3. Every other shape, in z-order.
+///  3. Every other shape, in z-order. Pictures are part of what a redaction covers and the spotlight
+///     dims, but they are drawn in this pass, so each one gets its share of both here.
 enum AnnoShapeDrawing {
     /// Everything a draw needs to know about where the page sits and what it is drawn over.
     struct Target {
@@ -33,6 +34,8 @@ enum AnnoShapeDrawing {
         var sampleScale: CGFloat = 1
         /// The part of the page that `sample` can read, nil for all of it.
         var sampleLimit: CGRect?
+        /// The added picture that `sample` reads, nil for the screenshot.
+        var sampledPicture: AnnoShape?
         /// Clip applied to the spotlight layer and the highlighter, so they follow a rounded
         /// screenshot frame.
         var spotlightClip: CGPath?
@@ -40,6 +43,9 @@ enum AnnoShapeDrawing {
         /// Graphics lays an image into the rect it is given the same way up either way, so the
         /// flipped case has to invert it back.
         var isFlippedContext = false
+        /// True where a redaction must replace the pixels it was made from, because they are drawn in
+        /// the same layer and would show through its transparent parts.
+        var replacesPixels = false
 
         /// The screenshot when it lies under this context instead of in it. A highlighter needs its
         /// pixels to multiply with.
@@ -70,15 +76,30 @@ enum AnnoShapeDrawing {
             var layered = target
             if target.backdrop != nil {
                 layered.sample = { [covers] in sample($0, under: covers, target: target) }
+                // The next samples are made with the same pixels, and the export has one layer for all.
+                layered.replacesPixels = true
             }
-            guard let paint = drawRedaction(shape, document: document, in: context, target: layered),
+            guard let paint = drawRedaction(shape, in: context, target: layered),
                   let bounds = document.pageBounds(shape.id) else { continue }
             covers.append((bounds.cgRect.applying(target.transform), paint))
         }
 
-        drawSpotlight(shapes.filter { $0.isHighlight }, in: context, target: target)
+        let highlights = shapes.filter { $0.isHighlight }
+        drawSpotlight(highlights, in: context, target: target)
 
-        for shape in shapes where !shape.isRedaction && !shape.isHighlight {
+        for (index, shape) in shapes.enumerated() where !shape.isRedaction && !shape.isHighlight {
+            if shape.imageProps != nil, let bounds = document.pageBounds(shape.id) {
+                let covering = shapes[index...].filter { above in
+                    above.isRedaction && document.pageBounds(above.id)?.collides(bounds) == true
+                }
+                if !covering.isEmpty || !highlights.isEmpty {
+                    drawPicture(
+                        shape, bounds: bounds, under: covering, highlights: highlights,
+                        document: document, in: context, target: target
+                    )
+                    continue
+                }
+            }
             drawShape(shape, document: document, in: context, target: target)
         }
     }
@@ -139,6 +160,8 @@ enum AnnoShapeDrawing {
                 }
             case let .numbered(props):
                 drawNumbered(props, in: context)
+            case let .picture(props):
+                drawPicture(props, in: context, isCanvas: target.isFlippedContext)
             case .redaction, .spotlight:
                 // Handled by their own passes, which need the screenshot underneath.
                 break
@@ -146,6 +169,93 @@ enum AnnoShapeDrawing {
         }
         if isLayered { context.endTransparencyLayer() }
         context.restoreGState()
+    }
+
+    // MARK: - Picture
+
+    private static func drawPicture(_ props: ImageProps, in context: CGContext, isCanvas: Bool) {
+        let rect = CGRect(x: 0, y: 0, width: props.w, height: props.h)
+        let device = context.userSpaceToDeviceSpaceTransform
+        let longEdge = Swift.max(rect.width * hypot(device.a, device.b), rect.height * hypot(device.c, device.d))
+        guard let image = props.picture.image(
+            longEdge: isCanvas ? Swift.min(longEdge, AnnoPicture.maximumCanvasPixels) : longEdge
+        ) else { return }
+
+        context.saveGState()
+        // Core Graphics draws an image upwards, and shape space points down in every target.
+        context.translateBy(x: 0, y: rect.height)
+        context.scaleBy(x: 1, y: -1)
+        context.interpolationQuality = .high
+        context.draw(image, in: rect)
+        context.restoreGState()
+    }
+
+    /// A picture with redactions above it, or in a page with a spotlight. Both work on the picture's own
+    /// pixels in a layer of its own. So nothing sharp is left under the covered parts, other shapes don't
+    /// bleed into them, and what shows through the picture is not dimmed twice.
+    private static func drawPicture(
+        _ shape: AnnoShape,
+        bounds: Box,
+        under redactions: [AnnoShape],
+        highlights: [AnnoShape],
+        document: AnnoDocument,
+        in context: CGContext,
+        target: Target
+    ) {
+        var layer = target
+        layer.replacesPixels = true
+        layer.sampleScale = 1
+        layer.sampleLimit = bounds.cgRect
+        layer.sampledPicture = shape
+        // The redactions above find the ones below them too: a weak one must not show again what a strong
+        // one hides.
+        var covers: [Cover] = []
+
+        context.saveGState()
+        context.beginTransparencyLayer(in: bounds.cgRect.applying(target.transform), auxiliaryInfo: nil)
+        drawShape(shape, document: document, in: context, target: target)
+        for redaction in redactions {
+            layer.sample = { [covers] in pixels(of: shape, at: $0, under: covers, document: document, target: target) }
+            guard let paint = drawRedaction(redaction, in: context, target: layer),
+                  let bounds = document.pageBounds(redaction.id) else { continue }
+            covers.append((bounds.cgRect.applying(target.transform), paint))
+        }
+        drawSpotlight(highlights, in: context, target: target, blendMode: .sourceAtop)
+        context.endTransparencyLayer()
+        context.restoreGState()
+    }
+
+    private static let maximumSamplePixels: CGFloat = 67_108_864
+
+    /// One picture's pixels at a context rect, upright and at the page's own resolution, which is what a
+    /// redaction finds when it samples the screenshot. `covers` are the redactions that lie between the two.
+    private static func pixels(
+        of shape: AnnoShape, at rect: CGRect, under covers: [Cover], document: AnnoDocument, target: Target
+    ) -> CGImage? {
+        guard target.scale > 0, rect.width > 0, rect.height > 0 else { return nil }
+        // A picture can be enlarged beyond any bitmap. A redaction made from fewer pixels is only coarser.
+        let unitsPerPixel = Swift.max(target.scale, (rect.width * rect.height / maximumSamplePixels).squareRoot())
+        guard let bitmap = CGContext(
+            data: nil,
+            width: Swift.max(1, Int((rect.width / unitsPerPixel).rounded())),
+            height: Swift.max(1, Int((rect.height / unitsPerPixel).rounded())),
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        setCoordinates(of: rect, in: bitmap, target: target)
+        drawShape(shape, document: document, in: bitmap, target: target)
+        for cover in covers where cover.bounds.intersects(rect) { cover.paint(bitmap) }
+        return bitmap.makeImage()
+    }
+
+    /// Lets a bitmap take what is drawn at a context rect.
+    private static func setCoordinates(of rect: CGRect, in bitmap: CGContext, target: Target) {
+        let width = CGFloat(bitmap.width) / rect.width, height = CGFloat(bitmap.height) / rect.height
+        // The origin of a bitmap is at the bottom, where the canvas has its largest y.
+        bitmap.scaleBy(x: width, y: target.isFlippedContext ? -height : height)
+        bitmap.translateBy(x: -rect.minX, y: target.isFlippedContext ? -rect.maxY : -rect.minY)
     }
 
     // MARK: - Numbered callout
@@ -330,12 +440,15 @@ enum AnnoShapeDrawing {
 
     // MARK: - Spotlight
 
-    private static func drawSpotlight(_ shapes: [AnnoShape], in context: CGContext, target: Target) {
+    private static func drawSpotlight(
+        _ shapes: [AnnoShape], in context: CGContext, target: Target, blendMode: CGBlendMode = .normal
+    ) {
         guard !shapes.isEmpty else { return }
 
         context.saveGState()
         clipToPicture(in: context, target: target)
 
+        context.setBlendMode(blendMode)
         context.beginTransparencyLayer(auxiliaryInfo: nil)
         context.setBlendMode(.normal)
         context.setFillColor(
@@ -369,7 +482,6 @@ enum AnnoShapeDrawing {
     @discardableResult
     private static func drawRedaction(
         _ shape: AnnoShape,
-        document: AnnoDocument,
         in context: CGContext,
         target: Target
     ) -> ((CGContext) -> Void)? {
@@ -383,13 +495,15 @@ enum AnnoShapeDrawing {
         // it actually covers rather than smearing along the screen axes.
         let localRect = CGRect(x: 0, y: 0, width: props.w, height: props.h)
         let full = shape.pageTransform.cgAffineTransform.concatenating(target.transform)
-        let contextBounds = localRect.applying(full).integral
+        let limit = target.sampleLimit?.applying(target.transform) ?? .infinite
+        let contextBounds = localRect.applying(full).intersection(limit).integral
         guard contextBounds.width >= 1, contextBounds.height >= 1 else { return nil }
 
         guard let sampled = sample(contextBounds) else { return nil }
+        let scale = target.sampleScale * CGFloat(props.scale ?? 1)
         let processed: CGImage? = switch props.kind {
-        case .blur: blurred(sampled, density: props.density, scale: target.sampleScale)
-        case .pixelate: pixelated(sampled, density: props.density, scale: target.sampleScale)
+        case .blur: blurred(sampled, density: props.density, scale: scale)
+        case .pixelate: pixelated(sampled, density: props.density, scale: scale)
         case .blackout: nil
         }
         guard let processed else { return nil }
@@ -401,6 +515,7 @@ enum AnnoShapeDrawing {
             // Back to context space, where the sampled rect is axis-aligned.
             context.concatenate(full.inverted())
             context.interpolationQuality = props.kind == .pixelate ? .none : .high
+            if target.replacesPixels { context.setBlendMode(.copy) }
             drawUpright(processed, in: contextBounds, context: context, target: target)
             context.restoreGState()
         }
@@ -415,15 +530,16 @@ enum AnnoShapeDrawing {
         let reached = covers.filter { $0.bounds.intersects(rect) }
         guard !reached.isEmpty else { return image }
         guard let bitmap = reduced(image, width: image.width, height: image.height) else { return nil }
-        // The origin of the bitmap is at the bottom, where the canvas has its largest y.
-        bitmap.scaleBy(x: CGFloat(image.width) / rect.width, y: -CGFloat(image.height) / rect.height)
-        bitmap.translateBy(x: -rect.minX, y: -rect.maxY)
+        setCoordinates(of: rect, in: bitmap, target: target)
         for cover in reached { cover.paint(bitmap) }
         return bitmap.makeImage()
     }
 
     private static func blurred(_ image: CGImage, density: Double, scale: CGFloat) -> CGImage? {
-        blurred(CIImage(cgImage: image), radius: RedactionImageProcessor.blurRadius(for: CGFloat(density)) * scale)
+        let radius = RedactionImageProcessor.blurRadius(for: CGFloat(density))
+        // Nothing is left to see before the radius is as long as the sample, whatever the scale says.
+        let limit = Swift.max(radius, CGFloat(Swift.max(image.width, image.height)))
+        return blurred(CIImage(cgImage: image), radius: Swift.min(radius * scale, limit))
     }
 
     private static func blurred(_ input: CIImage, radius: CGFloat) -> CGImage? {
@@ -435,7 +551,7 @@ enum AnnoShapeDrawing {
     }
 
     private static func pixelated(_ image: CGImage, density: Double, scale: CGFloat) -> CGImage? {
-        let block = RedactionImageProcessor.pixelBlockSize(for: CGFloat(density)) * scale
+        let block = Swift.max(1, RedactionImageProcessor.pixelBlockSize(for: CGFloat(density)) * scale)
         return reduced(
             image,
             width: Swift.max(1, Int(CGFloat(image.width) / block)),
@@ -474,15 +590,23 @@ enum AnnoShapeDrawing {
         let full = pageTransform.concatenating(target.transform)
 
         // Whole page units, so that every zoom and every resolution has the same blocks.
-        var region = localRect.applying(pageTransform).integral
-        if let limit = target.sampleLimit { region = region.intersection(limit) }
+        let region = localRect.applying(pageTransform).integral.intersection(target.sampleLimit ?? target.pageRect)
         let contextRegion = region.applying(target.transform)
         let hasBlocks = props.kind != .blackout && region.width >= 1 && region.height >= 1
         let blocks = hasBlocks
-            ? target.sample?(contextRegion).flatMap { scrambled($0, of: shape, props: props, size: region.size) } : nil
+            ? target.sample?(contextRegion).flatMap { image in
+                scrambled(image, of: shape, props: props, size: region.size, picture: target.sampledPicture)
+            } : nil
 
         let paint = { (context: CGContext) in
             context.saveGState()
+            if let picture = target.sampledPicture, let props = picture.imageProps {
+                // Beside a turned picture there is nothing to cover. Its soft edge belongs to it.
+                var transform = picture.pageTransform.cgAffineTransform.concatenating(target.transform)
+                let frame = CGRect(x: 0, y: 0, width: props.w, height: props.h).insetBy(dx: -1, dy: -1)
+                context.addPath(CGPath(rect: frame, transform: &transform))
+                context.clip()
+            }
             context.concatenate(full)
             if props.kind == .blackout {
                 context.setFillColor((props.swatch ?? .black).nsColor.withAlphaComponent(1).cgColor)
@@ -507,20 +631,24 @@ enum AnnoShapeDrawing {
         return paint
     }
 
-    /// - Parameter size: the size of the covered area in page units.
-    private static func scrambled(_ image: CGImage, of shape: AnnoShape, props: RedactionProps, size: CGSize) -> CGImage? {
-        let density = RedactionImageProcessor.pixelBlockSize(for: CGFloat(props.density))
-        let block = props.kind == .blur ? Swift.max(12, density) : density
-        let (columns, rows) = RedactionScramble.grid(for: size, block: block)
+    /// - Parameters:
+    ///   - size: the size of the covered area in page units.
+    ///   - picture: the added picture that `image` is a part of.
+    private static func scrambled(
+        _ image: CGImage, of shape: AnnoShape, props: RedactionProps, size: CGSize, picture: AnnoShape?
+    ) -> CGImage? {
+        let density = RedactionImageProcessor.pixelBlockSize(for: CGFloat(props.density)), scale = props.scale ?? 1
+        let block = (props.kind == .blur ? Swift.max(12, density) : density) * CGFloat(scale)
+        let (columns, rows) = RedactionScramble.grid(for: size, block: Swift.max(1, block))
         guard let seed = props.seed,
               let small = reduced(image, width: columns, height: rows),
               let data = small.data else { return nil }
 
         let bytes = data.bindMemory(to: UInt8.self, capacity: columns * rows * 4)
         let averages = [UInt8](UnsafeBufferPointer(start: bytes, count: columns * rows * 4))
-        // A copy, and every change of the object, gets noise of its own.
-        let geometry = [shape.x, shape.y, shape.rotation, props.w, props.h, props.density]
-        let key = "\(seed) \(shape.id.raw) \(geometry) \(shape.isMirrored)"
+        // A copy, every change of the object, and every picture under it gets noise of its own.
+        let geometry = [shape.x, shape.y, shape.rotation, props.w, props.h, props.density, scale]
+        let key = "\(seed) \(shape.id.raw) \(geometry) \(shape.isMirrored) \(picture?.id.raw ?? "")"
         guard let changed = RedactionScramble.scrambled(averages, columns: columns, rows: rows, key: key) else { return nil }
         bytes.update(from: changed, count: changed.count)
         guard let blocks = small.makeImage() else { return nil }

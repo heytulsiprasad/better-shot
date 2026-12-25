@@ -86,6 +86,9 @@ enum AnnoInteraction {
     case creatingGeo(id: AnnoShapeID, origin: Vec)
     case creatingArrow(id: AnnoShapeID)
     case brushing(origin: Vec)
+    /// A press on the selection that has not moved yet. Travel makes it a move, or with ⌥ a move of a
+    /// copy; a release in place takes `deselects` out of the selection.
+    case pressing(origin: Vec, deselects: AnnoShapeID?)
     case translating(origin: Vec, initial: [AnnoShapeID: Vec])
     case resizing(handle: AnnoSelectionHandle, bounds: AnnoSelectionBounds, initial: AnnoDocument.Snapshot)
     case rotating(center: Vec, startAngle: Double, initial: AnnoDocument.Snapshot)

@@ -113,6 +113,20 @@ extension ShortcutService {
         case videoPixelate = 216
         case videoInspector = 217
         case videoAddZoom = 218
+        // Objects, canvas, and files of the image editor. They come last, so a key that someone gave to
+        // another image action before still goes there.
+        case imageDuplicate = 148
+        case imageCopyObjects = 149
+        case imageCut = 150
+        case imagePaste = 151
+        case imageAddPicture = 152
+        case imageResize = 153
+        case imageBalance = 154
+        case imageSaveProject = 155
+        case imagePrint = 156
+        case imagePin = 157
+        case imageBringToFront = 158
+        case imageSendToBack = 159
         // At the end, so that a key which the user gave to another tool before still goes there.
         case imageHighlighter = 114
         case imageBlackout = 115
@@ -124,7 +138,7 @@ extension ShortcutService {
             case .mediaGallery: "Open Media Gallery"
             case .restoreLastCapture: "Restore Last Capture"
             case .pinLastCapture: "Pin Last Capture"
-            case .openImage: "Open Image from File"
+            case .openImage: "Open Image or Project from File"
             case .openSettings: "Open Settings"
             case .unpinAll: "Unpin All Captures"
             case .editClipboard: "Edit Clipboard Image or Last Capture"
@@ -202,6 +216,18 @@ extension ShortcutService {
             case .videoPixelate: "Pixelate Mask"
             case .videoInspector: "Show / Hide Inspector"
             case .videoAddZoom: "Add Zoom at Playhead"
+            case .imageDuplicate: "Duplicate Selected Objects"
+            case .imageCopyObjects: "Copy Selected Objects or Image"
+            case .imageCut: "Cut Selected Objects"
+            case .imagePaste: "Paste Objects or Image"
+            case .imageAddPicture: "Add Image as Object"
+            case .imageResize: "Resize Image"
+            case .imageBalance: "Auto Balance"
+            case .imageSaveProject: "Save Project As"
+            case .imagePrint: "Print Image"
+            case .imagePin: "Pin Edited Image"
+            case .imageBringToFront: "Bring to Front"
+            case .imageSendToBack: "Send to Back"
             case .imageHighlighter: "Highlighter Tool"
             case .imageBlackout: "Black Out Tool"
             case .imageRenumberCounters: "Renumber Counters"
@@ -218,6 +244,7 @@ extension ShortcutService {
             case .imageBackground, .imageSelect, .imageCrop, .imageRectangle, .imageFilledRectangle, .imageEllipse, .imageLine, .imageArrow, .imageFreehand, .imageCounter, .imageText, .imageHighlight, .imagePixelate, .imageBlur: .imageTools
             case .imageSave, .imageExport, .imageCopy, .imageShare, .imageUndo, .imageRedo, .imageSelectAll, .imageDelete, .imageZoomIn, .imageZoomOut, .imageFit, .imageActualSize, .imageIncreaseSize, .imageDecreaseSize, .imageRotateLeft, .imageRotateRight, .imageFlipHorizontal, .imageFlipVertical: .imageEditing
             case .videoSave, .videoExport, .videoShare, .videoPlay, .videoStart, .videoEnd, .videoSplitTool, .videoCut, .videoDelete, .videoUndo, .videoRedo, .videoZoomIn, .videoZoomOut, .videoFit, .videoCrop, .videoBlur, .videoPixelate, .videoInspector, .videoAddZoom: .videoEditing
+            case .imageDuplicate, .imageCopyObjects, .imageCut, .imagePaste, .imageAddPicture, .imageResize, .imageBalance, .imageSaveProject, .imagePrint, .imagePin, .imageBringToFront, .imageSendToBack: .imageEditing
             case .imageHighlighter, .imageBlackout: .imageTools
             case .imageRenumberCounters: .imageEditing
             }
@@ -272,6 +299,12 @@ extension ShortcutService {
             case .videoZoomIn: Shortcut(keyCode: UInt32(kVK_ANSI_Equal), modifiers: UInt32(cmdKey), enabled: true)
             case .videoZoomOut: Shortcut(keyCode: UInt32(kVK_ANSI_Minus), modifiers: UInt32(cmdKey), enabled: true)
             case .videoFit: Shortcut(keyCode: UInt32(kVK_ANSI_0), modifiers: UInt32(cmdKey), enabled: true)
+            case .imageDuplicate: Shortcut(keyCode: UInt32(kVK_ANSI_D), modifiers: UInt32(cmdKey), enabled: true)
+            case .imageCopyObjects: Shortcut(keyCode: UInt32(kVK_ANSI_C), modifiers: UInt32(cmdKey), enabled: true)
+            case .imageCut: Shortcut(keyCode: UInt32(kVK_ANSI_X), modifiers: UInt32(cmdKey), enabled: true)
+            case .imagePaste: Shortcut(keyCode: UInt32(kVK_ANSI_V), modifiers: UInt32(cmdKey), enabled: true)
+            case .imageSaveProject: Shortcut(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(cmdKey | shiftKey), enabled: true)
+            case .imagePrint: Shortcut(keyCode: UInt32(kVK_ANSI_P), modifiers: UInt32(cmdKey), enabled: true)
             default: nil
             }
         }

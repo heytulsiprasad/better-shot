@@ -54,7 +54,10 @@ func perfectDashProps(
         }
     }
 
-    dashCount = Int(floor(totalLength / dashLength / (2 * ratio)))
+    let fitting = totalLength / dashLength / (2 * ratio)
+    // So many dashes look like a solid line, and a line that is thin enough has more than can be counted.
+    guard fitting < 1_000_000 else { return ([], 0) }
+    dashCount = Int(floor(fitting))
     dashCount -= dashCount % snap
 
     if dashCount < 3 && style == .dashed {

@@ -178,6 +178,9 @@ struct RedactionProps: Codable, Equatable {
     var kind: RedactionKind = .blur
     var w: Double = 100
     var h: Double = 100
+    /// How much larger the picture below is than when this was drawn; nil means 1. Radius and blocks grow
+    /// with it, or they would show again what they hid.
+    var scale: Double?
     /// 0...1; drives blur radius and pixel block size.
     var density: Double = 0.55
     /// Fixes the random change of the blocks, so that every draw of this object looks the same.
@@ -222,6 +225,12 @@ struct NumberedProps: Codable, Equatable {
     }
 }
 
+struct ImageProps: Codable, Equatable {
+    var w: Double
+    var h: Double
+    var picture: AnnoPicture
+}
+
 // MARK: - Shape
 
 enum AnnoShapeKind: Codable, Equatable {
@@ -232,6 +241,7 @@ enum AnnoShapeKind: Codable, Equatable {
     case redaction(RedactionProps)
     case highlight(HighlightProps)
     case numbered(NumberedProps)
+    case image(ImageProps)
 }
 
 struct AnnoShape: Codable, Equatable, Identifiable {
@@ -274,7 +284,7 @@ struct AnnoShape: Codable, Equatable, Identifiable {
         case let .geo(p): p.strokeWidth
         case let .draw(p): p.strokeWidth
         case let .arrow(p): p.strokeWidth
-        case .text, .redaction, .highlight, .numbered: 0
+        case .text, .redaction, .highlight, .numbered, .image: 0
         }
     }
 
@@ -299,6 +309,8 @@ struct AnnoShape: Codable, Equatable, Identifiable {
             }
         case .highlight: .highlight
         case .numbered: .numberedCircle
+        // No tool draws a picture; it is added from a file and then moved like everything else.
+        case .image: .select
         }
     }
 
@@ -309,7 +321,7 @@ struct AnnoShape: Codable, Equatable, Identifiable {
         case let .arrow(p): p.swatch
         case let .text(p): p.swatch
         case let .numbered(p): p.swatch
-        case .redaction, .highlight: nil
+        case .redaction, .highlight, .image: nil
         }
     }
 
@@ -319,8 +331,8 @@ struct AnnoShape: Codable, Equatable, Identifiable {
         case let .geo(p): p.fill != .none
         case let .draw(p): p.isClosed || p.marker == true
         case .arrow: false
-        // Text, redactions, the highlight and numbered callouts are solid objects.
-        case .text, .redaction, .highlight, .numbered: true
+        // Text, redactions, the highlight, numbered callouts and pictures are solid objects.
+        case .text, .redaction, .highlight, .numbered, .image: true
         }
     }
 
@@ -375,6 +387,61 @@ struct AnnoShape: Codable, Equatable, Identifiable {
     var numberedProps: NumberedProps? {
         if case let .numbered(p) = kind { return p }
         return nil
+    }
+
+    var imageProps: ImageProps? {
+        if case let .image(p) = kind { return p }
+        return nil
+    }
+}
+
+extension [AnnoShape] {
+    /// These shapes in the words of the versions before pictures. Those give up a whole document for one
+    /// kind that they don't know, and then show its picture without any redaction.
+    var forEarlierVersions: [AnnoShape] {
+        compactMap { shape -> AnnoShape? in
+            switch shape.kind {
+            case .geo, .draw, .arrow, .text, .highlight, .numbered:
+                return shape
+            case var .redaction(props):
+                var shape = shape
+                if props.kind == .blackout {
+                    // They have no such redaction, but a filled rectangle hides just as much.
+                    shape.opacity = 1
+                    shape.kind = .geo(GeoProps(w: props.w, h: props.h, swatch: props.swatch ?? .black, fill: .solid))
+                    return shape
+                }
+                // They pass over the scale, so what needs one gets all the strength they have.
+                if let scale = props.scale, scale > 1.01 { props.density = 1 }
+                shape.kind = .redaction(props)
+                return shape
+            case .image:
+                return nil
+            }
+        }
+    }
+
+    /// The files of the pictures among these shapes, once each, by hash.
+    var pictureFiles: [String: Data]? {
+        let pictures = compactMap(\.imageProps?.picture)
+        return pictures.isEmpty ? nil : Dictionary(pictures.map { ($0.hash, $0.data) }) { first, _ in first }
+    }
+
+    /// Gives pictures that were read as a hash their files back. The hash is made from the bytes again,
+    /// so damaged data is never drawn; a picture without its file is left out.
+    func withPictures(from files: [String: Data]?) -> [AnnoShape] {
+        let pictures = Dictionary((files ?? [:]).values.map { data -> (String, AnnoPicture) in
+            let picture = AnnoPicture(data: data)
+            return (picture.hash, picture)
+        }) { first, _ in first }
+        return compactMap { shape -> AnnoShape? in
+            guard case var .image(props) = shape.kind else { return shape }
+            guard let picture = pictures[props.picture.hash] else { return nil }
+            props.picture = picture
+            var shape = shape
+            shape.kind = .image(props)
+            return shape
+        }
     }
 }
 

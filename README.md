@@ -50,6 +50,8 @@ subtitles and teleprompter speech tracking need macOS 26.
 - **Image editor:** arrows, shapes, text, numbered markers, highlights, and a highlighter pen that
   follows lines of text. Hide parts with blur, pixelate, or black out.
   Crop, rotate, flip, and frame captures with backgrounds, padding, corners, and shadow.
+  Add pictures as objects or beside a capture, expand, resize, and balance the canvas, and
+  save the edit as a project to go on with it later.
 - **Recording:** a display, window, or area, with system audio, microphone, camera, and a teleprompter.
 - **Video editor:** cuts, speed, zooms, captions, masks, camera layouts, cursor styles, and 3D shots.
   Export MP4 or MOV at 30 or 60 fps.
