@@ -245,9 +245,10 @@ extension PreviewOverlay {
 
     func askToTrash(_ url: URL) {
         cancelScheduledDismiss(for: url)
-        if MediaGalleryItem.confirmsTrash(of: ScreenshotFileActions.captureFileName(for: url, extension: url.pathExtension)) {
-            moveToTrash(url)
-        }
+        let keyboard = KeyboardLoan()
+        let isConfirmed = MediaGalleryItem.confirmsTrash(of: ScreenshotFileActions.captureFileName(for: url, extension: url.pathExtension))
+        keyboard.giveBack()
+        if isConfirmed { moveToTrash(url) }
         scheduleDismiss(for: url)
     }
 

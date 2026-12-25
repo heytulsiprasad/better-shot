@@ -24,8 +24,7 @@ extension MediaGalleryItem {
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Move to Trash").hasDestructiveAction = true
         PreviewWindowCaptureExclusion.shared.register(window: alert.window)
-        let keyboard = KeyboardLoan()
-        defer { keyboard.giveBack() }
+        NSApp.activate(ignoringOtherApps: true)
         return alert.runModal() == .alertSecondButtonReturn
     }
 
