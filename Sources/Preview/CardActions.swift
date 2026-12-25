@@ -36,7 +36,8 @@ func runOutsideTasks(_ work: @escaping @MainActor () -> Void) {
 
 /// A dialog of a card or a pin needs the keyboard. Once it is closed, the app that had the keyboard gets it back.
 struct KeyboardLoan {
-    private let owner = NSApp.isActive ? nil : NSWorkspace.shared.frontmostApplication
+    /// Not `NSApp.isActive`: a pin can have the keyboard while another app is in front.
+    private let owner = NSWorkspace.shared.frontmostApplication.flatMap { $0 == .current ? nil : $0 }
 
     init() { NSApp.activate(ignoringOtherApps: true) }
 

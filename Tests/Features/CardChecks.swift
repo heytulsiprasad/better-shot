@@ -213,6 +213,7 @@ private func checkCardKeys(_ fixture: CardFixture) async throws {
     }
     let resting = try await drawn(with: .zero), used = try await drawn(with: centre(overlay.frame(of: older)!))
     precondition(resting != used, "The buttons of a card come with the pointer, and not before")
+    precondition(!overlay.panel!.contentView!.needsPanelToBecomeKey, "A click on a card leaves the keyboard with the app in front")
     let dropped: NSApplication.ModalResponse = await withCheckedContinuation { _ = PanelAnswer($0) }
     precondition(dropped == .cancel, "A file panel that macOS drops is a Cancel, so its card does not wait for ever")
 

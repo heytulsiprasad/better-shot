@@ -745,8 +745,7 @@ final class PreviewOverlay {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isMovableByWindowBackground = false
 
-        let hostingView = NSHostingView(rootView: PreviewDeckView(overlay: self))
-        panel.contentView = hostingView
+        panel.contentView = PreviewDeckHostingView(rootView: PreviewDeckView(overlay: self))
 
         self.panel = panel
     }
@@ -817,6 +816,12 @@ final class PreviewOverlay {
             }
         }
     }
+}
+
+/// A click on a card leaves the keyboard with the app in front, where ⌘V comes next. Whoever moves the focus into the
+/// deck with the keyboard still gets there.
+private final class PreviewDeckHostingView: NSHostingView<PreviewDeckView> {
+    override var needsPanelToBecomeKey: Bool { false }
 }
 
 private final class PreviewDeckPanel: NSPanel {
