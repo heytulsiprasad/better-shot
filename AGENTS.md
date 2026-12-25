@@ -88,8 +88,9 @@ a PR unless explicitly requested.
   there too and outlives its card; only Cancel stops it.
 - Preview cards and pins never take the keyboard from the app in front by themselves.
   The event tap claims only the `CardKey` combinations, and only once the pointer moved
-  onto a card. Every other key stays with the app in front. A locked pin lets clicks
-  through, so keep its way back: Unlock Pins in the menu tray and as a shortcut.
+  onto a card. Every other key stays with the app in front. A dialog that they open
+  borrows the keyboard through `KeyboardLoan`, which gives it back. A locked pin lets
+  clicks through, so keep its way back: Unlock Pins in the menu tray and as a shortcut.
 - Do not add animation unless requested. For new interaction feedback, prefer
   opacity or transforms, ease-out, and at most 200 ms. Never animate large blur
   surfaces, make progress dependent on a decorative animation, or add perpetual

@@ -28,6 +28,33 @@ extension CaptureInfo {
     }
 }
 
+/// A dialog of a card or a pin needs the keyboard. Once it is closed, the app that had the keyboard gets it back.
+struct KeyboardLoan {
+    private let owner = NSApp.isActive ? nil : NSWorkspace.shared.frontmostApplication
+
+    init() { NSApp.activate(ignoringOtherApps: true) }
+
+    func giveBack() { owner?.activate() }
+}
+
+/// The share menu of macOS. The keyboard goes back when nobody chooses a service. A chosen one may open its own window.
+private final class SharePicker: NSObject, NSSharingServicePickerDelegate {
+    private static var current: SharePicker?
+    private let keyboard = KeyboardLoan()
+
+    static func show(_ file: URL, relativeTo frame: NSRect, of view: NSView, preferredEdge edge: NSRectEdge) {
+        let picker = NSSharingServicePicker(items: [file])
+        current = SharePicker()
+        picker.delegate = current
+        picker.show(relativeTo: frame, of: view, preferredEdge: edge)
+    }
+
+    func sharingServicePicker(_ sharingServicePicker: NSSharingServicePicker, didChoose service: NSSharingService?) {
+        if service == nil { keyboard.giveBack() }
+        Self.current = nil
+    }
+}
+
 extension ScreenshotFileActions {
     /// Asks for a place and a name. False when nobody chose one.
     static func saveAs(_ url: URL) async throws -> Bool {
@@ -47,10 +74,11 @@ extension ScreenshotFileActions {
         }
         panel.directoryURL = BetterShotPreferences.exportDirectory
         panel.canCreateDirectories = true
-        NSApp.activate(ignoringOtherApps: true)
+        let keyboard = KeyboardLoan()
         let response: NSApplication.ModalResponse = await withCheckedContinuation { continuation in
             panel.begin { continuation.resume(returning: $0) }
         }
+        keyboard.giveBack()
         guard response == .OK, let destination = panel.url else { return false }
         if isVideo {
             try await VideoFileActions.save(from: RecordingDeliverable.resolve(for: url), to: destination)
@@ -118,8 +146,7 @@ extension PreviewOverlay {
         whileBusy(url, "Preparing…", failure: "Couldn’t share capture", keepsCard: true) { [self] in
             let named = try ScreenshotFileActions.captureNamedFile(for: await RecordingDeliverable.resolve(for: file), of: file)
             guard let panel, let view = panel.contentView, let frame = frame(of: url) else { return }
-            NSApp.activate(ignoringOtherApps: true)
-            NSSharingServicePicker(items: [named]).show(relativeTo: view.convert(panel.convertFromScreen(frame), from: nil),
+            SharePicker.show(named, relativeTo: view.convert(panel.convertFromScreen(frame), from: nil),
                 of: view, preferredEdge: position == .bottomLeft ? .maxX : .minX)
         }
     }
