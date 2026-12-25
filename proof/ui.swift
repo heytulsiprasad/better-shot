@@ -1,6 +1,7 @@
 // Drives the real app on a test Mac. Points, origin at the top left of the main display.
 //   ui size                                   width height menu-bar-height scale
 //   ui key <code> [cmd,shift,opt,ctrl]        one key press (53 Escape, 36 Return, 49 Space, 123-126 arrows)
+//   ui modifiers                              the modifier keys that are down now: none, or a number
 //   ui type <text>
 //   ui hold <code|cmd|shift|opt|ctrl> <ms>    holds one key down; run it in the background while you drag
 //   ui move x y | click x y [mods] | double x y | right x y | middle x y
@@ -27,6 +28,21 @@ func post(_ event: CGEvent?, _ flags: CGEventFlags = [], wait: useconds_t = 60_0
     if !flags.isEmpty { event?.flags = flags }
     event?.post(tap: .cghidEventTap)
     usleep(wait)
+}
+// Presses the modifiers as real keys and lets them go again. An event without flags of its own takes over the ones that
+// are down, so a modifier that stays down would turn the next Escape into Command-Shift-Escape.
+func holding(_ flags: CGEventFlags, _ body: () -> Void) {
+    let keys: [(code: CGKeyCode, flag: CGEventFlags)] = [(55, .maskCommand), (56, .maskShift), (58, .maskAlternate), (59, .maskControl)]
+        .filter { flags.contains($0.1) }
+    var held: CGEventFlags = []
+    func press(_ code: CGKeyCode, down: Bool) {
+        let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
+        event?.flags = held
+        post(event, wait: 20_000)
+    }
+    for key in keys { held.insert(key.flag); press(key.code, down: true) }
+    body()
+    for key in keys.reversed() { held.remove(key.flag); press(key.code, down: false) }
 }
 func mouse(_ type: CGEventType, _ point: CGPoint, _ button: CGMouseButton = .left) -> CGEvent? {
     CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button)
@@ -64,6 +80,10 @@ func frame(_ element: AXUIElement) -> CGRect {
 }
 func children(_ element: AXUIElement) -> [AXUIElement] {
     var all = attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    // Asking the Apple menu for its entries fills it. Once an app has opened a file it has recent items, whose icons
+    // come from the icon service, and that never answers on these machines: the app would hang for ever.
+    if let first = all.first, attribute(element, kAXRoleAttribute) as? String == kAXMenuBarRole,
+       attribute(first, kAXTitleAttribute) as? String == "Apple" { all.removeFirst() }
     // A menu bar extra is not among the application's children.
     if let extras = attribute(element, "AXExtrasMenuBar") { all.append(extras as! AXUIElement) }
     return all
@@ -107,7 +127,9 @@ case "front":
     if let focused { AXUIElementGetPid(focused as! AXUIElement, &pid) }
     print("front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "none") keys=\(NSRunningApplication(processIdentifier: pid)?.localizedName ?? "none")")
 case "key":
-    for down in [true, false] { post(CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(Int(args[2])!), keyDown: down), flags(3)) }
+    holding(flags(3)) {
+        for down in [true, false] { post(CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(Int(args[2])!), keyDown: down), flags(3)) }
+    }
 case "type":
     for character in args[2] {
         for down in [true, false] {
@@ -121,7 +143,12 @@ case "hold":
     let modifiers: [String: (CGKeyCode, CGEventFlags)] = ["cmd": (55, .maskCommand), "shift": (56, .maskShift), "opt": (58, .maskAlternate), "ctrl": (59, .maskControl)]
     let (code, mask) = modifiers[args[2]] ?? (CGKeyCode(Int(args[2])!), [])
     post(CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true), mask, wait: useconds_t(Int(args[3])! * 1_000))
-    post(CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false))
+    let release = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
+    release?.flags = []
+    post(release)
+case "modifiers":
+    let state = CGEventSource.flagsState(.hidSystemState)
+    print(state.isDisjoint(with: [.maskCommand, .maskShift, .maskAlternate, .maskControl]) ? "none" : "\(state.rawValue)")
 case "move": glide(to: CGPoint(x: number(2), y: number(3)))
 case "click", "double":
     let point = CGPoint(x: number(2), y: number(3))
