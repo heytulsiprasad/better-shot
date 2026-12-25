@@ -68,7 +68,7 @@ private func checkFormats(directory: URL) async throws {
         try expect(saved, "saved file")
         let edited = directory.appendingPathComponent("edited.png")
         try AnnotationRenderer.render(sourceURL: raw, shapes: [], destinationURL: edited, contentType: .png)
-        let updated = try ScreenshotFileActions.saveCapture(from: edited, for: raw)
+        let updated = try await ScreenshotFileActions.saveCaptureInBackground(from: edited, for: raw, replacing: nil)
         precondition(updated == saved, "\(format.title): the editor must update the saved file")
         try expect(updated, "editor Save")
         let exported = directory.appendingPathComponent("exported.\(format.fileExtension)")
@@ -86,14 +86,51 @@ private func checkFormats(directory: URL) async throws {
     AppPreferences.exportQuality = 1
     let lossless = try readPicture(try await capture(original)).image
     precondition(meanDifference(lossless, originalImage) == 0, "WebP keeps every pixel at 100%")
+    try checkTransparentWebP(directory: directory)
 
-    let long = directory.appendingPathComponent("long.png")
+    let long = directory.appendingPathComponent("long.png"), short = directory.appendingPathComponent("short.png")
     try writeCapture(2, 16_400, to: long)
+    try writeCapture(2, 16_300, to: short)
     let longCard = try await capture(long)
     let longSave = try ScreenshotFileActions.saveCapture(from: longCard)
     precondition(longCard.pathExtension == "png" && longSave.pathExtension == "png",
                  "A picture that is too long for WebP becomes a PNG, got \(longCard.lastPathComponent) and \(longSave.lastPathComponent)")
+    let shortCard = try await capture(short)
+    let shortSave = try ScreenshotFileActions.saveCapture(from: shortCard), shortData = try Data(contentsOf: shortSave)
+    let shortRaw = ScreenshotHistoryStore.shared.annotationEditorURL(for: shortCard)
+    let grown = try await ScreenshotFileActions.saveCaptureInBackground(from: long, for: shortRaw, replacing: shortSave)
+    let keptData = try? Data(contentsOf: shortSave)
+    precondition(shortSave.pathExtension == "webp" && keptData == shortData && grown.pathExtension == "png"
+                 && grown.deletingLastPathComponent() == shortSave.deletingLastPathComponent()
+                 && HistoryStore.shared.annotationExportURL(for: shortRaw) == grown.standardizedFileURL,
+                 "A saved WebP that becomes too long stays, and a PNG goes beside it, got \(grown.lastPathComponent)")
+
+    let poster = directory.appendingPathComponent(ShareBundle.posterFilename)
+    try ImageFileWriter.write(originalImage, to: poster, as: .jpeg, quality: 0.9)
+    let share = await ShareBundle.make(id: "check", fileURL: poster, title: nil)
+    precondition(share.posterData != nil && share.mediaFilename == "capture-poster.jpg" && share.manifest.media == share.mediaFilename,
+                 "The poster of a share must not replace a capture with its name, got \(share.mediaFilename)")
     print("PASS \(ExportFormat.available.map(\.title).joined(separator: ", ")) through card, clipboard, save, editor, and upload")
+}
+
+/// Opaque, half transparent, and clear pixels, as in a window with round corners and a shadow.
+@MainActor
+private func checkTransparentWebP(directory: URL) throws {
+    let context = CGContext(data: nil, width: 96, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    for (index, alpha) in [1.0, 0.5].enumerated() {
+        context.setFillColor(CGColor(srgbRed: 0.9, green: 0.3, blue: 0.2, alpha: alpha))
+        context.fill(CGRect(x: index * 32, y: 0, width: 32, height: 64))
+    }
+    let picture = context.makeImage()!, file = directory.appendingPathComponent("transparent.webp")
+    for quality in [0.9, 1] {
+        try ImageFileWriter.write(picture, to: file, as: .webP, quality: quality)
+        let written = try readPicture(file).image
+        let alphas = [16, 48, 80].map { color(written, $0, 32)[3] }, expected = [16, 48, 80].map { color(picture, $0, 32)[3] }
+        let difference = meanDifference(written, picture)
+        precondition(alphas == expected && expected[2] == 0 && difference < (quality == 1 ? 0.5 : 5),
+                     "WebP at \(quality) must keep the transparency, got \(alphas) for \(expected), and colors \(difference) apart")
+    }
 }
 
 // MARK: - 1x size, sRGB, and border
@@ -185,6 +222,28 @@ private func checkWindowLook(directory: URL) async throws {
     try? FileManager.default.removeItem(at: snapshotURL("output-window-on-wallpaper"))
     try FileManager.default.copyItem(at: card, to: snapshotURL("output-window-on-wallpaper"))
 
+    // Sharing puts a flat copy of the card into the editor's history. To edit that one is to edit the capture.
+    let history = ScreenshotHistoryStore.shared, raw = HistoryStore.shared.urlForRecord(record)
+    await history.setCloudURL(for: card, cloudURL: "https://example.com/s/window")
+    let shared = history.items.first { $0.cloudURL == "https://example.com/s/window" }!
+    let opened = history.annotationEditorURL(for: shared.url)
+    precondition(shared.url != raw && opened == raw, "A shared copy must open its capture, got \(opened.lastPathComponent)")
+    history.delete(shared)
+
+    // "No Background" as the only edit is still there when the capture opens again.
+    precondition(model.hasContent)
+    model.backgroundSettings.style = .none
+    precondition(model.hasContent, "To take away the background of a capture is an edit")
+    let bare = try AnnotationRenderer.renderToTemporaryFile(sourceURL: raw, shapes: [], backgroundSettings: model.backgroundSettings)
+    let edit = history.commitAnnotations(displayURL: raw, baseURL: raw, renderedURL: bare,
+                                         document: AnnotationDocument(shapes: [], background: model.backgroundSettings))
+    let reopened = AnnotationEditorModel()
+    defer { reopened.releaseEditorResources() }
+    reopened.load(url: history.annotationEditorURL(for: raw))
+    precondition(reopened.sourceURL == edit && reopened.backgroundSettings.style == .none && reopened.hasContent,
+                 "The capture must open without its background again, got \(reopened.backgroundSettings.style)")
+    history.delete(url: edit)
+
     let next = try await capture(window)
     precondition(HistoryStore.shared.record(matching: next)!.look == nil, "The next capture follows Default Look again")
     print("PASS a window capture keeps its own background as an editable one, and its name")
@@ -211,9 +270,9 @@ private func checkNamePanel(directory: URL) async throws {
         try FileManager.default.removeItem(at: url)
     }
 
-    func ask() async throws -> (capture: Task<Void, Never>, panel: NSWindow, file: URL) {
+    func ask(about picture: URL? = nil) async throws -> (capture: Task<Void, Never>, panel: NSWindow, file: URL) {
         let file = ScreenshotFileNaming.scratchURL("Capture", extension: "png")
-        try FileManager.default.copyItem(at: original, to: file)
+        try FileManager.default.copyItem(at: picture ?? original, to: file)
         let capture = Task { await orchestrator.processCapturedImage(file) }
         var panel: NSWindow?
         let isReady = try await waited {
@@ -247,6 +306,25 @@ private func checkNamePanel(directory: URL) async throws {
     let typed = try await finished(asked.capture, after: "Return")
     precondition(typed == "Q3Report.png", "got \(typed)")
 
+    // The untouched original of an edited "Q3Report" gets that name.
+    asked = try await ask()
+    prompt.name = "Q3Report.base"
+    prompt.save()
+    let reserved = try await finished(asked.capture, after: "Save")
+    let base = ScreenshotHistoryStore.baseImageURL(for: URL(fileURLWithPath: "/Q3Report.png")).lastPathComponent
+    precondition(base == "Q3Report.base.png" && reserved == "Q3Report.base-1.png", "got \(reserved)")
+
+    let retina = directory.appendingPathComponent("unnamed-retina.png")
+    try writeCapture(320, 200, dpi: 144, to: retina)
+    UserDefaults.standard.set(true, forKey: AppPreferences.addsRetinaSuffixKey)
+    asked = try await ask(about: retina)
+    precondition(prompt.name == "Suggested" && prompt.ending == "@2x.png", "got \(prompt.name) and \(prompt.ending)")
+    prompt.name = "Invoice"
+    prompt.save()
+    let invoice = try await finished(asked.capture, after: "Save")
+    precondition(invoice == "Invoice@2x.png", "A typed name gets the suffix as well, got \(invoice)")
+    UserDefaults.standard.set(false, forKey: AppPreferences.addsRetinaSuffixKey)
+
     asked = try await ask()
     prompt.name = "Never mind"
     press("\u{1b}", 53, in: asked.panel)
@@ -261,11 +339,22 @@ private func checkNamePanel(directory: URL) async throws {
     precondition(trashed == ["Suggested.png"] && orchestrator.lastCaptureURL == before && PreviewOverlay.shared.items.isEmpty,
                  "Discard puts the capture in the Trash and shows no card, got \(trashed)")
 
+    // The Trash takes nothing, and every other action is on. None of them may touch what the user wanted to lose.
+    let actions: [AfterCaptureAction] = [.save, .copy, .upload]
+    for action in actions { UserDefaults.standard.set(true, forKey: action.storageKey(for: .screenshot)) }
+    func saves() -> Set<String> { Set((try? FileManager.default.contentsOfDirectory(atPath: AppPreferences.saveDirectory)) ?? []) }
+    let savesBefore = saves()
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString("Before", forType: .string)
     orchestrator.moveToTrash = { _ in throw CocoaError(.fileWriteNoPermission) }
     asked = try await ask()
     prompt.discard()
-    let kept = try await finished(asked.capture, after: "Discard")
-    precondition(kept == "Suggested.png" && PreviewOverlay.shared.items.count == 1, "What cannot go to the Trash stays")
+    let kept = try await finished(asked.capture, after: "Discard"), cards = PreviewOverlay.shared.items
+    precondition(kept == "Suggested.png" && cards.count == 1, "What cannot go to the Trash stays, got \(kept) and \(cards.count) cards")
+    precondition(saves() == savesBefore && NSPasteboard.general.string(forType: .string) == "Before"
+                 && PreviewOverlay.shared.transferStatus(for: cards[0]) == nil,
+                 "What the user discarded must not be saved, copied, or shared")
+    for action in actions { UserDefaults.standard.set(false, forKey: action.storageKey(for: .screenshot)) }
 
     // A caller that brings its own list of actions gets no question.
     let copy = ScreenshotFileNaming.scratchURL("Capture", extension: "png")
@@ -284,7 +373,16 @@ private func checkNamePanel(directory: URL) async throws {
     try FileManager.default.copyItem(at: original, to: asked.file)
     prompt.cancel()
     await asked.capture.value
-    print("PASS the name panel: typing, Return, Escape, Command-D, a full Trash, own actions, and quitting")
+
+    asked = try await ask()
+    let library = ScreenshotHistoryStore.applicationSupportDirectory.path
+    try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: library)
+    prompt.keepOnQuit()
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: library)
+    precondition(saves().subtracting(savesBefore).count == 1, "When History cannot take the capture, the save folder keeps it")
+    prompt.cancel()
+    await asked.capture.value
+    print("PASS the name panel: typing, reserved names, @2x, Return, Escape, Command-D, a full Trash, own actions, and quitting")
 }
 
 // MARK: - Real captures
@@ -339,6 +437,7 @@ private func checkLiveCaptures(directory: URL) async throws {
         if !isDone {
             expect(false, "The capture of \(request.action) never ended")
             try Process.run(URL(fileURLWithPath: "/usr/bin/killall"), arguments: ["screencapture"])
+            for isDown in [true, false] { try await key(53, isDown: isDown) }
         }
         await capture.value
         let record = HistoryStore.shared.records.first
@@ -383,6 +482,30 @@ private func checkLiveCaptures(directory: URL) async throws {
         print("frozen frame, pointer \(showsCursor): \(frozen) marks")
         expect((frozen > 20) == showsCursor, "The pointer must be \(showsCursor ? "in" : "out of") the frozen frame, got \(frozen) marks")
     }
+    // A real drag over the frozen screen. The request wins over the setting there as well.
+    AppPreferences.freezeScreenDuringRegionCapture = true
+    AppPreferences.captureRegionOnRelease = true
+    AppPreferences.preselectPreviousRegion = false
+    for showsCursor in [false, true] {
+        defaults.set(!showsCursor, forKey: AppPreferences.includesPointerKey)
+        try await mouse(.mouseMoved, at: center)
+        try await Task.sleep(for: .milliseconds(300))
+        let record = try await taken(CaptureRequest(action: .region, includesCursor: showsCursor)) {
+            let isOpen = try await waited {
+                NSApp.windows.contains { $0.isVisible && $0.level.rawValue == Int(CGWindowLevelForKey(.maximumWindow)) }
+            }
+            expect(isOpen, "The selector must open")
+            let end = CGPoint(x: areaInDisplay.maxX, y: areaInDisplay.maxY)
+            try await mouse(.leftMouseDown, at: areaInDisplay.origin)
+            for point in [center, end] { try await mouse(.leftMouseDragged, at: point) }
+            try await mouse(.leftMouseUp, at: end)
+        }
+        let selected = try record.map { try marks(readPicture(HistoryStore.shared.urlForRecord($0)).image) }
+        print("selected on a frozen screen, pointer \(showsCursor): \(selected ?? -1) marks in \(size(record))")
+        expect(selected.map { ($0 > 20) == showsCursor } == true,
+               "The pointer must be \(showsCursor ? "in" : "out of") the area of a frozen screen, got \(selected ?? -1) marks")
+    }
+    AppPreferences.freezeScreenDuringRegionCapture = false
 
     // macOS's window picker, which is another process and needs a moment before it takes a click.
     func pick(holdingShift: Bool = false) async throws -> CaptureRecord? {
@@ -436,8 +559,8 @@ private func checkLiveCaptures(directory: URL) async throws {
         expect(false, "The window must be on the wallpaper, got \(size(onWallpaper)) with \(String(describing: onWallpaper?.look))")
     }
     let skipped = try await pick(holdingShift: true)
-    expect(skipped?.look?.style == BackgroundStyle.none && skipped?.pixelWidth == width && skipped?.pixelHeight == height,
-           "Shift leaves the background out, got \(size(skipped)) with \(String(describing: skipped?.look?.style))")
+    expect(skipped?.look?.style == BackgroundStyle.none && size(skipped) == size(shadowed),
+           "Shift leaves the background out and keeps the picture, got \(size(skipped)) with \(String(describing: skipped?.look?.style))")
 
     // The desktop is covered during a capture, and never after it.
     defaults.set(true, forKey: AppPreferences.hidesDesktopIconsKey)
@@ -471,6 +594,15 @@ private func checkLiveCaptures(directory: URL) async throws {
     let names = HistoryStore.shared.records.prefix(2).map(\.displayName)
     expect(isDone && names == ["Second.png", "First.png"], "The next capture must answer the name panel, got \(names)")
 
+    // When it comes before the question, there is no question.
+    let known = HistoryStore.shared.records.count
+    let captures = [fullscreen, CaptureRequest(action: .fullscreen, screen: screen, afterCapture: [.showOverlay])]
+        .map { request in Task { await orchestrator.performCapture(request) } }
+    let areDone = try await waited { !orchestrator.captureInProgress && HistoryStore.shared.records.count == known + 2 }
+    if !areDone { CaptureNamePanel.shared.cancel() }
+    for capture in captures { await capture.value }
+    expect(areDone, "A capture that waits already must not wait for a name")
+
     precondition(failures.isEmpty, "Real captures: \(failures.count) wrong\n" + failures.joined(separator: "\n"))
     print("PASS real captures: menu bar, pointer, window shadow, wallpaper, Shift, desktop icons, and names")
 }
@@ -493,7 +625,7 @@ private func checkOutputSettings(directory: URL) async throws {
     defaults.set("{app} {utcdate}", forKey: ScreenshotFileNaming.templateKey)
     AppPreferences.playSound = true
     AppPreferences.exportFormat = .webp
-    CaptureNamePanel.shared.suggest("BetterShot_2026-01-02-10-30-00@2x.png")
+    CaptureNamePanel.shared.suggest("BetterShot_2026-01-02-10-30-00@2x.png", suffix: "@2x")
     for scheme in [ColorScheme.light, .dark] {
         let name = scheme == .light ? "light" : "dark"
         try snapshot(CaptureSettingsTab(), scheme: scheme, width: 580, to: snapshotURL("output-capture-settings-\(name)"), height: 1500)
