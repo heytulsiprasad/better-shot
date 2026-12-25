@@ -7,12 +7,12 @@
 //   ui move x y | click x y [mods] | double x y | right x y | middle x y
 //   ui drag x1 y1 x2 y2 [mods] [ms to wait before letting go]
 //   ui scroll dx dy [mods] [events]           pixel scrolling, negative dy scrolls down
-//   ui wallpaper <picture>                    the desktop picture of every screen
 //   ui place <app name> x y w h               moves the window in front to that place and prints its frame
 //   ui windows [owner]                        on-screen windows: number level x y w h owner | title
 //   ui wait <owner> <min w> <min h> [ms] [max w]  waits for a window of that size, prints the milliseconds; fails after 10 s
 //   ui gone <owner> <min w> <min h> [ms]      waits until no window of that size is left
 //   ui answers <app name>                     fails when the app has not answered for 3 s, which means that it is stuck
+//   ui item <app name>                        its icon in the menu bar: x y w h names
 //   ui ax tree <app name> [depth]             accessibility tree with roles, names, frames
 //   ui ax press <app name> <name>             presses the first element with that title, description, or help text
 //   ui ax center <app name> <name>            x y of that element, for click, drag, or move
@@ -90,6 +90,20 @@ func children(_ element: AXUIElement) -> [AXUIElement] {
     if let extras = attribute(element, "AXExtrasMenuBar") { all.append(extras as! AXUIElement) }
     return all
 }
+/// Role, names, and children with one request. The app answers each request on its main thread, which takes long there.
+func look(at element: AXUIElement) -> (role: String, names: [String], children: [AXUIElement]) {
+    let wanted = [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute, kAXValueAttribute, kAXIdentifierAttribute,
+                  kAXRoleAttribute, kAXChildrenAttribute, "AXExtrasMenuBar"] as [String]
+    var found: CFArray?
+    guard AXUIElementCopyMultipleAttributeValues(element, wanted as CFArray, [], &found) == .success,
+          let values = found as? [AnyObject], values.count == wanted.count else { return ("", [], []) }
+    let role = values[5] as? String ?? ""
+    var all = values[6] as? [AXUIElement] ?? []
+    // See `children`.
+    if role == kAXMenuBarRole, let first = all.first, attribute(first, kAXTitleAttribute) as? String == "Apple" { all.removeFirst() }
+    if CFGetTypeID(values[7]) == AXUIElementGetTypeID() { all.append(values[7] as! AXUIElement) }
+    return (role, values[..<5].compactMap { $0 as? String }.filter { !$0.isEmpty }, all)
+}
 func application(_ name: String) -> AXUIElement {
     guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName?.lowercased() == name.lowercased() }) else {
         print("no running app named \(name)"); exit(3)
@@ -97,16 +111,20 @@ func application(_ name: String) -> AXUIElement {
     return AXUIElementCreateApplication(app.processIdentifier)
 }
 func find(_ name: String, in root: AXUIElement) -> AXUIElement? {
-    // Exact names win over partial ones.
-    for matches in [{ (text: String) in text == name }, { $0.localizedCaseInsensitiveContains(name) }] {
-        var queue = [root], seen = 0
-        while !queue.isEmpty, seen < 20_000 {
-            let element = queue.removeFirst(); seen += 1
-            if names(element).contains(where: matches) { return element }
-            queue.append(contentsOf: children(element))
+    // Exact names win over partial ones, controls over their labels, and windows over the many entries of the menus.
+    var queue = [root], menus: [AXUIElement] = [], label: AXUIElement?, partial: AXUIElement?, seen = 0
+    while seen < 20_000 {
+        if queue.isEmpty { (queue, menus) = (menus, []) }
+        guard !queue.isEmpty else { break }
+        let element = queue.removeFirst(), now = look(at: element); seen += 1
+        if now.names.contains(name) {
+            if now.role != kAXStaticTextRole { return element }
+            if label == nil { label = element }
         }
+        if partial == nil, now.names.contains(where: { $0.localizedCaseInsensitiveContains(name) }) { partial = element }
+        if now.role == kAXMenuBarRole { menus.append(contentsOf: now.children) } else { queue.append(contentsOf: now.children) }
     }
-    return nil
+    return label ?? partial
 }
 
 func windows(_ owner: String?) -> [(info: [String: Any], bounds: CGRect)] {
@@ -176,9 +194,6 @@ case "scroll":
         post(CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: Int32(args[3])!, wheel2: Int32(args[2])!, wheel3: 0),
              flags(4), wait: 20_000)
     }
-case "wallpaper":
-    for screen in NSScreen.screens { try NSWorkspace.shared.setDesktopImageURL(URL(fileURLWithPath: args[2]), for: screen, options: [:]) }
-    usleep(500_000)
 case "place":
     let app = application(args[2])
     guard let window = attribute(app, kAXFocusedWindowAttribute) ?? (attribute(app, kAXWindowsAttribute) as? [AXUIElement])?.first else {
@@ -210,6 +225,10 @@ case "answers":
     AXUIElementSetMessagingTimeout(app, 3)
     var role: CFTypeRef?
     exit(AXUIElementCopyAttributeValue(app, kAXRoleAttribute as CFString, &role) == .success ? 0 : 6)
+case "item":
+    guard let bar = attribute(application(args[2]), "AXExtrasMenuBar"), let item = children(bar as! AXUIElement).first else { exit(4) }
+    let place = frame(item)
+    print(Int(place.minX), Int(place.minY), Int(place.width), Int(place.height), names(item).joined(separator: " | "))
 case "ax":
     let app = application(args[3])
     switch args[2] {

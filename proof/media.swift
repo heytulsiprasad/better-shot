@@ -50,36 +50,49 @@ func tone(_ frequency: Double, _ sides: [Float], in folder: URL) throws -> URL {
 func make() async throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    let silent = folder.appendingPathComponent("silent.mov"), size = CGSize(width: 3_840, height: 2_160)
-    let writer = try AVAssetWriter(outputURL: silent, fileType: .mov)
+    let size = CGSize(width: 3_840, height: 2_160), writer = try AVAssetWriter(outputURL: file, fileType: .mov)
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
         AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: size.width, AVVideoHeightKey: size.height])
     let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
         kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
         kCVPixelBufferWidthKey as String: size.width, kCVPixelBufferHeightKey as String: size.height])
-    writer.add(input); writer.startWriting(); writer.startSession(atSourceTime: .zero)
-    for index in 0..<60 {
-        while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(4)) }
+    var index = 0
+    // Each source hands over one piece, or says that it has no more.
+    var sources: [(input: AVAssetWriterInput, add: () -> Bool)] = [(input, {
+        guard index < 30 else { return false }
         var buffer: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &buffer)
         CVPixelBufferLockBaseAddress(buffer!, [])
-        draw(Double(index) / 20, in: CGContext(
+        draw(Double(index) / 10, in: CGContext(
             data: CVPixelBufferGetBaseAddress(buffer!), width: Int(size.width), height: Int(size.height), bitsPerComponent: 8,
             bytesPerRow: CVPixelBufferGetBytesPerRow(buffer!), space: colors,
             bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!, size)
         CVPixelBufferUnlockBaseAddress(buffer!, [])
-        adaptor.append(buffer!, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: 20))
+        defer { index += 1 }
+        return adaptor.append(buffer!, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: 10))
+    })]
+    var readers: [AVAssetReader] = []
+    let sound: [String: Any] = [
+        AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 2, AVLinearPCMBitDepthKey: 16,
+        AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false]
+    for url in [try tone(440, [1, 1], in: folder), try tone(1_000, [1, 0], in: folder)] {
+        let asset = AVURLAsset(url: url), reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: try await asset.loadTracks(withMediaType: .audio)[0], outputSettings: sound)
+        let track = AVAssetWriterInput(mediaType: .audio, outputSettings: sound)
+        reader.add(output); reader.startReading(); readers.append(reader)
+        sources.append((track, { output.copyNextSampleBuffer().map(track.append) ?? false }))
     }
-    input.markAsFinished()
+    for source in sources { source.input.expectsMediaDataInRealTime = false; writer.add(source.input) }
+    writer.startWriting(); writer.startSession(atSourceTime: .zero)
+    while !sources.isEmpty {
+        for index in sources.indices.reversed() where sources[index].input.isReadyForMoreMediaData {
+            if !sources[index].add() { sources.remove(at: index).input.markAsFinished() }
+        }
+        try await Task.sleep(for: .milliseconds(1))
+    }
     writer.endSession(atSourceTime: CMTime(value: 3, timescale: 1))
     await writer.finishWriting()
-    let film = AVMutableComposition()
-    for (type, url) in [(AVMediaType.video, silent), (.audio, try tone(440, [1, 1], in: folder)), (.audio, try tone(1_000, [1, 0], in: folder))] {
-        let track = try await AVURLAsset(url: url).loadTracks(withMediaType: type)[0]
-        try film.addMutableTrack(withMediaType: type, preferredTrackID: kCMPersistentTrackID_Invalid)!
-            .insertTimeRange(CMTimeRange(start: .zero, duration: CMTime(value: 3, timescale: 1)), of: track, at: .zero)
-    }
-    try await AVAssetExportSession(asset: film, presetName: AVAssetExportPresetPassthrough)!.export(to: file, as: .mov)
+    if writer.status != .completed { throw writer.error ?? CocoaError(.fileWriteUnknown) }
 }
 
 /// The pictures of a GIF, and when each of them goes.
