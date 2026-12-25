@@ -1,5 +1,6 @@
 import AppKit
 import ScreenCaptureKit
+import UniformTypeIdentifiers
 
 /// Carries out the links that `CaptureURLCommand` has checked. They work only after the user has turned on
 /// "Allow other apps to control BetterShot with links", because any web page can open one.
@@ -13,7 +14,7 @@ enum LinkCommands {
         let screens = NSScreen.screens
         let command: CaptureURLCommand
         do {
-            command = try CaptureURLCommand(url: url, displays: screens.map(\.frame))
+            command = try CaptureURLCommand(url: url, displays: screens.map(\.frame), settingsPages: SettingsSection.allCases.map(\.rawValue))
         } catch {
             refuse((error as? CaptureURLCommand.Problem)?.message ?? error.localizedDescription, on: screen)
             return
@@ -37,20 +38,38 @@ enum LinkCommands {
         case .pauseRecording:
             await ShortcutService.shared.performGlobal(.pauseRecording)
         case .pin:
-            if let file = command.file { await OpenedFile.pin(file, on: screen) }
+            for file in await files(for: command) { await OpenedFile.pin(file, on: screen) }
         case .annotate, .open:
-            if let file = command.file { await OpenedFile.open(file) }
+            for file in await files(for: command) { await OpenedFile.open(file) }
+        case .annotateClipboard:
+            await ShortcutService.shared.performGlobal(.editClipboard)
         case .history:
             await ShortcutService.shared.performGlobal(.history)
         case .restore:
             await ShortcutService.shared.performGlobal(.restoreLastCapture)
-        case .toggleDesktopIcons:
-            if DesktopCover.shared.isShown(for: .user) {
+        case .settings:
+            SettingsWindowController.shared.open(on: screen, section: command.settingsPage.flatMap(SettingsSection.init(rawValue:)))
+        case .showDesktopIcons, .hideDesktopIcons, .toggleDesktopIcons:
+            // The icons are hidden while the cover is shown.
+            let isCovered = DesktopCover.shared.isShown(for: .user)
+            guard command.name != (isCovered ? .hideDesktopIcons : .showDesktopIcons) else { return }
+            if isCovered {
                 DesktopCover.shared.hide(for: .user)
             } else if ScreenCapturePermission.isReadyToCapture() {
                 await DesktopCover.shared.show(for: .user)
             }
         }
+    }
+
+    /// The file that the link names, or else what the person picks.
+    private static func files(for command: CaptureURLCommand) async -> [URL] {
+        if let file = command.file { return [file] }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = command.name == .annotate ? [.image] : [.image, .movie]
+        panel.allowsMultipleSelection = true
+        panel.message = command.name == .pin ? "Choose what to pin on your screen." : "Choose what to open in BetterShot."
+        NSApp.activate(ignoringOtherApps: true)
+        return await panel.begin() == .OK ? panel.urls : []
     }
 
     /// The link as a request for the one capture path. What it leaves out follows Settings, except that
@@ -71,7 +90,7 @@ enum LinkCommands {
             area: command.name == .previous ? AppPreferences.lastRegionRect : command.area,
             delay: command.delay, includesCursor: command.includesCursor,
             afterCapture: command.actions.map { Set($0.compactMap { AfterCaptureAction(rawValue: $0.rawValue) }) },
-            confirmsUpload: true, textRecognition: recognition)
+            confirmsUpload: true, textRecognition: recognition, autoScrolls: command.autoScrolls)
     }
 
     private static func capture(_ request: CaptureRequest, file: URL?) async {

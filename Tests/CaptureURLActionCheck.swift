@@ -9,10 +9,11 @@ struct CaptureURLActionCheck {
         CGRect(x: 1440, y: 200, width: 1920, height: 1080),
         CGRect(x: -1280, y: 0, width: 1280, height: 720),
     ]
+    static let pages = ["home", "general", "capture", "overlay", "recording", "shortcuts", "sharing", "about"]
 
     static func command(_ link: String) -> CaptureURLCommand {
         do {
-            return try CaptureURLCommand(url: URL(string: link)!, displays: displays)
+            return try CaptureURLCommand(url: URL(string: link)!, displays: displays, settingsPages: pages)
         } catch {
             preconditionFailure("\(link) must be accepted, got \(error)")
         }
@@ -20,7 +21,7 @@ struct CaptureURLActionCheck {
 
     static func expectRefusal(_ link: String, _ part: String) {
         do {
-            _ = try CaptureURLCommand(url: URL(string: link)!, displays: displays)
+            _ = try CaptureURLCommand(url: URL(string: link)!, displays: displays, settingsPages: pages)
             preconditionFailure("\(link) must be refused")
         } catch let problem as CaptureURLCommand.Problem {
             precondition(problem.message.contains(part), "\(link) must be refused for “\(part)”, got “\(problem.message)”")
@@ -46,7 +47,8 @@ struct CaptureURLActionCheck {
             expectRefusal(value, value.contains("output") ? "“output” does not work with capture/region" : "is not a BetterShot command")
         }
         // Everything beyond the plain routes has to pass the switch in Settings, so no plain route may take it.
-        for value in ["capture/region?", "capture/region?delay=1", "capture/previous", "record/stop", "history", "desktop-icons/toggle"] {
+        for value in ["capture/region?", "capture/region?delay=1", "capture/previous", "record/stop", "history", "desktop-icons/toggle",
+                      "desktop-icons/show", "desktop-icons/hide", "annotate/clipboard", "settings?", "settings?tab=about", "open", "pin?", "annotate"] {
             precondition(CaptureURLAction(url: URL(string: "bettershot://\(value)")!) == nil, value)
             _ = command("bettershot://\(value)")
         }
@@ -60,6 +62,13 @@ struct CaptureURLActionCheck {
         precondition(fullscreen.display == 1 && fullscreen.delay == 0 && fullscreen.includesCursor == false)
         precondition(fullscreen.actions == [.annotate, .upload, .pin])
         precondition(command("bettershot://ocr?linebreaks=false").keepsLineBreaks == false)
+        precondition(["?autoscroll=true", "?autoscroll=false", "?delay=1"].map { command("bettershot://capture/scroll\($0)").autoScrolls } == [true, false, nil])
+        precondition(command("bettershot://annotate/clipboard").name == .annotateClipboard)
+        for page in pages { precondition(command("bettershot://settings?tab=\(page)").settingsPage == page) }
+        precondition(command("bettershot://settings?").settingsPage == nil)
+        for name in ["open", "pin", "annotate"] {
+            precondition(command("bettershot://\(name)").file == nil, "Without a file \(name) asks for one")
+        }
 
         // An area lies on one display as a whole. A part of it would be something that the link did not ask for.
         let across = "bettershot://record?x=1400&y=300&width=200&height=100"
@@ -116,8 +125,23 @@ struct CaptureURLActionCheck {
             "capture/region?action=copy,": "is not an action",
             "capture/region?action=copy,delete": "“delete” is not an action",
             "capture/region?action=copy;upload": "is not an action",
-            "open": "open needs “filepath”",
-            "pin?": "pin needs “filepath”",
+            "capture/scroll?autoscroll": "“autoscroll” must be true or false",
+            "capture/scroll?autoscroll=1": "“autoscroll” must be true or false",
+            "capture/scroll?autoscroll=true&autoscroll=false": "“autoscroll” is there twice",
+            "capture/region?autoscroll=true": "“autoscroll” does not work with",
+            "settings?tab": "“tab” must be one of home, general, capture, overlay, recording, shortcuts, sharing, about.",
+            "settings?tab=Sharing": "“tab” must be one of",
+            "settings?tab=sharing%00": "“tab” must be one of",
+            "settings?tab=../sharing": "“tab” must be one of",
+            "settings?tab=home&tab=about": "“tab” is there twice",
+            "settings?page=sharing": "“page” does not work with settings",
+            "settings/sharing": "is not a BetterShot command",
+            "annotate/clipboard?filepath=/tmp/a.png": "“filepath” does not work with annotate/clipboard",
+            "annotate/clipboard/": "is not a BetterShot command",
+            "open/clipboard": "is not a BetterShot command",
+            "desktop-icons": "is not a BetterShot command",
+            "desktop-icons/hide?display=1": "“display” does not work with",
+            "open?file=/tmp/a.png": "“file” does not work with open",
         ] {
             expectRefusal("bettershot://\(link)", problem)
         }

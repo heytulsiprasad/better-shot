@@ -60,7 +60,7 @@ final class CaptureOrchestrator {
         }
         captureScreen = selectedScreen
         guard await countDown(request.delay ?? 0) else { return }
-        switch await ScrollCaptureSessionPresenter.shared.capture(rect: rect, on: selectedScreen) {
+        switch await ScrollCaptureSessionPresenter.shared.capture(rect: rect, on: selectedScreen, autoScrolls: request.autoScrolls) {
         case .completed(let image):
             do {
                 let url = try await Self.writeScrollImage(image)

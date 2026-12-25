@@ -158,6 +158,19 @@ private func checkOpenedFiles(image: CGImage, source: URL, folder: URL) async th
         await BetterShotDelegate.open([URL(string: "bettershot://\(refused)")!], on: nil)
         precondition(pictures.count == 2 && movies.count == 3 && visibleToast() != nil, "\(refused) must be refused with a reason")
     }
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.writeObjects([source as NSURL])
+    await BetterShotDelegate.open([URL(string: "bettershot://annotate/clipboard")!], on: nil)
+    precondition(pictures.count == 3 && pictures[2].path == source.path, "A link opens the copied picture, got \(pictures)")
+    let settings = SettingsWindowController.shared
+    await BetterShotDelegate.open([URL(string: "bettershot://settings?tab=sharing")!], on: nil)
+    let settingsPages = NSApp.windows.filter { $0.delegate === settings }.map(\.title)
+    settings.close()
+    precondition(settingsPages == [SettingsSection.sharing.title], "A link opens a page of Settings, got \(settingsPages)")
+    for (link, isCovered) in [("show", false), ("hide", true), ("hide", true), ("show", false), ("toggle", true), ("toggle", false)] {
+        await BetterShotDelegate.open([URL(string: "bettershot://desktop-icons/\(link)")!], on: nil)
+        precondition(DesktopCover.shared.isShown(for: .user) == isCovered, "desktop-icons/\(link) must leave the icons \(isCovered ? "hidden" : "shown")")
+    }
 
     // The last area can lie on a display that is no longer there. Nothing else may be captured in its place.
     let (last, lastCapture) = (AppPreferences.lastRegionRect, CaptureOrchestrator.shared.lastCaptureURL)
@@ -171,7 +184,7 @@ private func checkOpenedFiles(image: CGImage, source: URL, folder: URL) async th
     precondition(ActiveDisplayResolver.isConnected(NSScreen.screens[0]) && !ActiveDisplayResolver.isConnected(GoneScreen()))
     let unchanged = try [source, movie].map { try Data(contentsOf: $0) } == originals
     precondition(unchanged, "Opening a file never changes it")
-    print("PASS opened pictures and movies, copies in the library, files that are none, and links before and after permission")
+    print("PASS opened pictures and movies, copies in the library, files that are none, links before and after permission, and what they open")
 }
 
 /// Someone opens a picture of their own, edits it, saves, and deletes the entry in Media Gallery. Only what BetterShot
@@ -228,7 +241,8 @@ private func checkLinkRequests(source: URL) throws {
     let displays = NSScreen.screens.map(\.frame)
     let screen = NSScreen.screens[0]
     func request(_ link: String) throws -> CaptureRequest {
-        LinkCommands.captureRequest(for: try CaptureURLCommand(url: URL(string: "bettershot://\(link)")!, displays: displays), on: screen)
+        LinkCommands.captureRequest(
+            for: try CaptureURLCommand(url: URL(string: "bettershot://\(link)")!, displays: displays, settingsPages: []), on: screen)
     }
 
     let full = try request("capture/region?x=10&y=20&width=300&height=200&delay=3&cursor=true&action=copy,upload")
@@ -245,6 +259,8 @@ private func checkLinkRequests(source: URL) throws {
         .map { try request("capture/\($0)") }
     precondition(captures.map(\.action) == [.region, .fullscreen, .window, .previousRegion, .scrollCapture])
     precondition(captures[3].area == AppPreferences.lastRegionRect && captures.allSatisfy(\.confirmsUpload))
+    let scrolls = try ["autoscroll=true", "autoscroll=false", "delay=1"].map { try request("capture/scroll?\($0)").autoScrolls }
+    precondition(scrolls == [true, false, nil], "A link can start Auto Scroll, got \(scrolls)")
     precondition(CaptureURLCommand.Action.allCases.allSatisfy { AfterCaptureAction(rawValue: $0.rawValue) != nil },
                  "Every action of a link needs an action of the app")
 
