@@ -362,6 +362,10 @@ private func checkScrollDirections(page: CGImage) async throws {
     expect(ScrollCaptureController.sidewaysShift(previous: stripes(at: 0), current: stripes(at: 15)) == nil,
         "When up or down explains the change as well, the capture must go on as always")
 
+    func part(_ y: Int, _ height: Int) -> CGImage { page.cropping(to: CGRect(x: 0, y: y, width: 640, height: height))! }
+    let joined = ScrollCaptureController.mergedImage(existing: part(0, 400), currentFrame: part(150, 400), offsetPx: 150, headerHeight: 390)!
+    expect(rgba(joined) == rgba(part(0, 550)), "A header that was taken too high must leave no gap")
+
     for sideways in [true, false] {
         let page = sideways ? sheet : page
         func turn(_ image: CGImage) -> CGImage { sideways ? image : ScrollCaptureController.turned(image)! }

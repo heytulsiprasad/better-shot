@@ -307,7 +307,8 @@ final class ScrollCaptureController {
     /// Appends `offsetPx` rows and redraws everything below the pinned header from the newer frame, so content that faded or loaded in late is kept settled.
     nonisolated static func mergedImage(existing: CGImage, currentFrame: CGImage,
                                         offsetPx: Int, headerHeight: Int = 0) -> CGImage? {
-        let header = max(0, headerHeight)
+        // A page that starts empty makes the header look too high. After a longer step, that would leave a gap.
+        let header = max(0, min(headerHeight, currentFrame.height - offsetPx))
         guard existing.width == currentFrame.width, offsetPx >= 0, header < currentFrame.height,
               currentFrame.height <= existing.height + offsetPx,
               let body = currentFrame.cropping(to: CGRect(x: 0, y: header, width: currentFrame.width,
