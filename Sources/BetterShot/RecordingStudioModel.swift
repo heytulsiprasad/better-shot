@@ -238,6 +238,8 @@ final class RecordingStudioModel {
     private var transcriptionTask: Task<Void, Never>?
     private var projectSaveTask: Task<Void, Never>?
     private var screenAsset: AVURLAsset?
+    private var isDraggingSlider = false
+    private var lastStreamed: (path: AnyKeyPath, time: Date)?
     private let editUndoManager = UndoManager()
     private(set) var undoRevision = 0
     private var zoomEditSnapshot: [ZoomCue]?
@@ -883,6 +885,30 @@ final class RecordingStudioModel {
         }
         editUndoManager.setActionName(actionName)
         undoRevision &+= 1
+    }
+
+    /// Changes a look or a level so that undo brings the old one back. The values of one slider drag are one step,
+    /// and so is a stream of values, such as the colors on the way to the one that is wanted.
+    func change<Value: Equatable>(
+        _ path: ReferenceWritableKeyPath<RecordingStudioModel, Value>, to value: Value,
+        actionName: String, isStream: Bool = false
+    ) {
+        let previous = self[keyPath: path]
+        guard previous != value else { return }
+        let isStream = isStream || isDraggingSlider
+        let continues = lastStreamed.map {
+            $0.path == path && (isDraggingSlider || $0.time.timeIntervalSinceNow > -1)
+        } ?? false
+        if !isStream || !continues {
+            registerUndo(actionName) { $0.change(path, to: previous, actionName: actionName) }
+        }
+        lastStreamed = isStream ? (path, Date()) : nil
+        self[keyPath: path] = value
+    }
+
+    func sliderEditingChanged(_ isEditing: Bool) {
+        isDraggingSlider = isEditing
+        lastStreamed = nil
     }
 
     private func loadTimelineThumbnails() {

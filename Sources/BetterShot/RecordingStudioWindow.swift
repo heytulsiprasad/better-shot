@@ -3570,7 +3570,12 @@ struct StudioInspector: View {
     private var pressLook: Binding<PointerPressLook> {
         Binding(
             get: { model.style.cursor.pressLook ?? PointerPressLook() },
-            set: { model.style.cursor.pressLook = $0 == PointerPressLook() ? nil : $0 }
+            set: { look in
+                var recolored = model.style.cursor.pressLook ?? PointerPressLook()
+                (recolored.red, recolored.green, recolored.blue) = (look.red, look.green, look.blue)
+                model.change(\.style.cursor.pressLook, to: look == PointerPressLook() ? nil : look,
+                             actionName: "Change Click Look", isStream: look == recolored)
+            }
         )
     }
 
@@ -3586,7 +3591,10 @@ struct StudioInspector: View {
                 InspectorGroupLabel("Bottom")
                 keystrokePlacementRow([.bottomLeft, .bottomCenter, .bottomRight])
             }
-            KeystrokeCaptionLookControls(look: $model.keystrokeLook)
+            KeystrokeCaptionLookControls(look: Binding(
+                get: { model.keystrokeLook },
+                set: { model.change(\.keystrokeLook, to: $0, actionName: "Change Shortcut Look") }
+            ))
 
             Text("Shortcuts you pressed while recording appear as a caption here.")
                 .font(.inspectorLabel)
@@ -3899,7 +3907,14 @@ struct StudioInspector: View {
             }
             // An imported soundtrack arrives finished, so it plays as it is.
             if model.hasRecordedAudio && model.replacementAudio == nil {
-                RecordingAudioLevelControls(levels: $model.audioLevels, sources: model.audioSources)
+                RecordingAudioLevelControls(
+                    levels: Binding(
+                        get: { model.audioLevels },
+                        set: { model.change(\.audioLevels, to: $0, actionName: "Change Sound") }
+                    ),
+                    sources: model.audioSources,
+                    onVolumeEditingChanged: model.sliderEditingChanged
+                )
             }
 
             HStack(spacing: 6) {
