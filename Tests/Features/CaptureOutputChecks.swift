@@ -437,6 +437,10 @@ private func checkLiveCaptures(directory: URL) async throws {
             expect(false, "The capture of \(request.action) never ended")
             try Process.run(URL(fileURLWithPath: "/usr/bin/killall"), arguments: ["screencapture"])
             for isDown in [true, false] { try await key(53, isDown: isDown) }
+            // Waiting for ever would only hold up the machine.
+            let isCancelled = try await waited { !orchestrator.captureInProgress }
+            let windows = NSApp.windows.filter(\.isVisible).map { "\($0.title) at level \($0.level.rawValue), key: \($0.isKeyWindow)" }
+            precondition(isCancelled, "Real captures: one holds up the rest, open windows: \(windows)\n" + failures.joined(separator: "\n"))
         }
         await capture.value
         let record = HistoryStore.shared.records.first
@@ -481,7 +485,7 @@ private func checkLiveCaptures(directory: URL) async throws {
         print("frozen frame, pointer \(showsCursor): \(frozen) marks")
         expect((frozen > 20) == showsCursor, "The pointer must be \(showsCursor ? "in" : "out of") the frozen frame, got \(frozen) marks")
     }
-    // A real drag over the frozen screen. The request wins over the setting there as well.
+    // An area drawn on the frozen screen. The request wins over the setting there as well.
     AppPreferences.freezeScreenDuringRegionCapture = true
     AppPreferences.captureRegionOnRelease = true
     AppPreferences.preselectPreviousRegion = false
@@ -490,14 +494,20 @@ private func checkLiveCaptures(directory: URL) async throws {
         try await mouse(.mouseMoved, at: center)
         try await Task.sleep(for: .milliseconds(300))
         let record = try await taken(CaptureRequest(action: .region, includesCursor: showsCursor)) {
+            var selector: NSWindow?
             let isOpen = try await waited {
-                NSApp.windows.contains { $0.isVisible && $0.level.rawValue == Int(CGWindowLevelForKey(.maximumWindow)) }
+                selector = NSApp.windows.first { $0.isVisible && $0.level.rawValue == Int(CGWindowLevelForKey(.maximumWindow)) }
+                return selector != nil
             }
             expect(isOpen, "The selector must open")
-            let end = CGPoint(x: areaInDisplay.maxX, y: areaInDisplay.maxY)
-            try await mouse(.leftMouseDown, at: areaInDisplay.origin)
-            for point in [center, end] { try await mouse(.leftMouseDragged, at: point) }
-            try await mouse(.leftMouseUp, at: end)
+            // Straight to its window, because the system gives a click to the window below while this one still comes up.
+            let end = NSPoint(x: area.maxX, y: area.maxY)
+            for (type, point) in [(NSEvent.EventType.leftMouseDown, area.origin), (.leftMouseDragged, end), (.leftMouseUp, end)] {
+                guard let selector else { break }
+                selector.sendEvent(NSEvent.mouseEvent(with: type, location: selector.convertPoint(fromScreen: point), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: selector.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+            }
         }
         let selected = try record.map { try marks(readPicture(HistoryStore.shared.urlForRecord($0)).image) }
         print("selected on a frozen screen, pointer \(showsCursor): \(selected ?? -1) marks in \(size(record))")
