@@ -29,15 +29,22 @@ enum RecordingImportError: LocalizedError {
 
 @MainActor
 enum RecordingImport {
+    private static weak var openPanel: NSOpenPanel?
+
     /// Asks for a movie and opens it.
     static func chooseMovie() {
+        NSApp.activate(ignoringOtherApps: true)
+        if let openPanel, openPanel.isVisible { return openPanel.makeKeyAndOrderFront(nil) }
         let panel = NSOpenPanel()
+        openPanel = panel
         panel.allowedContentTypes = AVURLAsset.audiovisualTypes()
             .compactMap { UTType($0.rawValue) }
             .filter { $0.conforms(to: .movie) }
         panel.message = "Choose a video to edit in BetterShot. The file itself stays as it is."
-        NSApp.activate(ignoringOtherApps: true)
-        if panel.runModal() == .OK, let url = panel.url { open(url) }
+        // Not `runModal`: a GIF or an upload that is being made would stand still until the panel closes.
+        panel.begin { response in
+            if response == .OK, let url = panel.url { open(url) }
+        }
     }
 
     /// Opens a copy of the movie in the recording editor.

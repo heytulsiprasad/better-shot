@@ -57,7 +57,7 @@ nonisolated enum RecordingGIFFile {
     static let trailer = Data([0x3B])
 
     /// Decoding a movie moves still pixels by a few levels; that is not a change worth storing.
-    private static let tolerance = 6
+    private static let tolerance: UInt32 = 6
 
     static func header(width: Int, height: Int, loops: Bool) -> Data {
         var data = Data("GIF89a".utf8)
@@ -125,21 +125,23 @@ nonisolated enum RecordingGIFFile {
         to new: UnsafeRawPointer, newRowBytes: Int,
         width: Int, height: Int
     ) -> CGRect? {
+        func isApart(_ a: UInt32, _ b: UInt32) -> Bool { a > b + tolerance || b > a + tolerance }
         var left = width, right = -1, top = height, bottom = -1
         for y in 0..<height {
-            let before = old + y * oldRowBytes
-            let after = new + y * newRowBytes
+            let before = (old + y * oldRowBytes).assumingMemoryBound(to: UInt32.self)
+            let after = (new + y * newRowBytes).assumingMemoryBound(to: UInt32.self)
             guard memcmp(before, after, width * 4) != 0 else { continue }
 
             func differs(_ x: Int) -> Bool {
-                (x * 4..<x * 4 + 3).contains { byte in
-                    let a = before.load(fromByteOffset: byte, as: UInt8.self)
-                    let b = after.load(fromByteOffset: byte, as: UInt8.self)
-                    return abs(Int(a) - Int(b)) > tolerance
-                }
+                let (a, b) = (before[x], after[x])
+                return a != b && (isApart(a & 255, b & 255) || isApart(a >> 8 & 255, b >> 8 & 255)
+                    || isApart(a >> 16 & 255, b >> 16 & 255))
             }
-            guard let first = (0..<width).first(where: differs),
-                  let last = (first..<width).last(where: differs) else { continue }
+            // Plain loops: with `first(where:)` a debug build needs a second for each picture.
+            var first = 0, last = width - 1
+            while first < width, !differs(first) { first += 1 }
+            guard first < width else { continue }
+            while !differs(last) { last -= 1 }
             left = min(left, first)
             right = max(right, last)
             top = min(top, y)

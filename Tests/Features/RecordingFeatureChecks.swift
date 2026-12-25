@@ -43,7 +43,7 @@ func checkRecordingFeatures(image: CGImage, source: URL, directory: URL) async t
     ]
     for (name, check) in checks {
         let (known, start) = (failures.count, Date())
-        try await check(fixture)
+        do { try await check(fixture) } catch { expect(false, "\(name): \(error)") }
         if failures.count == known { print("PASS \(name) (\(String(format: "%.1f", Date().timeIntervalSince(start))) s)") }
     }
     precondition(failures.isEmpty, "\(failures.count) recording checks failed:\n\(failures.joined(separator: "\n"))")
@@ -406,20 +406,45 @@ private func checkSoundLevels(_ fixture: RecordingFixture) async throws {
 private extension RecordingFixture {
     /// The footage with a tone of 440 Hz on both sides as system sound and one of 1,000 Hz on the left as the voice.
     func movieWithSound() async throws -> URL {
-        let composition = AVMutableComposition()
+        let result = folder.appendingPathComponent("footage with sound.mov")
+        let writer = try AVAssetWriter(outputURL: result, fileType: .mov)
+        let sound: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 2,
+            AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ]
+        var copies: [(reader: AVAssetReader, output: AVAssetReaderTrackOutput, input: AVAssetWriterInput)] = []
         for (type, url) in [
             (AVMediaType.video, movie),
             (.audio, try Self.tone(440, sides: [1, 1], at: folder.appendingPathComponent("system.caf"))),
             (.audio, try Self.tone(1_000, sides: [1, 0], at: folder.appendingPathComponent("voice.caf"))),
         ] {
-            let track = try await AVURLAsset(url: url).loadTracks(withMediaType: type)[0]
-            let copy = composition.addMutableTrack(withMediaType: type, preferredTrackID: kCMPersistentTrackID_Invalid)!
-            try copy.insertTimeRange(
-                CMTimeRange(start: .zero, duration: CMTime(value: 2, timescale: 1)), of: track, at: .zero)
+            let asset = AVURLAsset(url: url), isVideo = type == .video
+            let track = try await asset.loadTracks(withMediaType: type)[0]
+            let reader = try AVAssetReader(asset: asset)
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: isVideo ? nil : sound)
+            let format = isVideo ? try await track.load(.formatDescriptions).first : nil
+            let input = AVAssetWriterInput(mediaType: type, outputSettings: isVideo ? nil : sound, sourceFormatHint: format)
+            reader.add(output)
+            precondition(reader.startReading())
+            writer.add(input)
+            copies.append((reader, output, input))
         }
-        let result = folder.appendingPathComponent("footage with sound.mov")
-        let export = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough)!
-        try await export.export(to: result, as: .mov)
+        precondition(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        while !copies.isEmpty {
+            for index in copies.indices.reversed() where copies[index].input.isReadyForMoreMediaData {
+                if let sample = copies[index].output.copyNextSampleBuffer() {
+                    precondition(copies[index].input.append(sample), "\(String(describing: writer.error))")
+                } else {
+                    copies.remove(at: index).input.markAsFinished()
+                }
+            }
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        writer.endSession(atSourceTime: CMTime(value: 2, timescale: 1))
+        await writer.finishWriting()
+        precondition(writer.status == .completed, "\(String(describing: writer.error))")
         return result
     }
 
@@ -616,6 +641,19 @@ private func checkGIF(_ fixture: RecordingFixture) async throws {
     first.zoomEnabled.toggle()
     first.flushDraft()
     expect(unopened.freshGIFURL == nil, "The first change makes the GIF old")
+
+    // One exporter draws both, so a picture must take about the same time.
+    let timed = try fixture.session("Timed", input: RecordingFixture.input)
+    func milliseconds(for pictures: Double, _ export: () async throws -> URL) async throws -> Int {
+        let start = Date()
+        _ = try await export()
+        return Int(Date().timeIntervalSince(start) * 1_000 / pictures)
+    }
+    let gifTime = try await milliseconds(for: 50) {
+        try await RecordingSessionRenderer.makeGIF(for: timed, settings: RecordingGIFSettings(frameRate: 25, width: 0)) { _ in }
+    }
+    let filmTime = try await milliseconds(for: 120) { try await RecordingSessionRenderer.ensureDeliverable(for: timed) }
+    print("One picture of 640 x 360 takes \(gifTime) ms in a GIF and \(filmTime) ms in a film")
 
     let still = fixture.folder.appendingPathComponent("still.gif")
     let writer = try RecordingGIFWriter(url: still, width: 16, height: 16, loops: false)
