@@ -386,7 +386,9 @@ final class ScrollCaptureController {
 
     /// Posts continuous pixel scrolls, which scroll utilities such as Mac Mouse Fix pass through without reversing or smoothing them.
     private func autoScrollLoop(point: CGPoint) async {
+        // How often it has lost its place since the last strip, and how often the page has rested, as it does at its end.
         var failures = 0
+        var rests = 0
         var share: CGFloat = 1
         // What a hand has scrolled is joined first. Together with one more step, it could be too far.
         var isFirst = true
@@ -424,6 +426,7 @@ final class ScrollCaptureController {
             }
             if step == .appended || isFirst {
                 failures = 0
+                rests = 0
                 if step == .appended { share = min(1, 2 * share) }
                 // A short way to the side gives no strip yet, but it gives the direction.
                 goesSideways = step == .tooSmall && isHandSideways
@@ -441,16 +444,15 @@ final class ScrollCaptureController {
                 }
                 back = 0
             } else {
-                failures += 1
+                if step == .unchanged || step == .tooSmall { rests += 1 } else { failures += 1 }
                 if step == .lost {
                     // A banner that stays can hide so much that the page needs smaller steps.
                     scroll(by: -way, sideways: sideways, at: point)
                     back = way
                     share = max(0.25, share / 2)
                 }
-                if failures >= maxMatchNotFound {
-                    return step == .lost ? loseAutoScroll() : stopSession()
-                }
+                if rests >= maxMatchNotFound { return stopSession() }
+                if failures >= maxMatchNotFound { return loseAutoScroll() }
             }
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
@@ -539,8 +541,12 @@ final class ScrollCaptureController {
         guard isActive, final || (!isStopping && !autoScrollActive) else { return }
         isCapturing = true
         defer { isCapturing = false }
-        guard let frame = await captureSettledFrame(), isActive else { return }
-        let step = await process(frame, final: final)
+        var step = Step.lost
+        // A film can spoil one look, and after Stop there is no other.
+        for _ in 0..<(final ? 3 : 1) where step == .lost {
+            guard let frame = await captureSettledFrame(), isActive else { return }
+            step = await process(frame, final: final)
+        }
         let message = message(for: step)
         // On the way back, the message stays until the parts join again.
         if message != nil || step != .lost { onStatusMessage?(message) }
