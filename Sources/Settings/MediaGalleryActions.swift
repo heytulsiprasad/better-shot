@@ -16,15 +16,41 @@ extension MediaGalleryItem {
         "“\(title)” and its local source and edit files will move to Trash. Close its editor first. Existing cloud shares stay online."
     }
 
+    /// The same question where no window can hold a sheet, such as for a preview card.
+    static func confirmsTrash(of title: String) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = trashQuestion
+        alert.informativeText = trashWarning(title)
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Move to Trash").hasDestructiveAction = true
+        PreviewWindowCaptureExclusion.shared.register(window: alert.window)
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    /// The entry of one capture. Collecting a library of thousands takes about a second, and only a recording
+    /// can have a second entry of its own.
+    static func item(for record: CaptureRecord, in history: HistoryStore = .shared) -> Self? {
+        let records = record.kind == .recording ? history.records.filter { $0.kind == .recording } : [record]
+        return collect(history: history, records: records, edits: ScreenshotHistoryStore.shared.items, projects: [])
+            .first { $0.captureIDs.contains(record.id) }
+    }
+
+    /// The files of this capture alone. Another capture can share the saved file, or have the very name that
+    /// this one's edit files would get.
+    func ownFiles(in history: HistoryStore = .shared) -> [URL] {
+        let kept = Set(history.records.filter { !captureIDs.contains($0.id) }
+            .flatMap { [history.urlForRecord($0).path, $0.beautifiedPath].compactMap { $0 } }
+            .map { URL(fileURLWithPath: $0).standardizedFileURL.path })
+        return Self.deletionTargets(deletionURLs).filter { !kept.contains($0.path) }
+    }
+
     /// Move every owned file before changing history. A failure keeps metadata available for retry.
     func deleteLocal(history: HistoryStore = .shared, edits: ScreenshotHistoryStore = .shared,
                      trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) throws {
         let previewURL = previewURL
-        // Another capture can share the saved file, or have the very name that this one's edit files would get.
-        let kept = Set(history.records.filter { !captureIDs.contains($0.id) }
-            .flatMap { [history.urlForRecord($0).path, $0.beautifiedPath].compactMap { $0 } }
-            .map { URL(fileURLWithPath: $0).standardizedFileURL.path })
-        let urls = Self.deletionTargets(deletionURLs).filter { !kept.contains($0.path) }
+        let urls = ownFiles(in: history)
         guard !urls.contains(where: StudioProjectRegistry.shared.isOpen) else {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "This recording is open in the editor. Close it there first, then try again."])
         }
@@ -33,9 +59,9 @@ extension MediaGalleryItem {
         }
         try edits.forgetLocalItems(ids: Set([historyID].compactMap { $0 }))
         try history.forgetLocalRecords(ids: Set(captureIDs))
-        for url in urls { PreviewOverlay.shared.remove(url) }
-        PreviewOverlay.shared.remove(localURL)
-        PreviewOverlay.shared.remove(previewURL)
+        for url in urls { PreviewOverlay.shared.forget(url) }
+        PreviewOverlay.shared.forget(localURL)
+        PreviewOverlay.shared.forget(previewURL)
         RecordingProjectStore.shared.reload()
     }
 

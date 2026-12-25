@@ -472,7 +472,7 @@ func checkEditorUI(imageURL: URL, movieURL: URL) async throws {
                          to: output.appendingPathComponent("shortcuts-\(group.rawValue)-\(name).png"), height: 1400)
         }
         try snapshot(GeneralSettingsTab(), scheme: scheme, width: 580,
-                     to: output.appendingPathComponent("general-settings-\(name).png"), height: 1300)
+                     to: output.appendingPathComponent("general-settings-\(name).png"), height: 1800)
         try snapshot(CaptureSettingsTab(), scheme: scheme, width: 580,
                      to: output.appendingPathComponent("capture-settings-\(name).png"), height: 720)
         try snapshot(MenuBarContentView(dismissPopover: {}), scheme: scheme, width: 296,
@@ -1871,7 +1871,7 @@ private func checkPreviewOverlay(imageURL: URL) async throws {
         let bundle = Bundle(url: URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
             .appendingPathComponent("\(ProcessInfo.processInfo.environment["BETTERSHOT_DERIVED_DATA"] ?? ".build/tests")/Build/Products/\(ProcessInfo.processInfo.environment["BETTERSHOT_BUILD_CONFIGURATION"] ?? "Debug")/BetterShot.app"))!
         try snapshot(OverlaySettingsTab(resourceBundle: bundle), scheme: scheme,
-                     width: 540, to: output.appendingPathComponent("overlay-settings-\(name).png"), height: 1050)
+                     width: 540, to: output.appendingPathComponent("overlay-settings-\(name).png"), height: 1900)
         try snapshot(PreferencesView(selection: .overlay), scheme: scheme, width: 780,
                      to: output.appendingPathComponent("overlay-settings-compact-\(name).png"), height: 620)
         for preset in [OverlayLayoutPreset.standard, .sharing, .minimal] {

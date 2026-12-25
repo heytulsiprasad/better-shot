@@ -140,8 +140,6 @@ struct GeneralSettingsTab: View {
 
     @AppStorage("bs_appAppearance") private var appAppearanceRaw: String = AppAppearance.system.rawValue
     @AppStorage("bs_saveDirectory") private var saveDir = NSHomeDirectory() + "/Desktop"
-    @AppStorage("bs_copyAfterSave") private var copyAfterSave = true
-    @AppStorage(AfterCaptureAction.save.storageKey(for: .screenshot)) private var automaticallySaveScreenshots = AfterCaptureAction.save.defaultValue(for: .screenshot)
     @AppStorage("bs_playSound") private var playSound = true
     @AppStorage("bs_exportFormat") private var exportFormatRaw: String = ExportFormat.png.rawValue
     @AppStorage("bs_exportQuality") private var exportQuality: Double = 0.9
@@ -182,12 +180,6 @@ struct GeneralSettingsTab: View {
         loginStatus == .requiresApproval
             ? "Allow BetterShot in System Settings \u{203A} General \u{203A} Login Items & Extensions."
             : "Have BetterShot ready when your Mac starts."
-    }
-
-    private var savingCaption: String {
-        automaticallySaveScreenshots
-            ? "Normal screenshots are saved here right away. Copying or dismissing the preview keeps the file."
-            : "Choose Save or Export when you want a file."
     }
 
     private var formatCaption: String {
@@ -266,8 +258,6 @@ struct GeneralSettingsTab: View {
                 }
                 .help(saveDir)
                 SettingsDivider()
-                SettingToggle("Save screenshots automatically", caption: savingCaption, isOn: $automaticallySaveScreenshots)
-                SettingsDivider()
                 fileNameRow
                 if ScreenshotFileNaming.usesCounter(fileNameTemplate) {
                     SettingsDivider()
@@ -278,16 +268,14 @@ struct GeneralSettingsTab: View {
                 }
                 FileNameOptionRows()
                 SettingsDivider()
-                SettingToggle("Copy to the clipboard", caption: "Every new screenshot is ready to paste.", isOn: $copyAfterSave)
-                SettingsDivider()
                 ShutterSoundRow(isOn: $playSound)
-            } footer: {
-                Text("Capture & Copy, Edit, and Pin shortcuts skip automatic saving.")
             }
             .onAppear(perform: refreshFileNamePreview)
             .onChange(of: fileNameTemplate) { _, _ in refreshFileNamePreview() }
             .onChange(of: exportFormatRaw) { _, _ in refreshFileNamePreview() }
             .onChange(of: fileNameCounter) { _, _ in refreshFileNamePreview() }
+
+            AfterCaptureSettings()
 
             SettingsGroup("File Format") {
                 SettingRow("Save as", caption: formatCaption) {
@@ -495,8 +483,7 @@ struct GeneralSettingsTab: View {
         appAppearanceRaw = AppAppearance.system.rawValue
         AppPreferences.applyAppearance()
         saveDir = NSHomeDirectory() + "/Desktop"
-        copyAfterSave = true
-        automaticallySaveScreenshots = AfterCaptureAction.save.defaultValue(for: .screenshot)
+        AfterCaptureActions.restoreDefaults()
         playSound = true
         exportFormatRaw = ExportFormat.png.rawValue
         exportQuality = 0.9
@@ -882,7 +869,6 @@ struct CaptureSettingsTab: View {
     @AppStorage("bs_selfTimerDelay") private var selfTimerRaw: Int = 0
     @AppStorage("bs_overlayFollowsMouse") private var overlayFollowsMouse: Bool = true
     @AppStorage("bs_overlayPinnedDisplayID") private var overlayPinnedDisplayIDRaw: Int = 0
-    @AppStorage("bs_openEditorAfterCapture") private var openEditorAfterCapture = false
     @AppStorage("bs_keepInDeckUntilSaved") private var keepInDeckUntilSaved = false
     @AppStorage("bs_captureRegionOnRelease") private var captureRegionOnRelease = false
     @AppStorage("bs_freezeScreenDuringRegionCapture") private var freezeScreenDuringRegionCapture = false
@@ -1005,9 +991,7 @@ struct CaptureSettingsTab: View {
 
             CaptureContentsSettings()
 
-            SettingsGroup("After Capture") {
-                SettingToggle("Open the editor straight away", caption: "Otherwise a preview card appears. Automatic saving follows General \u{203A} Saving.", isOn: $openEditorAfterCapture)
-                SettingsDivider()
+            SettingsGroup("Preview") {
                 SettingToggle("Keep screenshot previews open", caption: "Unsaved captures stay until you act on them. Saved ones follow Overlay \u{203A} Hide After.", isOn: $keepInDeckUntilSaved)
                     .onChange(of: keepInDeckUntilSaved) { PreviewOverlay.shared.refreshSettings() }
             }
@@ -1024,7 +1008,6 @@ struct CaptureSettingsTab: View {
                 selfTimerRaw = 0
                 overlayFollowsMouse = true
                 overlayPinnedDisplayIDRaw = 0
-                openEditorAfterCapture = false
                 keepInDeckUntilSaved = false
                 AppPreferences.resetTextRecognition()
                 captureRegionOnRelease = false
@@ -1041,14 +1024,12 @@ struct CaptureSettingsTab: View {
 // MARK: - Recording Settings
 
 struct RecordingSettingsTab: View {
-    @AppStorage(AfterCaptureAction.save.storageKey(for: .recording)) private var saveToFolder = false
     @AppStorage(BetterShotPreferences.recordingCameraDeviceIDKey) private var cameraID: String = ""
     @AppStorage(BetterShotPreferences.recordingMicrophoneDeviceIDKey) private var microphoneID: String = ""
     @AppStorage(BetterShotPreferences.recordingSystemAudioKey) private var captureAudio: Bool = false
     @AppStorage(AppPreferences.recordingCaptureKeystrokesKey) private var captureKeystrokes: Bool = false
     @AppStorage(BetterShotPreferences.recordingStartDelaySecondsKey) private var startDelaySeconds: Int = 0
     @AppStorage(BetterShotPreferences.recordingTeleprompterEnabledKey) private var teleprompterEnabled: Bool = false
-    @AppStorage(AppPreferences.openEditorAfterRecordingKey) private var openEditor = AppPreferences.openEditorAfterRecording
     @State private var isConfirmingReset = false
     @State private var exportSettings = RecordingExportPreferences.lastSettings
 
@@ -1125,12 +1106,6 @@ struct RecordingSettingsTab: View {
                 SettingToggle("Teleprompter", caption: "Floats your script over the recording area without appearing in the capture.", isOn: $teleprompterEnabled)
             }
 
-            SettingsGroup("After Recording") {
-                SettingToggle("Open the editor when I stop", caption: "Otherwise a preview card appears with an Edit button.", isOn: $openEditor)
-                SettingsDivider()
-                SettingToggle("Save to the save folder", caption: "Renders a video with the cursor and camera. Longer recordings take a while.", isOn: $saveToFolder)
-            }
-
             SettingsGroup("Default Video Export") {
                 SettingRow("Frame rate", caption: "60 fps keeps motion smoother. 30 fps renders faster.") {
                     Picker("Frame rate", selection: Binding(
@@ -1183,8 +1158,6 @@ struct RecordingSettingsTab: View {
                 captureKeystrokes = false
                 startDelaySeconds = 0
                 teleprompterEnabled = false
-                openEditor = false
-                saveToFolder = false
                 exportSettings = VideoCompressionSettings()
                 RecordingExportPreferences.lastSettings = exportSettings
             }

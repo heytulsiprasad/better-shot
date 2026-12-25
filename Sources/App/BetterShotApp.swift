@@ -57,28 +57,9 @@ struct BetterShotApp: App {
         }
 
         ScreenRecordingManager.shared.onFinishRecording = { session, displayID in
-            let saveToFolder = AfterCaptureActions.isEnabled(.save, for: .recording)
+            let actions = AfterCaptureActions.enabledActions(for: .recording)
             Task { @MainActor in
-                let historyURL = await ScreenshotHistoryStore.shared.importRecordingSession(session)
-                RecordingProjectStore.shared.reload()
-                if AppPreferences.openEditorAfterRecording {
-                    PreviewPanelPresenter.shared.onEditVideo?(historyURL)
-                } else {
-                    PreviewOverlay.shared.show(url: historyURL)
-                }
-                if saveToFolder {
-                    do {
-                        _ = try await RecordingDeliverable.saveToDefaultLocation(for: historyURL)
-                        ToastWindow.shared.show(message: "Recording saved!", on: ActiveDisplayResolver.screen(for: displayID))
-                    } catch {
-                        ToastWindow.shared.show(
-                            isError: true, title: "Couldn't save recording",
-                            message: error.localizedDescription,
-                            systemIcon: "exclamationmark.triangle",
-                            on: ActiveDisplayResolver.screen(for: displayID)
-                        )
-                    }
-                }
+                await AfterCaptureActions.finishRecording(session, actions: actions, displayID: displayID)
             }
         }
     }

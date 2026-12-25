@@ -57,9 +57,11 @@ subtitles and teleprompter speech tracking need macOS 26.
   Export MP4 or MOV at 30 or 60 fps.
 - **Text recognition:** on screen, or in image and PDF files. Choose the languages, and join
   wrapped lines into paragraphs in **Settings > Capture**.
-- **Sharing:** copy, save, pin, or drag from the floating preview, browse everything in the
-  Media Gallery, and share links through your own Cloudflare R2 bucket, with an end date or a
-  password when you need one.
+- **Preview cards and pins:** copy, save, edit, pin, upload, or drag from a floating card with its
+  buttons, its keys (`⌘C`, `⌘S`, Space, and more), or a right-click. Swipe it away with two fingers.
+  Pins stay on top of every window, with any opacity, and let clicks through when you lock them.
+- **Sharing:** browse everything in the Media Gallery, and share links through your own
+  Cloudflare R2 bucket, with an end date or a password when you need one.
 
 Original captures and source recordings are never modified.
 
@@ -89,9 +91,9 @@ Original captures and source recordings are never modified.
 | Color picker | `⌘⇧C` |
 
 Change shortcuts in **Settings > Shortcuts**. New installs save screenshots to the
-Desktop; change the folder, file names, or automatic saving in
-**Settings > General > Saving**. **Recent Captures** on the same page can limit the library
-by number or by age.
+Desktop; change the folder and file names in **Settings > General > Saving**, and
+what happens by itself after a capture, such as saving or copying, in **After Capture**
+on the same page. **Recent Captures** can limit the library by number or by age.
 
 To open a file from another app, choose **Open With > BetterShot** for an image or a movie, or
 **Services > Recognize Text**, **Annotate**, or **Pin with BetterShot** for an image. BetterShot
@@ -102,7 +104,7 @@ works on a copy and never changes your file.
 | Permission | Used for |
 | --- | --- |
 | Screen & System Audio Recording | Screenshots, recordings, and system audio |
-| Accessibility | Global shortcuts |
+| Accessibility | Global shortcuts and the keys of preview cards |
 | Input Monitoring | Cursor effects and shortcut overlays. Plain typing is never recorded. |
 | Microphone | Voice in recordings |
 | Camera | Camera recording |

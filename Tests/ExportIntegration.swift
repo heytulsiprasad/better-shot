@@ -217,7 +217,7 @@ struct ExportIntegration {
         defaults.set(false, forKey: "bs_openEditorAfterCapture")
         AppPreferences.migrateEditorPreferences()
         precondition(
-            AppPreferences.openEditorAfterRecording && !AppPreferences.openEditorAfterCapture)
+            AfterCaptureActions.isEnabled(.openVideoEditor, for: .recording) && !AppPreferences.openEditorAfterCapture)
         defaults.set(false, forKey: "bs_playSound")
         precondition(!BetterShotPreferences.playSounds)
         defaults.removeObject(forKey: AppPreferences.editorOpensFullScreenKey)
@@ -1430,17 +1430,26 @@ private func checkScreenshotCopyAndSave(source: URL, directory: URL) async throw
     UserDefaults.standard.set(true, forKey: autoSaveKey)
     for keep in [false, true] {
         AppPreferences.keepInDeckUntilSaved = keep
-        for list: Set<AfterCaptureAction> in [[.save], [.copy], [], [.showOverlay], [.pin], [.showOverlay, .pin], [.annotate]] {
+        for list: Set<AfterCaptureAction> in [[.save], [.copy], [], [.showOverlay], [.pin], [.showOverlay, .pin], [.annotate],
+                                              [.upload], [.showOverlay, .upload], [.save, .upload], [.annotate, .upload]] {
             let temporary = directory.appendingPathComponent("listed-\(UUID().uuidString).png")
             try originalData.write(to: temporary)
             let files = savedFiles().count, records = HistoryStore.shared.records.count
             editorURL = nil
             await CaptureOrchestrator.shared.processCapturedImage(temporary, afterCapture: list)
             precondition(savedFiles().count == files + (list.contains(.save) ? 1 : 0), "Only a listed Save exports, list \(list)")
-            precondition(PreviewOverlay.shared.items.isEmpty != list.contains(.showOverlay), "Only a listed card stays, list \(list)")
+            // Without a cloud account the upload fails at once, and a failure brings the card back.
+            precondition(PreviewOverlay.shared.items.isEmpty == list.isDisjoint(with: [.showOverlay, .upload]),
+                         "Only a listed card or a failed upload stays, list \(list)")
+            if list.contains(.upload) {
+                guard case .failed(_, _, true) = PreviewOverlay.shared.transferStatus(for: PreviewOverlay.shared.items[0]) else {
+                    preconditionFailure("The upload runs after the other actions, list \(list)")
+                }
+            }
             precondition(PinnedScreenshotController.shared.hasPinnedWindows == list.contains(.pin))
             precondition((editorURL != nil) == list.contains(.annotate))
-            precondition(HistoryStore.shared.records.count == records + (keep && list == [.showOverlay] ? 0 : 1),
+            let staysStaged = keep && (list == [.showOverlay] || list == [.showOverlay, .upload])
+            precondition(HistoryStore.shared.records.count == records + (staysStaged ? 0 : 1),
                          "A capture that leaves the deck must reach History, list \(list)")
             PreviewOverlay.shared.clearAll()
             PinnedScreenshotController.shared.unpinAll()

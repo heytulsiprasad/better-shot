@@ -339,13 +339,18 @@ enum ScreenshotFileActions {
 
     /// Drags a file named after the capture; an image-data flavor would make Finder drop `name.jpg.jpeg`.
     static func dragItemProvider(for url: URL, of captureURL: URL) throws -> NSItemProvider {
-        let dragURL = try captureNamedURL(for: url, of: captureURL, in: "BetterShot-Drag")
+        try NSItemProvider(object: captureNamedFile(for: url, of: captureURL) as NSURL)
+    }
+
+    /// The same file under the capture's name, for another app. It stays when the capture's own file goes.
+    static func captureNamedFile(for url: URL, of captureURL: URL) throws -> URL {
+        let namedURL = try captureNamedURL(for: url, of: captureURL, in: "BetterShot-Drag")
         do {
-            try FileManager.default.linkItem(at: url, to: dragURL)
+            try FileManager.default.linkItem(at: url, to: namedURL)
         } catch {
-            try FileManager.default.copyItem(at: url, to: dragURL)
+            try FileManager.default.copyItem(at: url, to: namedURL)
         }
-        return NSItemProvider(object: dragURL as NSURL)
+        return namedURL
     }
 
     /// A temporary path carrying the capture's name, in its own folder so two copies of one capture stay apart.

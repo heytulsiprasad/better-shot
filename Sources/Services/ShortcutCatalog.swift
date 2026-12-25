@@ -129,6 +129,8 @@ extension ShortcutService {
         case imagePin = 157
         case imageBringToFront = 158
         case imageSendToBack = 159
+        case unlockPins = 53
+        case togglePins = 54
 
         var title: String {
             switch self {
@@ -228,6 +230,8 @@ extension ShortcutService {
             case .imagePin: "Pin Edited Image"
             case .imageBringToFront: "Bring to Front"
             case .imageSendToBack: "Send to Back"
+            case .unlockPins: "Unlock Pins"
+            case .togglePins: "Hide / Show All Pins"
             }
         }
 
@@ -243,6 +247,7 @@ extension ShortcutService {
             case .videoSave, .videoExport, .videoShare, .videoPlay, .videoStart, .videoEnd, .videoSplitTool, .videoCut, .videoDelete, .videoUndo, .videoRedo, .videoZoomIn, .videoZoomOut, .videoFit, .videoCrop, .videoBlur, .videoPixelate, .videoInspector, .videoAddZoom: .videoEditing
             case .toggleDesktopIcons: .general
             case .imageDuplicate, .imageCopyObjects, .imageCut, .imagePaste, .imageAddPicture, .imageResize, .imageBalance, .imageSaveProject, .imagePrint, .imagePin, .imageBringToFront, .imageSendToBack: .imageEditing
+            case .unlockPins, .togglePins: .general
             }
         }
 
