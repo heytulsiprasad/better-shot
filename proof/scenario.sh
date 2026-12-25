@@ -2,6 +2,8 @@
 # The region selector and scrolling capture in both directions in the real app, with real keys and a real pointer.
 # ProofLog.swift writes the app's own view into app.log.
 source proof/lib.sh
+# A Retina display takes so long to draw the dimmed screen that a drag can still run after the 2 s of the kit.
+ui() { "$WORK/ui" "$@"; local code=$?; [ "${STAGE:-}" = retina ] && [ "$1" = drag ] && sleep 7; return $code; }
 ROOT="$OUT"; H=1080; failed=0; S=$(ui size | awk '{ print $4 }')      # pixels in a point
 fail() { note "FAILED: $*"; echo "::error::$*"; failed=1; }
 photo() { screencapture -x -C "$OUT/$1.png"; }                       # with the pointer
