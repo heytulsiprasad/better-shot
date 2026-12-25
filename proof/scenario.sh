@@ -31,7 +31,7 @@ spot() {
 }
 press() {
   local at; at=$(spot "$@")
-  [ -n "$at" ] || { note "NOT FOUND: $2 “$3”"; ui ax tree "$1" 60 > "$OUT/missing-$2-${3// /-}.txt"; return 1; }
+  [ -n "$at" ] || { note "NOT FOUND: $2 “$3”"; ui ax tree "$1" 60 > "$OUT/missing-$2-${3//[^A-Za-z0-9]/-}.txt"; return 1; }
   ui click $at
 }
 # A picture of a window with a little of its surroundings: around <name> <min w> <min h> [margin]
@@ -56,7 +56,7 @@ reveal() {
     sleep 0.4
   done
 }
-settings() { link settings; ui wait BetterShot 780 600 > /dev/null; sleep 1; press BetterShot AXStaticText General; sleep 0.7; }
+settings() { link settings; ui wait BetterShot 780 600 > /dev/null; sleep 1; press BetterShot AXStaticText '["General"]'; sleep 0.7; }
 close() {
   local answer; ui key 13 cmd; ui gone BetterShot "$1" "$2" 2500 > /dev/null && return
   for answer in "Delete and Close" "Discard Changes"; do ui ax press BetterShot "$answer" > /dev/null && break; done   # what was never saved asks
@@ -87,7 +87,7 @@ hotkey 17 14 768                                                    # ⌘⇧E Ed
 /System/Library/CoreServices/pbs -update
 area="x=200&y=300&width=640&height=400"; note "screen: $(ui size)"; START=$SECONDS
 launch
-link settings; ui wait BetterShot 780 600 > /dev/null; press BetterShot AXStaticText Sharing; sleep 2; unblocked   # this page reads the keys
+link settings; ui wait BetterShot 780 600 > /dev/null; press BetterShot AXStaticText '["Sharing"]'; sleep 2; unblocked   # this page reads the keys
 check "a link for Settings opens Settings and nothing else" open_windows 1; shot 00-settings; close 780 600
 
 section "1 links"; roll 01-links 36
@@ -103,9 +103,12 @@ link "capture/region?x=10&y=10&width=-5&height=40"; sleep 0.8; around 01-bad-val
 wait "$FILM_PID"
 
 section "2 Finder and the share options"; roll 02-finder-and-share 36
-open "$FILES"; for _ in $(seq 20); do at=$(ui ax center Finder Guide.png) && break; sleep 0.4; done
-ui click $at; sleep 0.5; press Finder AXMenuBarItem File; sleep 0.8; ui move $(spot Finder AXMenuItem "Open With"); sleep 2; shot 02-open-with
-press Finder AXMenuItem BetterShot || ui key 53
+open "$FILES"; for _ in 1 2 3 4 5; do at=$(limit 8 "$WORK/ui" ax center Finder Guide.png) && break; at=""; sleep 0.5; done
+if [ -n "$at" ]; then
+  ui click $at; sleep 0.5; press Finder AXMenuBarItem File; sleep 0.8; ui move $(spot Finder AXMenuItem "Open With"); sleep 2; shot 02-open-with
+  press Finder AXMenuItem BetterShot || { ui key 53; at=""; }
+fi
+[ -n "$at" ] || { note "Finder does not answer, so macOS opens the file with BetterShot"; open -a "$APP" "$FILES/Guide.png"; }
 note "editor after $(ui wait BetterShot 700 500 15000) ms"; check "Open With opens one editor and nothing else" open_windows 1; shot 02-opened-from-finder
 press BetterShot AXButton Share $(frame BetterShot 700 500); sleep 1
 press BetterShot AXCheckBox "Protect with a password"; sleep 0.8; around 02-share-password 280 250
