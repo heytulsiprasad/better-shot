@@ -3,9 +3,8 @@
 //  BetterShot
 //
 //  Plays the tracks of a recording at the levels chosen in the studio. The
-//  preview and every export use the same mix. A tap changes the samples,
-//  because the volume of a mix ends at 100 % and cannot move a voice to both
-//  sides.
+//  preview and every export use the same mix. Its volume ends at 100 % and
+//  cannot move a voice to both sides, so a tap changes the samples for that.
 //
 
 import Accelerate
@@ -31,17 +30,30 @@ nonisolated extension RecordingAudioSource {
 }
 
 nonisolated enum RecordingAudioMix {
-    /// Nil when every track plays as it was recorded.
+    enum MixError: LocalizedError {
+        case effectUnavailable
+
+        var errorDescription: String? { "macOS couldn’t apply the sound levels. Try again, or set them back to 100%." }
+    }
+
+    /// Nil when every track plays as it was recorded. An export fails when macOS cannot raise or mix a track,
+    /// so that no file has the wrong sound. The preview plays on without that effect.
     static func make(
-        tracks: [AVAssetTrack], sources: [RecordingAudioSource], levels: RecordingAudioLevels
-    ) -> AVAudioMix? {
+        tracks: [AVAssetTrack], sources: [RecordingAudioSource], levels: RecordingAudioLevels, isPreview: Bool = false
+    ) throws -> AVAudioMix? {
         guard levels != RecordingAudioLevels() else { return nil }
         let mix = AVMutableAudioMix()
-        mix.inputParameters = zip(tracks, sources).map { track, source in
+        mix.inputParameters = try zip(tracks, sources).map { track, source in
+            let gain = levels.gain(for: source.role)
             let parameters = AVMutableAudioMixInputParameters(track: track)
-            parameters.audioTapProcessor = RecordingAudioEffect(
-                gain: levels.gain(for: source.role), isMono: levels.isMono(source.role)
-            ).makeTap()
+            // A muted track never depends on a tap.
+            parameters.setVolume(min(gain, 1), at: .zero)
+            if gain > 1 || gain > 0 && levels.isMono(source.role) {
+                parameters.audioTapProcessor = RecordingAudioEffect(
+                    gain: max(gain, 1), isMono: levels.isMono(source.role)
+                ).makeTap()
+                if parameters.audioTapProcessor == nil, !isPreview { throw MixError.effectUnavailable }
+            }
             return parameters
         }
         return mix
@@ -49,9 +61,11 @@ nonisolated enum RecordingAudioMix {
 }
 
 /// What happens to the samples of one track. The tap keeps it alive.
-nonisolated private final class RecordingAudioEffect: Sendable {
+nonisolated private final class RecordingAudioEffect: @unchecked Sendable {
     private let gain: Float
     private let isMono: Bool
+    /// Written while the tap gets ready, which is always before it gets samples.
+    private var isFloat = false
 
     init(gain: Float, isMono: Bool) {
         self.gain = gain
@@ -67,14 +81,18 @@ nonisolated private final class RecordingAudioEffect: Sendable {
             finalize: { tap in
                 Unmanaged<RecordingAudioEffect>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).release()
             },
-            prepare: nil,
+            prepare: { tap, _, format in
+                RecordingAudioEffect.of(tap).isFloat = format.pointee.mFormatID == kAudioFormatLinearPCM
+                    && format.pointee.mFormatFlags & kAudioFormatFlagIsFloat != 0
+                    && format.pointee.mBitsPerChannel == 32
+            },
             unprepare: nil,
             process: { tap, frames, _, buffers, framesOut, flagsOut in
                 guard MTAudioProcessingTapGetSourceAudio(tap, frames, buffers, flagsOut, nil, framesOut) == noErr else {
+                    framesOut.pointee = 0
                     return
                 }
-                Unmanaged<RecordingAudioEffect>.fromOpaque(MTAudioProcessingTapGetStorage(tap))
-                    .takeUnretainedValue()
+                RecordingAudioEffect.of(tap)
                     .apply(to: UnsafeMutableAudioBufferListPointer(buffers), frames: framesOut.pointee)
             }
         )
@@ -84,8 +102,16 @@ nonisolated private final class RecordingAudioEffect: Sendable {
         return tap
     }
 
+    private static func of(_ tap: MTAudioProcessingTap) -> RecordingAudioEffect {
+        Unmanaged<RecordingAudioEffect>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
+    }
+
     /// Taps get 32-bit float samples, with the sides in buffers of their own or taking turns in one.
     private func apply(to buffers: UnsafeMutableAudioBufferListPointer, frames: Int) {
+        guard isFloat else { return }
+        let frames = buffers.reduce(frames) { shortest, buffer in
+            min(shortest, Int(buffer.mDataByteSize) / (MemoryLayout<Float>.size * max(1, Int(buffer.mNumberChannels))))
+        }
         if isMono {
             for frame in 0..<frames {
                 var sum: Float = 0

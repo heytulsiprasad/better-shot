@@ -248,7 +248,7 @@ nonisolated final class RecordingStudioExporter: @unchecked Sendable {
                     audioSettings: nil
                 )
                 output.alwaysCopiesSampleData = false
-                output.audioMix = RecordingAudioMix.make(
+                output.audioMix = try RecordingAudioMix.make(
                     tracks: audioTracks, sources: configuration.audioSources, levels: configuration.audioLevels)
                 screenReader.add(output)
                 audioOutput = output

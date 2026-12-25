@@ -136,7 +136,7 @@ nonisolated final class RecordingAudioExporter: @unchecked Sendable {
         let output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: nil)
         output.alwaysCopiesSampleData = false
         if configuration.replacementURL == nil {
-            output.audioMix = RecordingAudioMix.make(
+            output.audioMix = try RecordingAudioMix.make(
                 tracks: tracks, sources: configuration.sources, levels: configuration.levels)
         }
         reader.add(output)
@@ -158,6 +158,7 @@ nonisolated final class RecordingAudioExporter: @unchecked Sendable {
         }
         writer.startSession(atSourceTime: .zero)
 
+        var end = CMTime.zero
         do {
             while let sampleBuffer = output.copyNextSampleBuffer() {
                 try Task.checkCancellation()
@@ -168,9 +169,10 @@ nonisolated final class RecordingAudioExporter: @unchecked Sendable {
                 guard input.append(sampleBuffer) else {
                     throw ExportError.writerFailed(writer.error)
                 }
-                let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
-                if time.isFinite {
-                    progress(min(0.98, max(0, time / duration)))
+                let start = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+                end = CMTimeMaximum(end, start + CMSampleBufferGetDuration(sampleBuffer))
+                if start.seconds.isFinite {
+                    progress(min(0.98, max(0, start.seconds / duration)))
                 }
             }
             if reader.status == .failed {
@@ -184,6 +186,8 @@ nonisolated final class RecordingAudioExporter: @unchecked Sendable {
         }
 
         input.markAsFinished()
+        // AAC sound comes in whole packets, so it can run on after the cut.
+        writer.endSession(atSourceTime: CMTimeMinimum(end, reader.timeRange.end))
         await withCheckedContinuation { continuation in
             writer.finishWriting {
                 continuation.resume()

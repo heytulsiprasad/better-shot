@@ -134,6 +134,8 @@ final class ScreenRecordingManager {
     private var finishAction: ScreenRecordingFinishAction = .preview
     private var isStopping = false
     private var currentSource: ScreenRecordingSource?
+    /// The windows of the clean desktop that the stream records.
+    private var coverIDs: Set<CGWindowID> = []
     private var output = RecordingOutput.video
     private var activityToken: NSObjectProtocol?
     private var terminationCompletion: ((RecordingSession?) -> Void)?
@@ -201,6 +203,7 @@ final class ScreenRecordingManager {
                 let content = try await ScreenRecordingCapture.availableContent(
                     includesOffscreen: AppPreferences.hideNotificationsWhileRecording)
                 guard isStarting(session: session) else { return }
+                coverIDs = DesktopCover.shared.windowIDs
                 let target = try Self.captureTarget(for: source, content: content, options: options)
 
                 try writer.setupWriter(
@@ -293,9 +296,28 @@ final class ScreenRecordingManager {
                 if let microphoneID = options.microphoneDeviceID {
                     MicrophoneMeter.shared.follow(microphoneLevel, of: microphoneID)
                 }
+                DesktopCover.shared.onChange = { [weak self] in await self?.recordNewCovers() }
+                await recordNewCovers()
             } catch {
                 await finishFailedStart(error: error)
             }
+        }
+    }
+
+    /// Another display, or "Hide Desktop Icons" during the recording, brings covers that the stream does not know.
+    /// It would leave them out with the other BetterShot windows and show the icons behind them.
+    private func recordNewCovers() async {
+        guard state == .recording || state == .paused, coverIDs != DesktopCover.shared.windowIDs,
+              let displayID = currentSource?.displayID else { return }
+        coverIDs = DesktopCover.shared.windowIDs
+        do {
+            let content = try await ScreenRecordingCapture.availableContent(
+                includesOffscreen: AppPreferences.hideNotificationsWhileRecording)
+            guard let display = content.displays.first(where: { $0.displayID == displayID }) else { return }
+            try await capture.updateFilter(ScreenRecordingCapture.displayFilter(
+                display: display, content: content, exclusions: Self.exclusions()))
+        } catch {
+            NSLog("[BetterShot] The recording cannot show the clean desktop: \(error)")
         }
     }
 
@@ -700,6 +722,7 @@ final class ScreenRecordingManager {
         keystrokeRecorder.stop()
         TeleprompterController.shared.endRecordingSession()
         MicrophoneMeter.shared.stop()
+        DesktopCover.shared.onChange = nil
         DesktopCover.shared.hide(for: .recording)
         endActivity()
         session = nil
@@ -724,12 +747,7 @@ final class ScreenRecordingManager {
         let captureRect: CGRect
         let displayID: CGDirectDisplayID?
         let tracksDynamicGeometry: Bool
-        let exclusions = RecordingExclusions(
-            ownAppID: PreviewWindowCaptureExclusion.includesAppWindowsInCaptures ? nil : Bundle.main.bundleIdentifier,
-            hidesNotifications: AppPreferences.hideNotificationsWhileRecording,
-            coverIDs: DesktopCover.shared.windowIDs,
-            hiddenIDs: RecordingAreaHighlightPresenter.shared.windowIDs
-        )
+        let exclusions = exclusions()
 
         switch source.kind {
         case .fullscreen(let display):
@@ -794,6 +812,15 @@ final class ScreenRecordingManager {
             pointPixelScale: Double(scaleFactor),
             tracksDynamicGeometry: tracksDynamicGeometry,
             inputMapping: inputMapping
+        )
+    }
+
+    private static func exclusions() -> RecordingExclusions {
+        RecordingExclusions(
+            ownAppID: PreviewWindowCaptureExclusion.includesAppWindowsInCaptures ? nil : Bundle.main.bundleIdentifier,
+            hidesNotifications: AppPreferences.hideNotificationsWhileRecording,
+            coverIDs: DesktopCover.shared.windowIDs,
+            hiddenIDs: RecordingAreaHighlightPresenter.shared.windowIDs
         )
     }
 
@@ -905,6 +932,10 @@ nonisolated final class ScreenRecordingCapture: NSObject, SCStreamOutput, SCStre
         }
         try await stream.startCapture()
         self.stream = stream
+    }
+
+    func updateFilter(_ filter: SCContentFilter) async throws {
+        try await stream?.updateContentFilter(filter)
     }
 
     func stopCapture() async throws {
