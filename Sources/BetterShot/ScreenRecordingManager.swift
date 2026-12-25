@@ -77,6 +77,12 @@ struct ScreenRecordingSource {
             display.displayID
         }
     }
+
+    /// What the file name can say about it: the recorded window, or else the one in front.
+    var subject: ScreenshotFileNaming.Subject {
+        guard case .window(let window) = kind else { return CaptureOrchestrator.subjectInFront() }
+        return .init(app: window.owningApplication?.applicationName ?? "", window: window.title ?? "")
+    }
 }
 
 private enum ScreenRecordingFinishAction: Equatable {
@@ -195,7 +201,7 @@ final class ScreenRecordingManager {
                 // point must be able to remove or recover the directory.
                 self.session = session
                 // The recording is named now, once; every Save and Export reuses it.
-                _ = RecordingDeliverable.fileName(for: session, extension: VideoExportContainer.default.fileExtension)
+                _ = RecordingDeliverable.fileName(for: session, extension: VideoExportContainer.default.fileExtension, subject: source.subject)
                 // The cover has to be among the windows that the filter is built from.
                 if AppPreferences.hideDesktopIconsWhileRecording, source.displayID != nil, isStarting(session: session) {
                     await DesktopCover.shared.show(for: .recording)

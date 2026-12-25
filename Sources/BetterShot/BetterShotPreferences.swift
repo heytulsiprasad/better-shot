@@ -292,14 +292,36 @@ enum ScreenshotFileActions {
         let record = HistoryStore.shared.record(matching: captureURL)
         let destination: URL
         if let existing = exportURL ?? HistoryStore.shared.annotationExportURL(for: captureURL) {
-            try replaceExistingExport(from: renderedURL, at: existing,
-                                      compressionQuality: BetterShotPreferences.compressionQuality)
-            destination = existing
+            do {
+                try save(from: renderedURL, to: existing)
+                destination = existing
+            } catch let error as ImageFileWriter.FormatError where error.type != .png {
+                // A new background can make the picture too large for its format. The file that is there stays,
+                // and a PNG goes beside it.
+                destination = ScreenshotFileNaming.uniqueURL(
+                    for: ScreenshotFileNaming.fileName(of: existing, extension: "png"), in: existing.deletingLastPathComponent())
+                try save(from: renderedURL, to: destination)
+            }
         } else {
             destination = try saveToDefaultLocation(from: renderedURL, suggestedFileName: exportFileName(for: captureURL))
         }
         if let record { HistoryStore.shared.setBeautifiedPath(destination.path, for: record.id) }
         return destination
+    }
+
+    /// `saveCapture` without the wait for an encoder, which needs seconds for a large picture. It makes a file in
+    /// the format of the export off the main actor, and `saveCapture` then only has to put that in place.
+    static func saveCaptureInBackground(from renderedURL: URL, for captureURL: URL, replacing exportURL: URL?) async throws -> URL {
+        let existing = exportURL ?? HistoryStore.shared.annotationExportURL(for: captureURL)
+        let encodedURL = ScreenshotFileNaming.scratchURL(
+            "Save", extension: existing?.pathExtension ?? BetterShotPreferences.exportFormat.fileExtension)
+        defer { try? FileManager.default.removeItem(at: encodedURL) }
+        let quality = BetterShotPreferences.compressionQuality
+        let isEncoded = await Task.detached(priority: .userInitiated) {
+            (try? replaceExistingExport(from: renderedURL, at: encodedURL, compressionQuality: quality)) != nil
+        }.value
+        // Without that file `saveCapture` gets the picture itself. It reports what is wrong, or saves a PNG.
+        return try saveCapture(from: isEncoded ? encodedURL : renderedURL, for: captureURL, replacing: exportURL)
     }
 
     /// Updates an already-associated export without changing its file format.

@@ -550,7 +550,8 @@ final class ScreenshotHistoryStore {
 
     func annotationEditorURL(for url: URL) -> URL {
         if hasEditDocument(for: url) { return url }
-        let rawURL = CaptureOrchestrator.resolveRawSource(for: url)
+        // A copy that was only shared has its background in the pixels. Its capture has it apart, and is whole.
+        let rawURL = capture(behind: url) ?? CaptureOrchestrator.resolveRawSource(for: url)
         let candidatePaths = [rawURL.standardizedFileURL.path, url.standardizedFileURL.path]
         if let item = items.first(where: { item in
             guard let sourceCapturePath = item.sourceCapturePath else { return false }
@@ -559,6 +560,14 @@ final class ScreenshotHistoryStore {
             return item.url
         }
         return rawURL
+    }
+
+    /// The untouched capture that the item at `url` was made from, while it is still there.
+    func capture(behind url: URL) -> URL? {
+        let url = url.standardizedFileURL
+        guard let path = items.first(where: { $0.url.standardizedFileURL == url })?.sourceCapturePath else { return nil }
+        let rawURL = CaptureOrchestrator.resolveRawSource(for: URL(fileURLWithPath: path))
+        return FileManager.default.fileExists(atPath: rawURL.path) ? rawURL : nil
     }
 
     func editedHistoryURL(forCapturePaths capturePaths: [String]) -> URL? {

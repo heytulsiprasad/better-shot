@@ -3,7 +3,6 @@ import Foundation
 
 /// A visible window as the window server lists it. Titles come only with Screen Recording permission.
 nonisolated struct OnScreenWindow: Equatable, Sendable {
-    let id: CGWindowID
     let ownerPID: pid_t
     let app: String
     let title: String
@@ -20,13 +19,11 @@ nonisolated struct OnScreenWindow: Equatable, Sendable {
     /// Nil for an entry that nobody can see.
     init?(info: [String: Any]) {
         func number(_ key: CFString) -> NSNumber? { info[key as String] as? NSNumber }
-        guard let id = number(kCGWindowNumber)?.uint32Value,
-              let ownerPID = number(kCGWindowOwnerPID)?.int32Value,
+        guard let ownerPID = number(kCGWindowOwnerPID)?.int32Value,
               let layer = number(kCGWindowLayer)?.intValue,
               let frame = info[kCGWindowBounds as String] as? NSDictionary,
               let bounds = CGRect(dictionaryRepresentation: frame as CFDictionary), !bounds.isEmpty,
               number(kCGWindowAlpha)?.doubleValue ?? 1 > 0 else { return nil }
-        self.id = id
         self.ownerPID = ownerPID
         self.layer = layer
         self.bounds = bounds

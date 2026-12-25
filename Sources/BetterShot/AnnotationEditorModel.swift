@@ -178,6 +178,25 @@ final class AnnotationEditorModel {
 
     // MARK: - Loading
 
+    /// What a capture without a saved edit opens with: its own background, the active preset, or Default Look.
+    private func openingBackground(
+        of capture: URL
+    ) -> (settings: AnnotationBackgroundSettings, presetID: AnnotationBackgroundPreset.ID?) {
+        if let look = HistoryStore.shared.look(ofCaptureAt: capture) { return (look.annotationBackgroundSettings, nil) }
+        if let preset = AnnotationBackgroundPresetStore.shared.activePreset { return (preset.settings, preset.id) }
+        return (AppPreferences.defaultBeautifierConfig.annotationBackgroundSettings, nil)
+    }
+
+    /// Whether a save has to render the picture and keep the edits, because it is not the plain capture any more.
+    var hasContent: Bool {
+        guard let sourceURL else { return false }
+        if !shapes.isEmpty || backgroundSettings.hasRenderableContent || hasImageEdits
+            || AppPreferences.captureFinish(for: baseImageURL ?? sourceURL).isActive { return true }
+        // "No Background" is an edit too, when the capture would open with one again.
+        let capture = ScreenshotHistoryStore.shared.capture(behind: sourceURL) ?? sourceURL
+        return openingBackground(of: capture).settings.hasRenderableContent
+    }
+
     func load(url: URL?, dismiss: DismissAction) {
         guard let url else {
             dismiss()
@@ -202,14 +221,9 @@ final class AnnotationEditorModel {
             appliedBackgroundPresetID = nil
         } else {
             renderSourceURL = url
-            let presetStore = AnnotationBackgroundPresetStore.shared
-            // A capture that got its own background opens with that one.
-            let look = HistoryStore.shared.record(matching: url)?.look
-            let activePreset = look == nil ? presetStore.activePreset : nil
-            backgroundSettings = document?.backgroundSettings
-                ?? activePreset?.settings
-                ?? (look ?? AppPreferences.defaultBeautifierConfig).annotationBackgroundSettings
-            appliedBackgroundPresetID = document == nil ? activePreset?.id : nil
+            let opening = openingBackground(of: url)
+            backgroundSettings = document?.backgroundSettings ?? opening.settings
+            appliedBackgroundPresetID = document == nil ? opening.presetID : nil
         }
 
         imageRevision = UUID()

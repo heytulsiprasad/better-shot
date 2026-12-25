@@ -44,7 +44,9 @@ enum ShareBundle {
     }
 
     nonisolated static func make(id: String, fileURL: URL, title: String?) async -> Contents {
-        let mediaFilename = sanitizedFilename(fileURL.lastPathComponent)
+        let filename = sanitizedFilename(fileURL.lastPathComponent)
+        // The poster and the manifest go into the same folder and would replace a capture with their name.
+        let mediaFilename = [posterFilename, manifestFilename].contains(filename.lowercased()) ? "capture-\(filename)" : filename
         let mimeType = mimeType(for: fileURL)
         let isVideo = mimeType.hasPrefix("video/")
         let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path)

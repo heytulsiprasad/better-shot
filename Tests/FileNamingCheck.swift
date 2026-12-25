@@ -80,6 +80,10 @@ enum FileNamingCheck {
         assert(name("../a/b") == "ab.png", "a typed name stays in its folder")
         assert(name("{date}") == "{date}.png", "tokens belong to the template")
         assert(name("  ") == nil && name("/") == nil, "nothing usable is no name")
+        for typed in ["Invoice 1", "Invoice 1@2x", "Invoice 1@2x.png"] {
+            let retina = ScreenshotFileNaming.fileName(typed: typed, extension: "png", suffix: "@2x")
+            assert(retina == "Invoice 1@2x.png", "a typed name gets the suffix once, got \(retina ?? "nil")")
+        }
     }
 
     /// Two captures can render the same name; the second must not overwrite the first.
@@ -99,6 +103,18 @@ enum FileNamingCheck {
                 .contains { FileManager.default.fileExists(atPath: $0.path) }
         }
         assert(companionFree.lastPathComponent == "c-1.png", "a name whose companion exists is taken, got \(companionFree.lastPathComponent)")
+
+        // An edited picture has its base and its edits beside it, and nothing may take their place.
+        for existing in ["shot@2x.png", "d.base.webp", "e.base.png", "f.png.bettershot"] {
+            FileManager.default.createFile(atPath: taken.appendingPathComponent(existing).path, contents: Data())
+        }
+        for (wanted, expected) in [
+            ("shot@2x.png", "shot-1@2x.png"), ("d.webp", "d-1.webp"), ("e.webp", "e-1.webp"), ("f.png", "f-1.png"),
+            ("Report.base.png", "Report.base-1.png"), ("Report.BASE.png", "Report.BASE-1.png"), ("database.png", "database.png"),
+        ] {
+            let name = ScreenshotFileNaming.uniqueURL(for: wanted, in: taken, separator: "-").lastPathComponent
+            assert(name == expected, "\(wanted) must become \(expected), got \(name)")
+        }
     }
 
     /// `currentFileName` has a side effect, which is why it is a function and

@@ -95,6 +95,10 @@ nonisolated enum ScreenshotFileNaming {
     /// `fileName` in `directory`, or the first free "name 1.png", "name 2.png".
     /// Every export and library write resolves collisions through here.
     /// `isTaken` lets a caller also reserve files that travel with the name.
+    ///
+    /// An edited picture keeps its untouched base and its edits beside it. A
+    /// name that looks like such a base is never given out, and a name whose
+    /// base or edits are there already is not free.
     static func uniqueURL(
         for fileName: String,
         in directory: URL,
@@ -102,19 +106,31 @@ nonisolated enum ScreenshotFileNaming {
         isTaken: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }
     ) -> URL {
         let originalURL = directory.appendingPathComponent(fileName)
-        guard isTaken(originalURL) else { return originalURL }
-
         let baseName = originalURL.deletingPathExtension().lastPathComponent
         let pathExtension = originalURL.pathExtension
-        for index in 1...10_000 {
-            let candidateURL = directory
-                .appendingPathComponent("\(baseName)\(separator)\(index)")
+        // `@2x` means something only at the end of a name, so the number goes before it.
+        let suffix = baseName.range(of: "@[23]x$", options: .regularExpression).map { baseName[$0] } ?? ""
+
+        func numbered(_ number: String) -> URL {
+            directory
+                .appendingPathComponent("\(baseName.dropLast(suffix.count))\(separator)\(number)\(suffix)")
                 .appendingPathExtension(pathExtension)
-            if !isTaken(candidateURL) { return candidateURL }
         }
-        return directory
-            .appendingPathComponent("\(baseName)\(separator)\(UUID().uuidString)")
-            .appendingPathExtension(pathExtension)
+        func isFree(_ url: URL) -> Bool {
+            let stem = url.deletingPathExtension()
+            // Early versions wrote every base as PNG.
+            let companions = [stem.appendingPathExtension("base.\(pathExtension)"),
+                              stem.appendingPathExtension("base.png"),
+                              url.appendingPathExtension("bettershot")]
+            return stem.pathExtension.lowercased() != "base" && !isTaken(url) && !companions.contains(where: isTaken)
+        }
+
+        if isFree(originalURL) { return originalURL }
+        for index in 1...10_000 {
+            let candidateURL = numbered("\(index)")
+            if isFree(candidateURL) { return candidateURL }
+        }
+        return numbered(UUID().uuidString)
     }
 
     /// `sourceURL`'s file name carrying `pathExtension` instead of its own.
@@ -152,9 +168,9 @@ nonisolated enum ScreenshotFileNaming {
     }
 
     /// The name a person typed for one capture, or nil when nothing usable is left of it. Tokens are not looked up.
-    static func fileName(typed name: String, extension pathExtension: String) -> String? {
+    static func fileName(typed name: String, extension pathExtension: String, suffix: String = "") -> String? {
         let base = sanitized(name)
-        return base.isEmpty ? nil : finished(base, suffix: "", extension: pathExtension)
+        return base.isEmpty ? nil : finished(base, suffix: suffix, extension: pathExtension)
     }
 
     private static func finished(_ base: String, suffix: String, extension pathExtension: String) -> String {
@@ -162,7 +178,8 @@ nonisolated enum ScreenshotFileNaming {
         // `{ext}` is a token, so a template may already end with the extension.
         let hasExtension = !ext.isEmpty && base.lowercased().hasSuffix(".\(ext.lowercased())")
         let ending = hasExtension ? String(base.suffix(ext.count + 1)) : ext.isEmpty ? "" : ".\(ext)"
-        return "\(base.dropLast(hasExtension ? ending.count : 0))\(suffix)\(ending)"
+        let name = base.dropLast(hasExtension ? ending.count : 0)
+        return "\(name)\(name.hasSuffix(suffix) ? "" : suffix)\(ending)"
     }
 
     /// Substitutes tokens without sanitising or appending an extension. Settings

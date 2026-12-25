@@ -230,7 +230,8 @@ that look and the clicked window's title to `CaptureOrchestrator`, `CaptureRecor
 keeps it, and the editor opens with it as an editable background. The picker tells
 neither where it was clicked nor whether Shift was held, so `lastClick` reads the click
 count, the pointer, and the modifier state while the picker is open. Never replace that
-with an event monitor.
+with an event monitor. Shift leaves out only the background: the picture that the user
+accepted stays as it is, and no second shot replaces it.
 The pointer, menu bar, and desktop icon options change the shot itself. Every way out
 of a capture must end `DesktopCover.show(for: .capture)`.
 OCR and color results copy through `CaptureOrchestrator.completeTextCapture`;
@@ -288,8 +289,12 @@ capture. `CaptureFinish` runs when the card is rendered and inside
 export agree. `ImageFileWriter` writes every picture format: HEIC and AVIF are offered
 only where ImageIO can encode them, WebP comes from the libwebp package
 (`Resources/Licenses/libwebp.txt`), and a picture that a format cannot hold becomes a
-PNG. `Tests/run-exports.sh` links libwebp by hand. `CaptureNamePanel` asks for a name
-before staging; the next capture answers it, and quitting keeps the capture in History.
+PNG, beside the export that is there already. The editor's Save encodes off the main
+actor (`saveCaptureInBackground`). `Tests/run-exports.sh` links libwebp by
+hand. `CaptureNamePanel` asks for a name before staging. The next capture answers it, one
+that waits already keeps it closed, and quitting keeps the capture in History, or in the
+save folder when History cannot take it. After a Discard that the Trash refuses, the
+capture only gets its card.
 `Tests/CaptureFinishCheck.swift`, `Tests/ExportFormatCheck.swift`, and
 `Tests/Features/CaptureOutputChecks.swift` cover these rules. The last one also takes
 real captures, but only on a CI machine, because it moves the pointer.
@@ -303,7 +308,10 @@ in `Tests/ExportIntegration.swift` covers this against the production editor.
 [ScreenshotFileNaming](Sources/BetterShot/ScreenshotFileNaming.swift) is the shared,
 Foundation-only deliverable name renderer. Preserve sanitization and keep
 previews from advancing counters. `{app}` and `{window}` hold text from other apps,
-so only their cleaned and shortened form may reach a name. Recording package directory
+so only their cleaned and shortened form may reach a name; a recording gets them from its
+source. `uniqueURL` picks every free name. It never gives out one that an edited picture
+needs for its `.base` original or its `.bettershot` edits, and a number goes before `@2x`.
+Recording package directory
 names identify projects and must not change with the deliverable template.
 `captureName` already removes the format extension; append the requested
 extension without stripping another dotted suffix. Video saves stage the complete
