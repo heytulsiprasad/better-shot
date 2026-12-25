@@ -82,6 +82,9 @@ pad 640 400 640 380
 area GIF 1-bar-gif; ui drag 600 360 1320 820; sleep 0.3; shot 1-area; ui key 36
 check "the menu bar shows the time" shows "recording, 00:0"
 ui type "Hello"; check "letters go to the app that is recorded, without a click" is 'cat "$WORK/pad.txt"' "Hello"
+press "Start over" 0.8; press Cancel 0.6; ui type " again"; check "also after a question that ends with Cancel" is 'cat "$WORK/pad.txt"' "Hello again"
+press "Start over" 0.8; shot 1-start-over; press "Start Over" 1; check "it starts over" shows "recording, 00:0"
+ui type ", Mac"; check "and letters go there after Start Over" is 'cat "$WORK/pad.txt"' "Hello again, Mac"
 ui click 760 520; ui key 0 cmd; sleep 0.4; ui click 1000 600; sleep 0.3; shot 1-recording
 ui key 15 ctrl,opt; STOP=$(timer)
 note "the editor of a GIF recording opens after $(studio) ms, while the GIF is made"; shot 1-gif-progress; close
@@ -119,6 +122,12 @@ press GIF 1.5; shot 4-export-gif; ui key 36
 TRIES=160 check "the GIF of the film is in the save folder" is 'files gif' 2; shot 4-gif-exported
 note "$("$WORK/media" info "$(newest gif)")"; cp "$(newest gif)" "$OUT/4-harbor.gif"
 [ "$BEFORE" = "$(shasum "$HARBOR")" ] && note "the chosen file is untouched"
+
+section "5 the bar that opens with BetterShot"
+quit; pref bs_showCaptureBarAtLaunch -bool true; launch 4; ui click 760 520; ui key 0 cmd; ui key 51
+press "Recording options" 0.8; shot 5-bar; press "Display - record the whole screen" 0.8; check "it records" shows "recording, 00:0"
+ui type "Hi"; check "letters go to the app in front" is 'cat "$WORK/pad.txt"' "Hi"; shot 5-recording
+press "Discard recording" 0.8; press Discard 0.8; ui type " there"; check "and after Discard" is 'cat "$WORK/pad.txt"' "Hi there"
 
 ui windows > "$OUT/windows.txt"; ui ax tree BetterShot 14 > "$OUT/tree.txt"; kill $STAGE_PID
 alive; note "$WRONG steps went wrong, $((SECONDS - START)) seconds"
