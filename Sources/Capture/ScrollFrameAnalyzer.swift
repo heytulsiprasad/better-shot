@@ -20,13 +20,6 @@ nonisolated enum ScrollFrameAnalyzer {
     /// different content rather than compression or antialiasing noise.
     static let differenceThreshold: UInt64 = 8
 
-    /// Registration needs some overlap with the previous frame. Reject invalid
-    /// or out-of-frame shifts before callers round them into pixel integers.
-    static func validatedVerticalShift(_ shift: CGFloat, frameHeight: Int) -> CGFloat? {
-        guard frameHeight > 0, shift.isFinite, abs(shift) < CGFloat(frameHeight) else { return nil }
-        return shift
-    }
-
     /// A frame ready for comparison: raw bytes plus the geometry needed to
     /// address them. `data` keeps the pixel buffer alive for the scan.
     struct Frame {
@@ -128,29 +121,43 @@ nonisolated enum ScrollFrameAnalyzer {
         return width
     }
 
-    /// One column of pixels in two frames, and how much each pixel changed.
+    /// One column of pixels in two frames. The lists of totals have the sum of all rows above each row.
     private struct ChangedColumn {
         let new: [Int]
         let old: [Int]
+        /// How much the pixels changed.
         let changes: [Int]
+        /// How many pixels differ from the pixel above them.
+        let newEdges: [Int]
+        let oldEdges: [Int]
         let first: Int
         let last: Int
+    }
+
+    private static func totals(_ values: [Int]) -> [Int] {
+        values.reduce(into: [0]) { $0.append($0[$0.count - 1] + $1) }
+    }
+
+    private static func edges(_ column: [Int]) -> [Int] {
+        totals([0] + zip(column, column.dropFirst()).map { abs($0 - $1) > 8 ? 1 : 0 })
     }
 
     /// Those of about 64 columns that changed, and the rows in which the content moves. What stays above and
     /// below, such as the pinned columns of a turned sheet, is not among the rows, even when a scroll bar runs
     /// through it. No columns when only a caret, a lit cell, or a small menu changed. A few columns are enough:
     /// in a sideways page they can be the only row that moves.
-    private static func movement(current: CGImage, previous: CGImage) -> (columns: [ChangedColumn], rows: ClosedRange<Int>)? {
+    private static func movement(current: CGImage, previous: CGImage,
+                                 rightMarginPx: Int = 0) -> (columns: [ChangedColumn], rows: ClosedRange<Int>)? {
         guard current.width == previous.width, current.height == previous.height,
               let a = frame(for: current), let b = frame(for: previous) else { return nil }
-        let samples = Array(stride(from: 0, to: a.width, by: max(1, a.width / 64)))
+        let samples = Array(stride(from: 0, to: max(1, a.width - rightMarginPx), by: max(1, a.width / 64)))
         let columns = samples.compactMap { x -> ChangedColumn? in
             let new = (0..<a.height).map { a.brightness(x: x, y: $0) }
             let old = (0..<b.height).map { b.brightness(x: x, y: $0) }
             let changes = zip(new, old).map { abs($0 - $1) }
             guard let first = changes.firstIndex(where: { $0 > 8 }), let last = changes.lastIndex(where: { $0 > 8 }) else { return nil }
-            return ChangedColumn(new: new, old: old, changes: changes, first: first, last: last)
+            return ChangedColumn(new: new, old: old, changes: totals(changes), newEdges: edges(new), oldEdges: edges(old),
+                                 first: first, last: last)
         }
         guard !columns.isEmpty else { return ([], 0...0) }
         // At each end, one column in eight may be an exception.
@@ -159,48 +166,109 @@ nonisolated enum ScrollFrameAnalyzer {
         return last - first >= a.height / 4 ? (columns, first...last) : ([], 0...0)
     }
 
-    /// Rows by which the content moved up between two frames: negative when it moved down, 0 when it
-    /// stayed, and nil when no shift explains the change.
-    ///
-    /// Sideways scrolling uses this on turned frames. Registration goes wrong there: pinned columns hold
-    /// it in place, and a sheet with equal columns looks the same again one column further on. So this
-    /// tries every shift on the pixels. All columns count the same, because a scroll bar or a cell that
-    /// lights up spoils only a few of them.
-    static func rowShift(current: CGImage, previous: CGImage) -> Int? {
-        guard let (columns, moving) = movement(current: current, previous: previous) else { return nil }
-        guard !columns.isEmpty else { return 0 }
+    /// Those of `rows` that are in both frames after a shift. With too little of them, something always fits.
+    private static func shared(_ rows: ClosedRange<Int>, in moving: ClosedRange<Int>, at shift: Int) -> ClosedRange<Int>? {
+        let first = max(rows.lowerBound, moving.lowerBound - shift)
+        let last = min(rows.upperBound, moving.upperBound - shift)
+        return (last - first + 1) * (rows == moving ? 3 : 2) >= rows.count ? first...last : nil
+    }
 
-        var best: Int?
-        var lowestError = 0.15
-        var isUnclear = false
-        // After a longer way, too little of the page is in both frames, and something always fits.
-        for distance in stride(from: 1, through: moving.count * 2 / 3, by: 1) {
+    /// How badly these rows of the columns fit when the content moved up by `shift` rows: 0 when all pixels are the same,
+    /// and 1 when nothing fits. Nil above the limit, and when nothing is to be seen there. All columns count the same,
+    /// because a scroll bar or a cell that lights up spoils only a few of them.
+    private static func mismatch(of columns: ArraySlice<ChangedColumn>, rows: ClosedRange<Int>, at shift: Int, limit: Double) -> Double? {
+        var error = 0.0
+        var isSeen = false
+        for column in columns {
+            var wrong = 0
+            for row in rows { wrong += abs(column.new[row] - column.old[row + shift]) }
+            // Content that moves changes the place that it reaches and the place that it leaves.
+            let expected = min(column.changes.sum(rows), column.changes.sum(rows, movedBy: shift))
+            if wrong > 0 { error += wrong < expected ? Double(wrong) / Double(expected) : 1 }
+            if error > limit * Double(columns.count) { return nil }
+            isSeen = isSeen || expected > 0
+        }
+        return isSeen ? error / Double(columns.count) : nil
+    }
+
+    /// Rows by which this part of the page moved up, when it fits at one place only. The lines of a table fit again one
+    /// row further on. When the page has moved out of reach, they are all that fits, and several places are about as good.
+    private static func onlyShift(of columns: ArraySlice<ChangedColumn>, rows: ClosedRange<Int>, in moving: ClosedRange<Int>) -> Int? {
+        let limit = 0.15
+        var fits: [(shift: Int, error: Double)] = []
+        var lowestError = limit
+        for distance in 1..<max(2, moving.count) {
             for shift in [distance, -distance] {
-                var error = 0.0
-                for column in columns where error <= lowestError * Double(columns.count) {
-                    var wrong = 0
-                    var reached = 0
-                    var left = 0
-                    for row in max(moving.lowerBound, moving.lowerBound - shift)...min(moving.upperBound, moving.upperBound - shift) {
-                        wrong += abs(column.new[row] - column.old[row + shift])
-                        reached += column.changes[row]
-                        left += column.changes[row + shift]
-                    }
-                    // Content that moves changes the place that it reaches and the place that it leaves.
-                    let expected = min(reached, left)
-                    if wrong > 0 { error += wrong < expected ? Double(wrong) / Double(expected) : 1 }
-                }
-                error /= Double(columns.count)
-                if error < lowestError {
-                    lowestError = error
-                    best = shift
-                    isUnclear = false
-                } else if error == lowestError, let best, abs(shift - best) == 1 {
-                    isUnclear = true // Nothing but level lines, and one row further on fits as well.
-                }
+                guard let rows = shared(rows, in: moving, at: shift),
+                      let error = mismatch(of: columns, rows: rows, at: shift, limit: 2 * lowestError) else { continue }
+                fits.append((shift, error))
+                lowestError = min(lowestError, error)
             }
         }
-        return isUnclear ? nil : best
+        guard let best = fits.min(by: { $0.error < $1.error }), best.error < limit else { return nil }
+        // With nothing but level lines, the next pixel is as good too.
+        let isClear = !fits.contains { other in
+            let way = abs(other.shift - best.shift)
+            return way > 2 && other.error <= 2 * best.error || way == 1 && other.error == best.error
+        }
+        return isClear ? best.shift : nil
+    }
+
+    /// Rows by which the content moved up between two frames: negative when it moved down, 0 when it
+    /// stayed, and nil when no shift explains the change, or more than one.
+    ///
+    /// Registration goes wrong where pinned columns hold it in place, where the page has moved too far, and in a sheet,
+    /// because it looks the same again one row further on. So this tries every shift on the pixels.
+    static func rowShift(current: CGImage, previous: CGImage, rightMarginPx: Int = 0) -> Int? {
+        guard let (columns, moving) = movement(current: current, previous: previous, rightMarginPx: rightMarginPx) else { return nil }
+        guard !columns.isEmpty else { return 0 }
+        let height = max(1, moving.count / 6)
+        let bands = stride(from: moving.lowerBound, through: moving.upperBound + 1 - height, by: height).map { $0...$0 + height - 1 }
+        if let shift = onlyShift(of: columns[...], rows: moving, in: moving), isLikely(shift) { return shift }
+
+        // A film, or photos that load late, fit nowhere. So the parts of the page vote for the place where they fit.
+        // Empty frames for photos look alike. So only a part with some lines or letters may vote.
+        let width = max(1, columns.count / 4)
+        var votes: [Int: Int] = [:]
+        for left in stride(from: 0, through: columns.count - width, by: width) {
+            let part = columns[left..<left + width]
+            for rows in bands where part.reduce(0, { $0 + $1.newEdges.sum(rows) }) >= 4 * width {
+                let isStill = part.allSatisfy { $0.changes.sum(rows) <= 8 }
+                if let shift = isStill ? 0 : onlyShift(of: part, rows: rows, in: moving) { votes[shift, default: 0] += 1 }
+            }
+        }
+        // A menu or a banner that stays pinned says nothing about the rest of the page.
+        let most = votes.filter { $0.key != 0 }.max { ($0.value, -abs($0.key)) < ($1.value, -abs($1.key)) }
+        if let most, most.value >= 3, isLikely(most.key) { return most.key }
+        return votes[0, default: 0] >= 3 && isResting() ? 0 : nil
+
+        /// Whether more of the page fits there than contradicts. What stays pinned, and what it hides, does neither.
+        func isLikely(_ shift: Int) -> Bool {
+            var fitting = 0
+            var contradicting = 0
+            for rows in bands.compactMap({ shared($0, in: moving, at: shift) }) {
+                for column in columns where column.newEdges.sum(rows) >= 4 && column.oldEdges.sum(rows, movedBy: shift) >= 4
+                    && column.changes.sum(rows) > 8 && column.changes.sum(rows, movedBy: shift) > 8 {
+                    if mismatch(of: [column], rows: rows, at: shift, limit: 0.5) != nil { fitting += 1 } else { contradicting += 1 }
+                }
+            }
+            return fitting >= contradicting
+        }
+
+        /// Whether most of what was there is still there. Photos that load late only fill empty frames.
+        func isResting() -> Bool {
+            var still = 0
+            var gone = 0
+            for rows in bands {
+                for column in columns where column.oldEdges.sum(rows) >= 4 {
+                    let lost = rows.dropFirst().filter { row in
+                        abs(column.old[row] - column.old[row - 1]) > 8 && abs(column.old[row] - column.new[row]) > 8
+                    }
+                    if lost.count < 4 { still += 1 } else { gone += 1 }
+                }
+            }
+            return still >= 2 * gone
+        }
     }
 
     /// Rows at the top that stay while the rest moves.
@@ -235,5 +303,12 @@ nonisolated enum ScrollFrameAnalyzer {
             if average > differenceThreshold { return row }
         }
         return a.height
+    }
+}
+
+private extension [Int] {
+    /// What the rows add up to, in a list of totals.
+    nonisolated func sum(_ rows: ClosedRange<Int>, movedBy shift: Int = 0) -> Int {
+        self[rows.upperBound + 1 + shift] - self[rows.lowerBound + shift]
     }
 }

@@ -428,11 +428,11 @@ private func checkScrollDirections(page: CGImage) async throws {
         let (sideways, down) = ScrollCaptureController.shifts(previous: previous, current: current)
         return down ?? 0 == 0 && sideways != 0 ? sideways : nil
     }
-    // Vision takes equal columns for one another.
+    // Equal columns are easily taken for one another. The words repeat after 1,560 points.
     let sheet = widePage(columnWidths: [120])
     for pinned in [0, 120, 320] {
         let (first, second, far) = (frame(of: sheet, at: 0, pinned: pinned, hasScrollBar: true), frame(of: sheet, at: 150, pinned: pinned, hasScrollBar: true),
-            frame(of: sheet, at: 1100, pinned: pinned, hasScrollBar: true))
+            frame(of: sheet, at: 900, pinned: pinned, hasScrollBar: true))
         let right = sidewaysShift(previous: first, current: second)
         expect(right == 150, "Scrolling right must give a positive shift, got \(String(describing: right)) with \(pinned) pinned")
         let back = sidewaysShift(previous: second, current: first)
@@ -446,7 +446,11 @@ private func checkScrollDirections(page: CGImage) async throws {
             space: page.colorSpace!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         context.setStrokeColor(CGColor(gray: 1, alpha: 1))
         context.setLineWidth(12)
-        for x in stride(from: -400 - place, to: 700, by: 40) { context.strokeLineSegments(between: [CGPoint(x: x, y: -40), CGPoint(x: x + 480, y: 440)]) }
+        var x = -420 - place
+        for gap in 0..<40 where x < 700 {
+            context.strokeLineSegments(between: [CGPoint(x: x, y: -40), CGPoint(x: x + 480, y: 440)])
+            x += CGFloat(24 + gap * 7 % 13 * 3)
+        }
         return context.makeImage()!
     }
     expect(ScrollFrameAnalyzer.rowShift(current: ScrollCaptureController.turned(stripes(at: 15))!, previous: ScrollCaptureController.turned(stripes(at: 0))!) == 15)
@@ -519,12 +523,21 @@ private func checkScrollDirections(page: CGImage) async throws {
     let down = await session(CGSize(width: 400, height: 640), scrolled: CGSize(width: 0, height: -60),
                              [landing(0, 0), landing(0, 90), landing(150, 130), landing(330, 170)])
     expect(down.size == CGSize(width: 400, height: 970), "What moves by itself must not turn a capture, got \(down.size)")
-    // The first two frames share too little. Joined anyway, the table would lack its columns in the middle.
-    let table = [0, 520, 700].map { frame(of: sheet, at: $0, pinned: 0, hasScrollBar: true) }
-    let far = await session(viewport.size, scrolled: CGSize(width: -60, height: 0), table)
-    expect(far.size == viewport.size && far.message != nil, "A page that moved too far must not be joined, got \(far.size)")
-    let back = await session(viewport.size, scrolled: CGSize(width: -60, height: 0), table + [frame(of: sheet, at: 150, pinned: 0, hasScrollBar: true)])
-    expect(back.size == CGSize(width: 790, height: 400) && back.message == nil, "Back in reach, it must go on, got \(back.size)")
+    let film = await session(CGSize(width: 400, height: 640), scrolled: CGSize(width: 0, height: -60), [landing(0, 0), landing(0, 90)])
+    expect(film.size == CGSize(width: 400, height: 640) && film.message == nil, "The page rests while a part of it moves, got \(film)")
+    // The first two frames share nothing. Joined anyway, the table would lack its columns in the middle. Its lines fit all the same.
+    for sideways in [true, false] {
+        let size = sideways ? viewport.size : CGSize(width: 400, height: 640), hand = sideways ? CGSize(width: -700, height: 0) : CGSize(width: 0, height: -700)
+        let table = [0, 700, 880, 150].map { place in
+            let view = frame(of: sheet, at: place, pinned: 0, hasScrollBar: true)
+            return sideways ? view : ScrollCaptureController.turned(view)!
+        }
+        let far = await session(size, scrolled: hand, Array(table.prefix(3)))
+        expect(far.size == size && far.message != nil, "A page that moved too far must not be joined, got \(far.size), sideways \(sideways)")
+        let back = await session(size, scrolled: hand, table)
+        expect(back.size == (sideways ? CGSize(width: 790, height: 400) : CGSize(width: 400, height: 790)) && back.message == nil,
+            "Back in reach, it must go on, got \(back.size), sideways \(sideways)")
+    }
 }
 
 /// Auto Scroll posts these events. `ScrollCaptureIntegration` shows that a real page follows them.

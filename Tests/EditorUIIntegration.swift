@@ -1034,9 +1034,6 @@ private func checkScrollCaptureStitching() throws {
         previous: padded, rightMarginPx: 6) == 18)
     precondition(ScrollFrameAnalyzer.scrollbarWidth(current: paddedFrame(changed: true,
         littleEndian: false, scrollbarOnly: true), previous: padded) == 6)
-    for shift: CGFloat in [.nan, .infinity, -.infinity, 60, -60] {
-        precondition(ScrollFrameAnalyzer.validatedVerticalShift(shift, frameHeight: 60) == nil)
-    }
     let screenFrame = CGRect(x: -1512, y: -200, width: 1512, height: 982)
     let visibleFrame = screenFrame.insetBy(dx: 0, dy: 40)
     let panel = ScrollCaptureSessionPresenter.panelFrame(size: ScrollCaptureSessionView.size,
@@ -1164,11 +1161,9 @@ private func checkScrollCaptureStitching() throws {
     }
     let darkFirst = darkFrame(at: 0)
     let darkSecond = darkFrame(at: 42)
-    precondition(ScrollCaptureController.visionScrollOffset(previous: darkFirst,
-        current: darkSecond, excludedTop: darkHeader, excludedRight: 0) == 42,
-        "MacShot's Vision registration must align sparse dark content")
-    precondition(ScrollCaptureController.visionScrollOffset(previous: darkSecond,
-        current: darkFirst, excludedTop: darkHeader, excludedRight: 0) == -42,
+    precondition(ScrollFrameAnalyzer.rowShift(current: darkSecond, previous: darkFirst) == 42,
+        "Sparse dark content must align under a stationary top bar")
+    precondition(ScrollFrameAnalyzer.rowShift(current: darkFirst, previous: darkSecond) == -42,
         "Scrolling back must report a negative shift so it is never appended")
 
     func plainFrame(at row: Int) -> CGImage {

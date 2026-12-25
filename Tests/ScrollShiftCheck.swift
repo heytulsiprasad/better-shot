@@ -26,7 +26,33 @@ enum ScrollShiftCheck {
         // Only a row of photos moves, in the middle of a page that stays.
         func row(at place: Int) -> CGImage { frame { x, y in y < 160 || y >= 185 ? cell(x, y) : cell(x + place, y) } }
         precondition(shift(from: row(at: 0), to: row(at: 137)) == 137, "A few rows that move are enough")
-        print("PASS sideways shifts and pinned columns under a scroll bar, a lit cell, equal columns, and a thin row")
+
+        // With letters in two rows only, the lines of the sheet still fit when the page is out of reach.
+        func sparse(at place: Int) -> CGImage { frame { x, y in y / 24 == 2 || y / 24 == 9 ? cell(x + place, y) : (x + place) % 80 == 79 || y % 24 == 23 ? 210 : 250 } }
+        precondition(shift(from: sparse(at: 0), to: sparse(at: 137)) == 137)
+        for way in [400, 425, 1500] { precondition(shift(from: sparse(at: 0), to: sparse(at: way)) == nil, "Nothing tells where the page went, at \(way)") }
+
+        // A film fits nowhere, a banner stays at the end, and what comes out from below it was never seen.
+        func page(at place: Int, time: Int) -> CGImage {
+            frame { x, y in
+                if x >= 400, y >= 96 { return cell(x, y) / 2 }
+                let isFilm = (200..<330).contains(x + place) && (96..<192).contains(y)
+                return isFilm ? noise((x + place) / 6, y / 6, time) % 256 : cell(x + place, y)
+            }
+        }
+        for way in [30, 60, 100] {
+            let got = shift(from: page(at: 0, time: 1), to: page(at: way, time: 2))
+            precondition(got == way, "Expected \(way) beside a film and got \(String(describing: got))")
+        }
+        precondition(shift(from: page(at: 0, time: 1), to: page(at: 1500, time: 2)) == nil, "The banner alone does not say that the page rests")
+        func photos(areLoaded: Bool) -> CGImage {
+            frame { x, y in
+                let isPhoto = (20..<110).contains(x) || (340..<430).contains(x)
+                return isPhoto ? areLoaded ? noise(x / 6, y / 6) % 256 : 230 : noise(x / 3, y / 4) % 3 == 0 ? 40 : 250
+            }
+        }
+        precondition(shift(from: photos(areLoaded: false), to: photos(areLoaded: true)) == 0, "The page rests while photos load")
+        print("PASS sideways shifts and pinned columns under a scroll bar, a lit cell, equal columns, a thin row, a film, a banner, and late photos")
     }
 
     static func shift(from previous: CGImage, to current: CGImage) -> Int? {
