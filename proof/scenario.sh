@@ -27,7 +27,7 @@ newest() { ls -t "$SAVES"/* 2>/dev/null | head -1; }
 size() { sips -g pixelWidth -g pixelHeight "$1" 2>/dev/null | awk '/pixel/ { print $2 }' | xargs; }
 # The middle of the first element with that role and name. The menu bar has an Edit too.
 role() { ui ax tree BetterShot 26 | grep -E "($1) .*\"$2\"" | "${3:-head}" -1 | sed 's/.*\] //; s/[,x]/ /g' | awk '{ print int($1 + $3 / 2), int($2 + $4 / 2) }'; }
-press() { local at; at=$(role "$1" "$2"); [ -n "$at" ] || { note "not found: $1 $2"; return 1; }; ui click $at; sleep "${3:-0.5}"; }
+press() { local at; at=$(role "$1" "$2"); [ -n "$at" ] || { WRONG=$((WRONG + 1)); note "NOT FOUND: $1 $2"; return 1; }; ui click $at; sleep "${3:-0.5}"; }
 
 # --- Settings
 settings() {                                                        # the height of its page in the sidebar, and a row to scroll to
