@@ -15,6 +15,13 @@ final class BetterShotDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
+                     NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { note in
+                let window = (note.object as? NSWindow).map { "\(type(of: $0)) “\($0.title)”" } ?? ""
+                MainActor.assumeIsolated { probe(name.rawValue + " " + window) }
+            }
+        }
         guard ProcessInfo.processInfo.environment["BETTERSHOT_TESTING"] != "1" else { return }
         DeckStaging.purge()
         AppPreferences.migrateEditorPreferences()

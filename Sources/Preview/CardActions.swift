@@ -35,17 +35,41 @@ func runOutsideTasks(_ work: @escaping @MainActor () -> Void) {
 }
 
 /// A dialog of a card or a pin needs the keyboard. Once it is closed, the app that had the keyboard gets it back.
+func probe(_ text: String) {
+    let key = NSApp.keyWindow.map { "\(type(of: $0))" } ?? "none"
+    let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "none"
+    let bar = NSWorkspace.shared.menuBarOwningApplication?.localizedName ?? "none"
+    FileHandle.standardError.write(Data(String(format: "PROBE %.3f %@ | active=%@ key=%@ front=%@ bar=%@\n", ProcessInfo.processInfo.systemUptime, text,
+        NSApp.isActive ? "yes" : "no", key, front, bar).utf8))
+}
+
 struct KeyboardLoan {
     private let owner = NSApp.isActive ? nil : NSWorkspace.shared.frontmostApplication
 
-    init() { NSApp.activate(ignoringOtherApps: true) }
+    init() {
+        probe("loan from \(owner?.localizedName ?? "nobody")")
+        NSApp.activate(ignoringOtherApps: true)
+    }
 
     /// Whoever went to a third app meanwhile stays there. macOS lets another app come to the front only when the active
     /// one makes way for it.
     func giveBack() {
-        guard let owner, NSApp.isActive else { return }
-        NSApp.yieldActivation(to: owner)
-        owner.activate(from: .current)
+        let way = UserDefaults.standard.integer(forKey: "probeWay")
+        probe("way \(way), back to \(owner?.localizedName ?? "nobody")")
+        defer {
+            for delay in [0.02, 0.1, 0.3, 1.0] { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { probe("way \(way), +\(delay)") } }
+        }
+        guard let owner, NSApp.isActive else { return probe("nothing to give back") }
+        func yield() { NSApp.yieldActivation(to: owner); probe("answer \(owner.activate(from: .current))") }
+        switch way {
+        case 1: probe("answer \(owner.activate())")
+        case 2: DispatchQueue.main.async { yield() }
+        case 3: DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { yield() }
+        case 4: NSApp.hide(nil); DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { NSApp.unhideWithoutActivation() }
+        case 6: probe("answer \(owner.activate(options: [.activateIgnoringOtherApps]))")
+        case 7: for window in NSApp.windows where window.isKeyWindow { window.resignKey() }; yield()
+        default: yield()
+        }
     }
 }
 
@@ -166,8 +190,10 @@ extension ScreenshotFileActions {
         let keyboard = KeyboardLoan()
         let response = await withCheckedContinuation { continuation in
             let answer = PanelAnswer(continuation)
-            panel.begin { answer.give($0) }
+            probe("save panel begins")
+            panel.begin { probe("save panel answers \($0.rawValue)"); answer.give($0) }
         }
+        probe("save panel result \(response.rawValue)")
         keyboard.giveBack()
         guard response == .OK, let destination = panel.url else { return false }
         if PreviewOverlay.isVideo(url) {
@@ -223,7 +249,9 @@ extension PreviewOverlay {
             return NSItemProvider(item: NSData(), typeIdentifier: "com.bettershot.preparing")
         }
         closeAfterDrag(url)
-        return try? ScreenshotFileActions.dragItemProvider(for: file, of: url)
+        let provider = try? ScreenshotFileActions.dragItemProvider(for: file, of: url)
+        probe("drag begins with \(provider?.registeredTypeIdentifiers ?? [])")
+        return provider
     }
 
     /// The apps that open this kind of file, the usual one first.

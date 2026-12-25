@@ -41,6 +41,8 @@ extension ShortcutService {
             SettingsWindowController.shared.open(on: screen)
         case .restoreLastCapture, .pinLastCapture, .editClipboard:
             if action == .editClipboard {
+                let board = NSPasteboard.general
+                probe("clipboard types \((board.types ?? []).map(\.rawValue)) behavior \(board.value(forKey: "accessBehavior") ?? "nil") string \(board.string(forType: .fileURL) ?? "nil") plain \(String(describing: board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])))")
                 do {
                     if let url = try ClipboardImage.fileURL(fileTypes: [.image, .movie], fileName: {
                         ScreenshotFileNaming.currentFileName(extension: $0)
