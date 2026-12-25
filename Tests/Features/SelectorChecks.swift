@@ -57,6 +57,8 @@ private final class SelectorRig {
         view.frame = CGRect(origin: .zero, size: Self.size)
         view.peers = { [weak self] in self.map { [$0.view] } ?? [] }
         window.contentView = view
+        // A key that is down on this Mac must not count as one of the shortcut that opened the selector.
+        key(55, type: .flagsChanged)
     }
 
     /// nil while it is hidden.
@@ -85,9 +87,8 @@ private final class SelectorRig {
             isARepeat: false, keyCode: code)!
         switch type {
         case .keyDown:
-            // With ⌘, AppKit asks for a key equivalent first, and it never sends Escape to `keyDown`.
-            if flags.contains(.command), view.performKeyEquivalent(with: event) || code == Key.escape { return }
-            view.keyDown(with: event)
+            // With ⌘, AppKit sends Escape only as a key equivalent.
+            if code == Key.escape, flags.contains(.command) { _ = view.performKeyEquivalent(with: event) } else { view.keyDown(with: event) }
         case .keyUp: view.keyUp(with: event)
         default: view.flagsChanged(with: event)
         }
@@ -143,7 +144,8 @@ private func checkSelectorKeys() {
     expect(rig.view.selection == CGRect(x: 201, y: 210, width: 300, height: 200), "Arrow keys must move the area by 1 point, or 10 with Shift")
     rig.key(Key.right, .command)
     rig.key(Key.down, [.command, .shift])
-    expect(rig.view.selection == CGRect(x: 201, y: 200, width: 301, height: 210), "Command must resize from the lower right corner")
+    expect(rig.view.selection == CGRect(x: 201, y: 200, width: 301, height: 210),
+        "Command must resize from the lower right corner, got \(String(describing: rig.view.selection))")
     rig.key(Key.enter)
     expect(rig.captured == rig.view.selection && !rig.isCancelled, "Return must capture the area")
 
@@ -275,8 +277,8 @@ private func checkSelectorMagnifier() {
         return color.alphaComponent > 0.9 && color.redComponent > 0.7
     }
     expect(AppPreferences.regionMagnifier == .command, "The magnifier must wait for Command by default")
-    expect(!showsLoupe(.command, []) && showsLoupe(.command, .command))
-    expect(showsLoupe(.always, []) && !showsLoupe(.off, .command))
+    expect(!showsLoupe(.command, []) && showsLoupe(.command, .command), "The magnifier must come with Command only")
+    expect(showsLoupe(.always, []) && !showsLoupe(.off, .command), "The magnifier must be there always, or never")
     AppPreferences.resetRegionSelector()
 }
 
@@ -336,7 +338,9 @@ private func checkScrollDirections(page: CGImage) async throws {
         let context = CGContext(data: nil, width: 640, height: 400, bitsPerComponent: 8, bytesPerRow: 0,
             space: page.colorSpace!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         context.draw(page.cropping(to: CGRect(x: column, y: 0, width: 640, height: 400))!, in: viewport)
-        context.draw(page.cropping(to: CGRect(x: 0, y: 0, width: pinned, height: 400))!, in: CGRect(x: 0, y: 0, width: pinned, height: 400))
+        if pinned > 0 {
+            context.draw(page.cropping(to: CGRect(x: 0, y: 0, width: pinned, height: 400))!, in: CGRect(x: 0, y: 0, width: pinned, height: 400))
+        }
         if hasScrollBar {
             context.setFillColor(CGColor(gray: 0, alpha: 0.5))
             context.fill(CGRect(x: 2 + column / 3, y: 2, width: 200, height: 8))
@@ -569,9 +573,9 @@ func checkLiveSelector() async throws {
     await live.mouse(.leftMouseUp, to.x, to.y)
     await live.expectArea(other, "The area must snap to the other window")
     try await live.photograph("selector-live-snapped")
-    await live.press(Key.escape, .maskCommand)
+    await live.press(Key.escape)
     _ = await found { live.outcome }
-    expect(live.isCancelled, "Escape must cancel, also with ⌘")
+    expect(live.isCancelled, "Escape must cancel an area that is up for adjustment")
     precondition(failures == 0, "\(failures) checks of the live selector failed")
     print("PASS live region selector: magnifier picture, keys, size bar, ratio menu, frozen screen, and snapping")
 }

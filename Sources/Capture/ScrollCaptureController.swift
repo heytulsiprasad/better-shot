@@ -329,6 +329,8 @@ final class ScrollCaptureController {
         guard isActive, !isStopping, stitchedImage != nil else { return }
         if autoScrollActive {
             stopAutoScroll()
+            // The page has moved on since the last strip. With one more step, the two could not be joined any more.
+            Task { await settledCapture() }
             return
         }
         guard ShortcutService.hasAccessibilityPermission else {
