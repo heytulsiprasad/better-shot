@@ -47,7 +47,7 @@ struct AnnotationEditorInspector: View {
     @State private var expandedAdvancedSections: Set<AnnotationInspectorAdvancedSection> = AnnotationInspectorSectionState.loadExpandedSections()
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
+        ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {
                 AnnotationToolInspector(model: model, onEditorAction: onEditorAction)
 
@@ -234,6 +234,7 @@ struct AnnotationEditorInspector: View {
             }
             .background(.regularMaterial)
         }
+        .scrollIndicators(.never)  // With a mouse, macOS would show a bar that cuts off the right edge.
         .scrollContentBackground(.hidden)
         .scrollEdgeEffectSoftIfAvailable()
         .background(.regularMaterial)
