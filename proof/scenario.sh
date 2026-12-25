@@ -127,4 +127,8 @@ pref bs_appAppearance dark
 launch; open_page                                                   # the highlighter and its color are remembered
 draw 60 108 330 112; shot 11-next-start
 keyboard
+
+note "without the side panel, its options are in the toolbar"
+press "Toggle image inspector"; ui key 0; draw 760 80 1060 80; sleep 0.4; shot 12-no-panel
+press "Tool Options"; sleep 0.8; press Green; shot 12-tool-options; ui key 53; sleep 0.4; press "Toggle image inspector"
 alive
