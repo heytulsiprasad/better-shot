@@ -419,6 +419,21 @@ private func checkRedactions(pictureURL: URL, directory: URL) throws {
     let smooth = try redacted(RedactionProps(kind: .blur)), secure = try redacted(RedactionProps(kind: .blur, seed: UUID()))
     expect(secure.difference(from: smooth, in: area).mean > 5, "A secure blur must not keep the averages of the picture")
 
+    // A redaction over others works on what they leave, on the canvas as in the export.
+    func redaction(_ kind: RedactionKind, _ area: CGRect, seed: UUID? = nil, rotation: Double = 0) -> AnnoShape {
+        AnnoShape(x: Double(area.minX), y: Double(area.minY), rotation: rotation, kind: .redaction(RedactionProps(
+            kind: kind, w: Double(area.width), h: Double(area.height), seed: seed
+        )))
+    }
+    let stack = [
+        redaction(.blackout, CGRect(x: 120, y: 60, width: 160, height: 60), rotation: 0.1),
+        redaction(.blur, CGRect(x: 100, y: 40, width: 300, height: 70)),
+        redaction(.pixelate, CGRect(x: 200, y: 50, width: 300, height: 90), seed: UUID()),
+    ]
+    let stacked = Pixels(try TestPage.export(stack, of: pictureURL, in: directory))
+        .difference(from: Pixels(TestPage.canvas(stack, over: TestPage.picture)), in: CGRect(x: 80, y: 20, width: 440, height: 160))
+    expect(stacked.visible < 20, "Redactions above each other: \(stacked.visible) pixels differ, \(stacked.mean) on average")
+
     // The text of a transparent picture must not stay in its transparency.
     let context = TestPage.bitmap(TestPage.size)
     TestPage.drawText(in: context)
@@ -555,6 +570,10 @@ private func checkArrows() {
     let tapered = drawn(.tapered)
     let elements = editor.selectedIds.first.map { editor.document.renderElements($0) } ?? []
     expect(tapered.look.style == .tapered && elements.count == 1 && elements[0].fill != nil, "A tapered arrow is one filled outline")
+
+    let along = Vec(300, -100).uni
+    let barb = Vec.add(Vec.sub(Vec(500, 400), Vec.mul(along, 26)), Vec.mul(along.per, 11))
+    expect(editor.hitShape(at: barb)?.id == editor.selectedIds.first, "A click on the wide head of a tapered arrow reaches it")
 
     // A style changes what is there, but keeps a bend that somebody made by hand.
     var arrow = curved

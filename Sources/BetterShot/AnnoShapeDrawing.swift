@@ -65,8 +65,13 @@ enum AnnoShapeDrawing {
             drawBackdrop(under: shape, in: context, target: target)
         }
 
-        for shape in shapes where shape.isRedaction {
-            drawRedaction(shape, document: document, in: context, target: target)
+        let redactions = shapes.filter(\.isRedaction)
+        for (index, shape) in redactions.enumerated() {
+            var layered = target
+            if target.backdrop != nil {
+                layered.sample = { sample($0, over: redactions[..<index], document: document, target: target) }
+            }
+            drawRedaction(shape, document: document, in: context, target: layered)
         }
 
         drawSpotlight(shapes.filter { $0.isHighlight }, in: context, target: target)
@@ -397,6 +402,32 @@ enum AnnoShapeDrawing {
         }
         context.draw(processed, in: contextBounds)
         context.restoreGState()
+    }
+
+    /// On the canvas, a sample is a part of the screenshot itself. The redactions further down belong into
+    /// it: the export finds them in its picture, and nobody should see again what they hide.
+    private static func sample(
+        _ rect: CGRect, over redactions: ArraySlice<AnnoShape>, document: AnnoDocument, target: Target
+    ) -> CGImage? {
+        guard let image = target.sample?(rect) else { return nil }
+        let reached = redactions.indices.filter { index in
+            document.pageBounds(redactions[index].id)?.cgRect.applying(target.transform).intersects(rect) == true
+        }
+        guard !reached.isEmpty, let bitmap = reduced(image, width: image.width, height: image.height) else { return image }
+        // The origin of the bitmap is at the bottom.
+        let toBitmap = CGAffineTransform(translationX: -rect.minX, y: -rect.maxY).concatenating(
+            CGAffineTransform(scaleX: CGFloat(image.width) / rect.width, y: -CGFloat(image.height) / rect.height)
+        )
+        for index in reached {
+            var part = target
+            part.transform = target.transform.concatenating(toBitmap)
+            part.isFlippedContext = false
+            part.sample = { area in
+                sample(area.applying(toBitmap.inverted()), over: redactions[..<index], document: document, target: target)
+            }
+            drawRedaction(redactions[index], document: document, in: bitmap, target: part)
+        }
+        return bitmap.makeImage()
     }
 
     private static func blurred(_ image: CGImage, density: Double, scale: CGFloat) -> CGImage? {
