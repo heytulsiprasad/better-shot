@@ -3,7 +3,8 @@
 APP="${APP:-$PWD/dd/Build/Products/Debug/BetterShot.app}"; OUT="$PWD/evidence"; WORK="$(mktemp -d)"; mkdir -p "$OUT"
 LIBRARY="$HOME/Library/Application Support/BetterShot"; SAVES="$HOME/Pictures/BetterShot"
 swiftc -O proof/ui.swift -o "$WORK/ui" && clang -dynamiclib -fobjc-arc -framework AppKit proof/icon.m -o "$WORK/icon.dylib" || exit 1
-ui() { "$WORK/ui" "$@"; }
+# On a Retina display these Macs draw so slowly that a drag still runs on the screen when its events are out.
+ui() { "$WORK/ui" "$@"; local code=$?; [ "${STAGE:-}" = retina ] && [ "$1" = drag ] && sleep 2; return $code; }
 note() { echo "[$(date +%H:%M:%S)] $*" | tee -a "$OUT/notes.txt"; }
 pref() { defaults write com.bettershot.app "$@"; }
 # A set-up install without a first-run guide, release notes, or capture bar. More settings: pref <key> -bool true
@@ -45,6 +46,6 @@ pad() {
 }
 shot() { screencapture -x "$OUT/$1.png"; }                       # the whole screen
 shotrect() { screencapture -x -R "$2,$3,$4,$5" "$OUT/$1.png"; }  # name x y width height
-film() { FILM="$1"; screencapture -v -V "$2" -x "$WORK/$FILM.mov" & FILM_PID=$!; sleep 2; }  # name seconds, starts in the background
+film() { FILM="$1"; if [ "${STAGE:-}" = retina ]; then sleep 0 & else screencapture -v -V "$2" -x "$WORK/$FILM.mov" & fi; FILM_PID=$!; sleep 2; }  # name seconds, starts in the background
 cut() { wait "$FILM_PID"; avconvert --source "$WORK/$FILM.mov" --output "$OUT/$FILM.mp4" --preset Preset1280x720 --replace >/dev/null || cp "$WORK/$FILM.mov" "$OUT/"; }
 trap 'quit; [ -n "${PAD_PID:-}" ] && kill "$PAD_PID" 2>/dev/null' EXIT

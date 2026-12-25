@@ -56,3 +56,23 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "live-library", path: evidence, retention-days: 5 }
+  faults:
+    needs: build
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: apps, pattern: "app-*", merge-multiple: true }
+      - uses: actions/checkout@v4
+        with: { ref: "proof/retina", path: "stage" }
+      - run: |
+          limit() { perl -e 'alarm shift; exec @ARGV' "$@" || true; }
+          agent="gui/$UID/com.apple.iconservices.iconservicesagent"
+          limit 20 launchctl bootout "$agent"; limit 20 launchctl disable "$agent"
+          for app in merged stock; do mkdir -p "$RUNNER_TEMP/$app"; ditto -x -k "apps/$app.zip" "$RUNNER_TEMP/$app"; done
+          clang -fobjc-arc -framework Cocoa stage/proof/retina.m -o "$RUNNER_TEMP/retina" && "$RUNNER_TEMP/retina" paint
+      - run: APP="$RUNNER_TEMP/merged/BetterShot.app" bash proof/faults.sh "$RUNNER_TEMP/stock/BetterShot.app"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "live-faults", path: evidence, retention-days: 5 }
