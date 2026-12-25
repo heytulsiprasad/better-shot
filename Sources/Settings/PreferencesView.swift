@@ -1381,6 +1381,7 @@ struct ShortcutRecorderView: NSViewRepresentable {
 // MARK: - About
 
 struct AboutTab: View {
+    @AppStorage(AppPreferences.checksForUpdatesKey) private var checksForUpdates = true
     private let updater = AppUpdater.shared
     private static let original = URL(string: "https://github.com/KartikLabhshetwar/better-shot")!
 
@@ -1402,6 +1403,8 @@ struct AboutTab: View {
 
             SettingsGroup("Updates") {
                 SettingRow("Software update", caption: updateCaption) { updateControl }
+                SettingsDivider()
+                SettingToggle("Check when BetterShot opens", isOn: $checksForUpdates)
                 SettingsDivider()
                 SettingRow("Release notes", caption: "See what changed in each version.") {
                     Button("What’s New…") { ReleaseNotesWindowController.shared.show() }

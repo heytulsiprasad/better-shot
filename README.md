@@ -140,7 +140,8 @@ long as it is in your bucket. The editors offer two limits when you click **Shar
 An earlier link to the same capture goes on working without these limits, so BetterShot asks whether
 to remove it first.
 
-Outside of sharing, BetterShot only goes online to check GitHub for updates.
+Outside of sharing, BetterShot only goes online to check GitHub for updates. **Settings > About** can
+turn that off.
 
 ## Automation
 

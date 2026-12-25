@@ -50,6 +50,7 @@ enum AppPreferences {
     }
 
     static let showCaptureBarAtLaunchKey = "bs_showCaptureBarAtLaunch"
+    static let checksForUpdatesKey = "bs_checksForUpdates"
     static let showInDockKey = "bs_showInDock"
     static let showInMenuBarKey = "bs_showInMenuBar"
 

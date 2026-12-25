@@ -41,7 +41,7 @@ final class AppUpdater {
     private static let canUpdate = teamID(of: Bundle.main.bundleURL) != nil && Bundle.main.bundleIdentifier == "com.bettershot.app"
 
     func checkForUpdatesQuietly() async {
-        guard Self.canUpdate else { return }
+        guard Self.canUpdate, UserDefaults.standard.object(forKey: AppPreferences.checksForUpdatesKey) as? Bool ?? true else { return }
         let urlString = "https://api.github.com/repos/\(owner)/\(repo)/releases/latest"
         guard let url = URL(string: urlString) else { return }
 
