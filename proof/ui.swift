@@ -6,6 +6,7 @@
 //   ui hold <code|cmd|shift|opt|ctrl> <ms>    holds one key down; run it in the background while you drag
 //   ui move x y | click x y [mods] | double x y | right x y | middle x y
 //   ui drag x1 y1 x2 y2 [mods] [ms to wait before letting go]
+//   ui path x1 y1 x2 y2 x3 y3 ... [mods]      drags through all the points
 //   ui scroll dx dy [mods] [events]           pixel scrolling, negative dy scrolls down
 //   ui windows [owner]                        on-screen windows: number level x y w h owner | title
 //   ui wait <owner> <min w> <min h> [ms] [max w]  waits for a window of that size, prints the milliseconds; fails after 10 s
@@ -14,6 +15,7 @@
 //   ui ax tree <app name> [depth]             accessibility tree with roles, names, frames
 //   ui ax press <app name> <name>             presses the first element with that title, description, or help text
 //   ui ax center <app name> <name>            x y of that element, for click, drag, or move
+//   ui ax top <app name> <name>               the same for the highest element with that name, and the last one in its row
 import AppKit
 
 let args = CommandLine.arguments
@@ -47,10 +49,10 @@ func holding(_ flags: CGEventFlags, _ body: () -> Void) {
 func mouse(_ type: CGEventType, _ point: CGPoint, _ button: CGMouseButton = .left) -> CGEvent? {
     CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button)
 }
-func glide(to: CGPoint, as type: CGEventType = .mouseMoved, flags: CGEventFlags = []) {
+func glide(to: CGPoint, as type: CGEventType = .mouseMoved, flags: CGEventFlags = [], steps: Int = 30) {
     let from = CGEvent(source: nil)!.location
-    for step in 1...30 {
-        let t = CGFloat(step) / 30
+    for step in 1...steps {
+        let t = CGFloat(step) / CGFloat(steps)
         post(mouse(type, CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t)), flags, wait: 14_000)
     }
 }
@@ -165,6 +167,14 @@ case "drag":
     glide(to: end, as: .leftMouseDragged, flags: flags(6))
     usleep(useconds_t((args.count > 7 ? Int(args[7])! : 150) * 1_000))
     post(mouse(.leftMouseUp, CGEvent(source: nil)!.location), flags(6))
+case "path":
+    let numbers = args.dropFirst(2).compactMap { Double($0) }
+    let points = stride(from: 0, to: numbers.count - 1, by: 2).map { CGPoint(x: numbers[$0], y: numbers[$0 + 1]) }
+    let held = flags(2 + numbers.count)
+    post(mouse(.mouseMoved, points[0]), wait: 150_000)
+    post(mouse(.leftMouseDown, points[0]), held, wait: 120_000)
+    for point in points.dropFirst() { glide(to: point, as: .leftMouseDragged, flags: held, steps: 8) }
+    post(mouse(.leftMouseUp, points[points.count - 1]), held)
 case "scroll":
     for _ in 0..<(args.count > 5 ? Int(args[5])! : 30) {
         post(CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: Int32(args[3])!, wheel2: Int32(args[2])!, wheel3: 0),
@@ -204,6 +214,16 @@ case "ax":
         if args[2] == "center" { print(Int(frame(element).midX), Int(frame(element).midY)); break }
         let result = AXUIElementPerformAction(element, kAXPressAction as CFString)
         guard result == .success else { print("press failed: \(result.rawValue)"); exit(5) }
+    case "top":
+        var queue = [app], seen = 0, boxes: [CGRect] = []
+        while !queue.isEmpty, seen < 20_000 {
+            let element = queue.removeFirst(); seen += 1
+            if names(element).contains(args[4]), frame(element).width > 0, frame(element).minY > 40 { boxes.append(frame(element)) }
+            queue.append(contentsOf: children(element))
+        }
+        let row = boxes.map(\.midY).min() ?? 0
+        guard let last = boxes.filter({ $0.midY < row + 14 }).max(by: { $0.midX < $1.midX }) else { print("not found: \(args[4])"); exit(4) }
+        print(Int(last.midX), Int(last.midY))
     default: exit(2)
     }
 default:
