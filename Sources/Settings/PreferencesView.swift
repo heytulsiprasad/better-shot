@@ -196,7 +196,7 @@ struct GeneralSettingsTab: View {
         case .png: "Keeps every pixel exactly as captured, the safer choice for text."
         case .heic: "Smaller than JPEG at the same quality. Apple devices open it, many websites do not."
         case .avif: "Smaller still. Browsers show it, but some apps cannot open it."
-        case .webp: "Smaller than JPEG, made for the web. At 100% it keeps every pixel."
+        case .webp: "Smaller than JPEG, made for the web. Colors are always sRGB. At 100% nothing else is lost."
         }
     }
 
