@@ -1319,12 +1319,12 @@ nonisolated final class ScreenRecordingWriter: @unchecked Sendable {
 
                 let url = self.outputURL
                 let sessionStartUptime = self.sessionStartTime?.seconds
-                // Without this, a recording ends when the screen last changed. A pause has its last picture already.
                 var filmEnd = self.latestAdjustedTime
-                if self.pausedAt == nil {
-                    if assetWriter.status == .writing { self.appendLastPicture(at: end) }
+                if assetWriter.status == .writing {
+                    // Without this, a recording ends when the screen last changed. A pause has its last picture already.
+                    if self.pausedAt == nil { self.appendLastPicture(at: end) }
                     // Also when the encoder took no picture any more: the sound goes on until here.
-                    filmEnd = self.latestAdjustedTime.map { max($0, self.adjustedTime(end)) }
+                    filmEnd = self.latestAdjustedTime.map { max($0, self.adjustedTime(self.pausedAt ?? end)) }
                 }
                 let duration = filmEnd?.seconds ?? 0
                 let priorError = self.failureError

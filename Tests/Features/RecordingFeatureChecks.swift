@@ -32,7 +32,9 @@ func checkRecordingFeatures(image: CGImage, source: URL, directory: URL) async t
         ("click marks and shortcut captions look the same in the studio and the film", checkMarks),
         ("volumes, mute, and mono on real samples in the audio export, the film, and the studio", checkSoundLevels),
         ("a still screen, a pause, and the end of a recording", checkStillScreen),
-        ("a camera film with three pauses", checkCameraPauses),
+        ("pictures that come faster than the encoder", checkBusyEncoder),
+        ("a camera film with pauses, and one on a full disk", checkCameraFilm),
+        ("clicks and keys around a pause", checkPauseTimes),
         ("microphone meter and mute warning", checkMicrophoneMeter),
         ("GIF pictures, length, edits, updates, and exports", checkGIF),
         ("GIF after a recording, cancel, failure, and the next start", checkGIFConversions),
@@ -551,6 +553,23 @@ private func sample(_ kind: AVAudioCommonFormat, _ level: Float, at time: CMTime
     return buffer!
 }
 
+/// A picture as ScreenCaptureKit and a camera deliver it.
+private func frame(_ picture: CVPixelBuffer, at time: CMTime) throws -> CMSampleBuffer {
+    try CMSampleBuffer(imageBuffer: picture, formatDescription: CMVideoFormatDescription(imageBuffer: picture),
+        sampleTiming: CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: time, decodeTimeStamp: .invalid))
+}
+
+/// How bright a film is at these seconds.
+private func grays(of movie: URL, at seconds: [Double]) async throws -> [Int] {
+    let pictures = AVAssetImageGenerator(asset: AVURLAsset(url: movie))
+    (pictures.requestedTimeToleranceBefore, pictures.requestedTimeToleranceAfter) = (.zero, .zero)
+    var grays: [Int] = []
+    for second in seconds {
+        grays.append(Pixels(try await pictures.image(at: CMTime(seconds: second, preferredTimescale: 600)).image)[320, 180][0])
+    }
+    return grays
+}
+
 /// How loud each tenth of a second is.
 private func loudness(of url: URL) async throws -> [Float] {
     let asset = AVURLAsset(url: url), reader = try AVAssetReader(asset: asset)
@@ -579,10 +598,7 @@ private func checkStillScreen(_ fixture: RecordingFixture) async throws {
     try writer.setupWriter(outputURL: movie, videoWidth: 640, videoHeight: 360, includesSystemAudio: false, includesMicrophone: true)
     func time(_ seconds: Double) -> CMTime { CMTime(seconds: 5_000 + seconds, preferredTimescale: 48_000) }
     func show(gray: CGFloat, at seconds: Double) throws {
-        let picture = makeBuffer(640, 360, gray: gray)
-        writer.writeVideoSample(try CMSampleBuffer(
-            imageBuffer: picture, formatDescription: CMVideoFormatDescription(imageBuffer: picture),
-            sampleTiming: CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: time(seconds), decodeTimeStamp: .invalid)))
+        writer.writeVideoSample(try frame(makeBuffer(640, 360, gray: gray), at: time(seconds)))
     }
     func speak(from start: Double, to end: Double, _ level: Float = 0.4) async throws {
         for packet in Int((start * 100).rounded())..<Int((end * 100).rounded()) {
@@ -601,15 +617,10 @@ private func checkStillScreen(_ fixture: RecordingFixture) async throws {
     try show(gray: 1, at: 12)
     try await speak(from: 12, to: 13)
     let result = await writer.finishWriting(at: time(14))
-    let asset = AVURLAsset(url: movie), pictures = AVAssetImageGenerator(asset: asset)
-    let length = try await asset.load(.duration).seconds
+    let length = try await AVURLAsset(url: movie).load(.duration).seconds
     expect(result.error == nil && result.fileIsUsable && abs(result.duration - 6) < 0.01 && abs(length - 6) < 0.05,
            "2 s, a pause of 8 s, and 4 s make a film of 6 s, got \(result) and \(length) s")
-    (pictures.requestedTimeToleranceBefore, pictures.requestedTimeToleranceAfter) = (.zero, .zero)
-    var grays: [Int] = []
-    for second in [1.0, 3, 5] {
-        grays.append(Pixels(try await pictures.image(at: CMTime(seconds: second, preferredTimescale: 600)).image)[320, 180][0])
-    }
+    let grays = try await grays(of: movie, at: [1, 3, 5])
     expect(grays[0] < 40 && (90...170).contains(grays[1]) && grays[2] > 215,
            "The film shows each picture until the next one, also the one from the pause, got \(grays)")
     let loud = try await loudness(of: movie)
@@ -618,32 +629,82 @@ private func checkStillScreen(_ fixture: RecordingFixture) async throws {
            "All words from before the pause, none from it, and the next ones in their place, got \(loud)")
 }
 
-/// The camera film loses the same time as the screen film. The first frame after a pause can have the time of the last one before it.
+/// Under load, the encoder refuses pictures. When nothing moves after that, the last one must still come into the film.
+/// And a film that ends in a pause goes on to that pause, because the sound does.
 @MainActor
-private func checkCameraPauses(_ fixture: RecordingFixture) async throws {
+private func checkBusyEncoder(_ fixture: RecordingFixture) async throws {
+    let (black, white) = (makeBuffer(1920, 1080, gray: 0), makeBuffer(1920, 1080, gray: 1))
+    for endsInPause in [false, true] {
+        let movie = fixture.folder.appendingPathComponent("busy.mov"), writer = ScreenRecordingWriter(), start = ScreenRecordingWriter.now
+        try writer.setupWriter(outputURL: movie, videoWidth: 1920, videoHeight: 1080, includesSystemAudio: false, includesMicrophone: false)
+        func time(_ seconds: Double) -> CMTime { start + CMTime(seconds: seconds, preferredTimescale: 600) }
+        for picture in 0..<240 { writer.writeVideoSample(try frame(black, at: time(Double(picture) / 60))) }
+        writer.writeVideoSample(try frame(white, at: time(4)))
+        if endsInPause { writer.pause(at: time(5)) }
+        var idle: CMSampleBuffer?
+        CMSampleBufferCreate(allocator: nil, dataBuffer: nil, dataReady: true, makeDataReadyCallback: nil, refcon: nil, formatDescription: nil,
+            sampleCount: 0, sampleTimingEntryCount: 0, sampleTimingArray: nil, sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &idle)
+        for _ in 0..<20 {
+            try await Task.sleep(for: .milliseconds(100))
+            writer.writeVideoSample(idle!)
+        }
+        let result = await writer.finishWriting(at: time(8)), length = try await AVURLAsset(url: movie).load(.duration).seconds
+        expect(result.error == nil && abs(result.duration - (endsInPause ? 5 : 8)) < 0.01 && abs(length - result.duration) < 0.05,
+               "The film goes on to its end, or to the pause, got \(result) and \(length) s")
+        if !endsInPause {
+            let end = try await grays(of: movie, at: [7])
+            expect(end[0] > 215, "The film shows the last picture, got \(end)")
+        }
+    }
+}
+
+/// The camera film loses the same time as the screen film. A pause begins and ends between two frames, or on a frame, and
+/// one that comes before the first frame is not part of its delay. On a full disk, the first seconds stay.
+@MainActor
+private func checkCameraFilm(_ fixture: RecordingFixture) async throws {
+    func time(_ seconds: Double) -> CMTime { CMTime(seconds: 5_000 + seconds, preferredTimescale: 600) }
     let movie = fixture.folder.appendingPathComponent("camera.mov"), writer = CameraMovieWriter()
     try writer.setup(outputURL: movie, width: 640, height: 360)
-    func time(_ seconds: Double) -> CMTime { CMTime(seconds: 5_000 + seconds, preferredTimescale: 600) }
     for part in 0..<4 {
         let start = Double(part) * 3, picture = makeBuffer(640, 360, gray: CGFloat(part) / 3)
-        if part > 0 { writer.resume(at: time(start)) }
-        for frame in 0...10 {
-            writer.writeVideoSample(try CMSampleBuffer(
-                imageBuffer: picture, formatDescription: CMVideoFormatDescription(imageBuffer: picture),
-                sampleTiming: CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: time(start + Double(frame) / 10), decodeTimeStamp: .invalid)))
+        writer.pause(at: time(start - 2))
+        writer.resume(at: time(start))
+        for tenth in 0...(part == 1 ? 10 : 7) {
+            writer.writeVideoSample(try frame(picture, at: time(start + Double(tenth) / 10)))
             try await Task.sleep(for: .milliseconds(10))
         }
-        writer.pause(at: time(start + 1))
     }
     guard let result = await writer.finish() else { return expect(false, "Pauses must not end the camera film") }
-    let asset = AVURLAsset(url: movie), pictures = AVAssetImageGenerator(asset: asset), length = try await asset.load(.duration).seconds
-    (pictures.requestedTimeToleranceBefore, pictures.requestedTimeToleranceAfter) = (.zero, .zero)
-    var grays: [Int] = []
-    for second in [0.5, 1.5, 2.5, 3.5] {
-        grays.append(Pixels(try await pictures.image(at: CMTime(seconds: second, preferredTimescale: 600)).image)[320, 180][0])
+    let length = try await AVURLAsset(url: movie).load(.duration).seconds, grays = try await grays(of: movie, at: [0.5, 1.5, 2.5, 3.5])
+    expect(abs(length - 3.75) < 0.1 && grays[0] < 40 && (60...125).contains(grays[1]) && (130...200).contains(grays[2]) && grays[3] > 215,
+           "Three pauses of 2 s leave parts of 1 s, got \(length) s with \(grays)")
+    expect(result.firstFrameUptime == 4_998, "The pause before the first frame is no delay, got \(result.firstFrameUptime)")
+
+    var limit = rlimit()
+    getrlimit(RLIMIT_FSIZE, &limit)
+    var full = limit
+    full.rlim_cur = 4_000_000
+    signal(SIGXFSZ, SIG_IGN)
+    setrlimit(RLIMIT_FSIZE, &full)
+    defer { setrlimit(RLIMIT_FSIZE, &limit) }
+    let noise = CIFilter(name: "CIRandomGenerator")!.outputImage!, context = CIContext()
+    try writer.setup(outputURL: movie, width: 640, height: 360)
+    for picture in 0..<240 {
+        let buffer = makeBuffer(640, 360, gray: 0)
+        context.render(noise.transformed(by: CGAffineTransform(translationX: CGFloat(-7 * picture), y: 0)), to: buffer)
+        writer.writeVideoSample(try frame(buffer, at: time(Double(picture) / 30)))
+        try await Task.sleep(for: .milliseconds(10))
     }
-    expect(result.firstFrameUptime == 5_000 && abs(length - 4) < 0.15 && grays[0] < 40 && (60...125).contains(grays[1]) && (130...200).contains(grays[2]) && grays[3] > 215,
-           "Four parts of 1 s with three pauses make a film of 4 s, got \(length) s with \(grays)")
+    let rest = await writer.finish(), seconds = try await AVURLAsset(url: movie).load(.duration).seconds
+    expect(rest != nil && seconds > 1 && seconds < 7, "What was written before the disk was full stays, got \(String(describing: rest)) and \(seconds) s")
+}
+
+/// The film leaves pauses out, so clicks and keys after them move forward. It knows no time before its first picture.
+@MainActor
+private func checkPauseTimes(_ fixture: RecordingFixture) {
+    let pauses = [RecordingPause(start: 101, end: 105), RecordingPause(start: 110, end: 120)]
+    let times = [102, 103, 106, 109, 112, 121, 124, 130].map { pauses.filmTime(at: $0, sessionStartUptime: 103, duration: 8.6) }
+    expect(times == [nil, 0, 1, 4, 5, 6, 8.6, nil], "The first picture came at 103, in a pause until 105, got \(times)")
 }
 
 /// The meter follows what the microphone delivers, and says when that is nothing.

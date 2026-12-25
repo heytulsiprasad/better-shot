@@ -25,6 +25,24 @@ nonisolated struct RecordingInputMapping: Sendable {
     let pixelHeight: Int
 }
 
+/// From when to when a recording stood still, in uptime.
+nonisolated struct RecordingPause {
+    let start: TimeInterval
+    let end: TimeInterval
+}
+
+nonisolated extension [RecordingPause] {
+    /// Where the film is at this uptime. Nil before its first picture, and after its end.
+    func filmTime(at uptime: TimeInterval, sessionStartUptime: TimeInterval, duration: TimeInterval) -> TimeInterval? {
+        let paused = reduce(0) { total, pause in
+            // The film knows no time before its first picture, so a pause counts from there.
+            total + Swift.max(0, Swift.min(uptime, pause.end) - Swift.max(pause.start, sessionStartUptime))
+        }
+        let time = uptime - sessionStartUptime - paused
+        return time >= 0 && time <= duration + 0.5 ? Swift.min(time, duration) : nil
+    }
+}
+
 nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
     private struct CapturedPointerSample {
         let uptime: TimeInterval
@@ -48,11 +66,6 @@ nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
         let scaleFactor: Double
     }
 
-    private struct PauseInterval {
-        let start: TimeInterval
-        let end: TimeInterval
-    }
-
     /// Mirrors RecordingKeystrokeRecorder.duplicateEventWindow: the same
     /// physical input can arrive from the event tap and the AppKit monitors.
     private static let duplicatePressWindow: TimeInterval = 0.05
@@ -73,7 +86,7 @@ nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
     private var hasFrameAlignedSample = false
     private var pressedButtons = Set<Int>()
     private var pauseStartedUptime: TimeInterval?
-    private var pauseIntervals: [PauseInterval] = []
+    private var pauses: [RecordingPause] = []
 
     private var eventTap: CFMachPort?
     private var eventTapRunLoopSource: CFRunLoopSource?
@@ -101,7 +114,7 @@ nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
             hasFrameAlignedSample = false
             pressedButtons = []
             pauseStartedUptime = nil
-            pauseIntervals = []
+            pauses = []
         }
 
         captureActiveArtwork()
@@ -172,7 +185,7 @@ nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
         lock.withLock {
             guard let pauseStartedUptime else { return }
             let resumedAt = ProcessInfo.processInfo.systemUptime
-            pauseIntervals.append(PauseInterval(start: pauseStartedUptime, end: resumedAt))
+            pauses.append(RecordingPause(start: pauseStartedUptime, end: resumedAt))
             self.pauseStartedUptime = nil
         }
     }
@@ -249,9 +262,9 @@ nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
     func finish(sessionStartUptime: TimeInterval, duration: TimeInterval) -> PointerCaptureFile {
         lock.withLock {
             guard let mapping else { return PointerCaptureFile() }
-            var completedPauses = pauseIntervals
+            var completedPauses = pauses
             if let pauseStartedUptime {
-                completedPauses.append(PauseInterval(
+                completedPauses.append(RecordingPause(
                     start: pauseStartedUptime,
                     end: ProcessInfo.processInfo.systemUptime
                 ))
@@ -259,11 +272,10 @@ nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
 
             var capture = PointerCaptureFile()
             capture.travel = samples.compactMap { sample in
-                guard let time = videoTime(
-                    for: sample.uptime,
+                guard let time = completedPauses.filmTime(
+                    at: sample.uptime,
                     sessionStartUptime: sessionStartUptime,
-                    duration: duration,
-                    pauseIntervals: completedPauses
+                    duration: duration
                 ),
                 let point = normalizedPoint(
                     for: sample.point,
@@ -281,11 +293,10 @@ nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
                 )
             }
             capture.presses = presses.compactMap { press in
-                guard let time = videoTime(
-                    for: press.uptime,
+                guard let time = completedPauses.filmTime(
+                    at: press.uptime,
                     sessionStartUptime: sessionStartUptime,
-                    duration: duration,
-                    pauseIntervals: completedPauses
+                    duration: duration
                 ),
                 let point = normalizedPoint(
                     for: press.point,
@@ -317,7 +328,7 @@ nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
             frameGeometries = []
             capturedArtwork = []
             hasFrameAlignedSample = false
-            pauseIntervals = []
+            pauses = []
             self.pauseStartedUptime = nil
             pressedButtons = []
             return sanitized
@@ -665,23 +676,7 @@ nonisolated final class PointerActivityRecorder: NSObject, @unchecked Sendable {
         }
     }
 
-    // MARK: - Coordinate and time mapping
-
-    private func videoTime(
-        for uptime: TimeInterval,
-        sessionStartUptime: TimeInterval,
-        duration: TimeInterval,
-        pauseIntervals: [PauseInterval]
-    ) -> TimeInterval? {
-        let precedingPauseDuration = pauseIntervals.reduce(0) { total, interval in
-            guard uptime > interval.start else { return total }
-            // The film knows no time before its first picture, so a pause counts from there.
-            return total + max(0, min(uptime, interval.end) - max(interval.start, sessionStartUptime))
-        }
-        let time = uptime - sessionStartUptime - precedingPauseDuration
-        guard time >= 0, time <= duration + 0.5 else { return nil }
-        return min(time, duration)
-    }
+    // MARK: - Coordinate mapping
 
     private func normalizedPoint(
         for screenPoint: CGPoint,

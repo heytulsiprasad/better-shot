@@ -19,7 +19,7 @@ import AVFoundation
 import Observation
 
 nonisolated struct CameraRecordingResult: Sendable {
-    /// Host-clock seconds of the first written camera frame.
+    /// Host-clock seconds of the first written camera frame, less the pauses before it.
     let firstFrameUptime: TimeInterval
     let pixelWidth: Int
     let pixelHeight: Int
@@ -460,9 +460,8 @@ nonisolated final class CameraMovieWriter: @unchecked Sendable {
     func resume(at time: CMTime = ScreenRecordingWriter.now) {
         writingQueue.async { [weak self] in
             guard let self, let pausedAt else { return }
-            if let sessionStartTime {
-                totalPauseDuration = totalPauseDuration + time - max(pausedAt, sessionStartTime)
-            }
+            // Also before the first frame. A camera can need seconds for it, and the screen film leaves this pause out too.
+            totalPauseDuration = totalPauseDuration + time - max(pausedAt, sessionStartTime ?? .zero)
             self.pausedAt = nil
             resumedAt = time
         }
@@ -487,7 +486,7 @@ nonisolated final class CameraMovieWriter: @unchecked Sendable {
                 guard self.pausedAt == nil, time >= self.resumedAt else { return }
 
                 if !self.isSessionStarted {
-                    self.sessionStartTime = time
+                    self.sessionStartTime = time - self.totalPauseDuration
                     assetWriter.startSession(atSourceTime: .zero)
                     self.isSessionStarted = true
                 }
@@ -514,13 +513,23 @@ nonisolated final class CameraMovieWriter: @unchecked Sendable {
     }
 
     func finish() async -> CameraRecordingResult? {
+        let (url, result) = await close()
+        // After a failure, such as a full disk, the film up to there is still good. Without any picture, nothing could use it.
+        let pictures = try? await url.map { AVURLAsset(url: $0) }?.loadTracks(withMediaType: .video)
+        if let result, pictures?.isEmpty == false { return result }
+        if let url { try? FileManager.default.removeItem(at: url) }
+        return nil
+    }
+
+    private func close() async -> (url: URL?, result: CameraRecordingResult?) {
         await withCheckedContinuation { continuation in
             writingQueue.async { [weak self] in
                 guard let self, let assetWriter = self.assetWriter else {
-                    continuation.resume(returning: nil)
+                    continuation.resume(returning: (nil, nil))
                     return
                 }
 
+                let url = self.outputURL
                 let result: CameraRecordingResult? = self.sessionStartTime.map {
                     CameraRecordingResult(
                         firstFrameUptime: $0.seconds,
@@ -531,20 +540,15 @@ nonisolated final class CameraMovieWriter: @unchecked Sendable {
 
                 // finishWriting throws an exception when the writer has failed before.
                 guard assetWriter.status == .writing else {
-                    if let outputURL = self.outputURL { try? FileManager.default.removeItem(at: outputURL) }
                     self.reset()
-                    continuation.resume(returning: nil)
+                    continuation.resume(returning: (url, result))
                     return
                 }
 
                 self.videoInput?.markAsFinished()
                 assetWriter.finishWriting {
-                    let succeeded = assetWriter.status == .completed
-                    if !succeeded, let outputURL = self.outputURL {
-                        try? FileManager.default.removeItem(at: outputURL)
-                    }
                     self.reset()
-                    continuation.resume(returning: succeeded ? result : nil)
+                    continuation.resume(returning: (url, result))
                 }
             }
         }

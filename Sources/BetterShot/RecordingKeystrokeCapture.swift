@@ -23,14 +23,9 @@ final class RecordingKeystrokeRecorder {
         let key: String
     }
 
-    private struct PauseInterval {
-        let start: TimeInterval
-        let end: TimeInterval
-    }
-
     private var events: [CapturedKeystroke] = []
     private var pauseStartedUptime: TimeInterval?
-    private var pauseIntervals: [PauseInterval] = []
+    private var pauses: [RecordingPause] = []
     private var isCapturing = false
 
     private var eventTap: CFMachPort?
@@ -48,7 +43,7 @@ final class RecordingKeystrokeRecorder {
         stop()
         events = []
         pauseStartedUptime = nil
-        pauseIntervals = []
+        pauses = []
         lastModifierFlags = []
         lastProcessedEventTimes = [:]
         isCapturing = true
@@ -102,7 +97,7 @@ final class RecordingKeystrokeRecorder {
 
     func resume() {
         guard let pauseStartedUptime else { return }
-        pauseIntervals.append(PauseInterval(
+        pauses.append(RecordingPause(
             start: pauseStartedUptime,
             end: ProcessInfo.processInfo.systemUptime
         ))
@@ -112,30 +107,22 @@ final class RecordingKeystrokeRecorder {
     /// Converts raw host-clock events onto the written movie timeline, like
     /// PointerActivityRecorder.finish. Pause offsets are computed per event.
     func finish(sessionStartUptime: TimeInterval, duration: TimeInterval) -> [RecordingKeystrokeEvent] {
-        var completedPauses = pauseIntervals
+        var completedPauses = pauses
         if let pauseStartedUptime {
-            completedPauses.append(PauseInterval(
+            completedPauses.append(RecordingPause(
                 start: pauseStartedUptime,
                 end: ProcessInfo.processInfo.systemUptime
             ))
         }
 
         let mapped = events.compactMap { event -> RecordingKeystrokeEvent? in
-            let precedingPauseDuration = completedPauses.reduce(0.0) { total, interval in
-                guard event.uptime > interval.start else { return total }
-                return total + max(0, min(event.uptime, interval.end) - max(interval.start, sessionStartUptime))
+            completedPauses.filmTime(at: event.uptime, sessionStartUptime: sessionStartUptime, duration: duration).map {
+                RecordingKeystrokeEvent(time: $0, modifiers: event.modifiers, key: event.key)
             }
-            let time = event.uptime - sessionStartUptime - precedingPauseDuration
-            guard time >= 0, time <= duration + 0.5 else { return nil }
-            return RecordingKeystrokeEvent(
-                time: min(time, duration),
-                modifiers: event.modifiers,
-                key: event.key
-            )
         }
 
         events = []
-        pauseIntervals = []
+        pauses = []
         pauseStartedUptime = nil
         return mapped
     }
