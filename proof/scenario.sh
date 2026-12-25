@@ -42,7 +42,7 @@ around() {
   [ $x -lt 0 ] && { w=$((w + x)); x=0; }; [ $y -lt 0 ] && { h=$((h + y)); y=0; }
   shotrect "$1" $x $y $w $h
 }
-toast() { note "toast after $(ui wait BetterShot 200 50) ms"; sleep 0.6; around "$1" 200 50; }
+toast() { note "toast after $(ui wait BetterShot 100 40) ms"; sleep 0.6; around "$1" 100 40; }
 # Scrolls the page in Settings until the element is well inside the window: reveal <role> <name>
 reveal() {
   local x y wx wy ww wh try
@@ -102,11 +102,14 @@ press BetterShot AXButton Cancel; sleep 1; shot 01-after-cancel
 link "capture/region?x=10&y=10&width=-5&height=40"; sleep 0.8; around 01-bad-value 200 50
 wait "$FILM_PID"
 
-section "2 Finder and the share options"; roll 02-finder-and-share 36
+section "2 Finder and the share options"
 open "$FILES"; for _ in 1 2 3 4 5; do at=$(limit 8 "$WORK/ui" ax center Finder Guide.png) && break; at=""; sleep 0.5; done
+roll 02-finder-and-share 36
 if [ -n "$at" ]; then
+  # Finder answers slowly on these machines, so the keyboard chooses the app in the menu.
   ui click $at; sleep 0.5; press Finder AXMenuBarItem File; sleep 0.8; ui move $(spot Finder AXMenuItem "Open With"); sleep 2; shot 02-open-with
-  press Finder AXMenuItem BetterShot || { ui key 53; at=""; }
+  ui key 124; sleep 0.5; ui type Better; sleep 0.8; shot 02-open-with-bettershot; ui key 36
+  limit 10 "$WORK/ui" wait BetterShot 700 500 9000 > /dev/null || { ui key 53; ui key 53; at=""; }
 fi
 [ -n "$at" ] || { note "Finder does not answer, so macOS opens the file with BetterShot"; open -a "$APP" "$FILES/Guide.png"; }
 note "editor after $(ui wait BetterShot 700 500 15000) ms"; check "Open With opens one editor and nothing else" open_windows 1; shot 02-opened-from-finder
@@ -172,3 +175,4 @@ cold "a link starts the app with Settings alone" 1 bettershot://settings
 cold "a picture starts the app with one editor" 1 "$FILES/Guide.png"
 alive; note "$WRONG steps went wrong"; note "all done after $((SECONDS - START)) s"
 for FILM in $FILMS; do cut; done
+[ "$WRONG" = 0 ]
