@@ -140,8 +140,10 @@ def table(rows, columns, head):
 text = lambda: "<p>" + " ".join(random.choices(words + ["and", "the", "of", "in", "a", "to"], k=random.randint(30, 100))) + ".</p>"
 article = ("<style>body{margin:0;font:17px/1.5 -apple-system}header{position:sticky;top:0;height:56px;box-sizing:border-box;padding:16px 24px;background:#fffffff0;border-bottom:1px solid #ccc;font-weight:600}"
            "main{max-width:720px;margin:0 auto}</style><header>Harbor Journal</header><main>" + "".join(text() for _ in range(38)) + "</main>")
+banner = article + ("<div style='position:fixed;left:0;right:0;bottom:0;height:580px;box-sizing:border-box;padding:24px;background:#1d2433;color:#fff'><b>We value your privacy</b>"
+                    + "".join("<p>" + " ".join(random.choices(words, k=60)) + ".</p>" for _ in range(3)) + "<button>Accept</button></div>")
 # The wide table is lower than the window, so that only the bar at the bottom appears.
-for name, page in (("wide-table", table(18, 60, "left")), ("tall-table", table(100, 10, "top")), ("article", article)):
+for name, page in (("wide-table", table(18, 60, "left")), ("tall-table", table(100, 10, "top")), ("article", article), ("banner", banner)):
     open("%s/%s.html" % (sys.argv[1], name), "w").write("<!doctype html><meta charset=utf-8><title>%s</title>" % name + page)
 PY
 }
@@ -180,12 +182,30 @@ scroll() {
   alive
 }
 
+# A banner that stays hides so much of the page that a normal step of Auto Scroll is too far.
+says() {
+  if ui ax tree BetterShot 10 | grep -q "Moved too far"; then note "$1: “Moved too far. Scroll back a little.”"; else fail "$1: the message is missing"; fi; shot "$2"
+}
+banner() {
+  local left=$((SX + SW - 1100)) top last picture; top=$(page_top); quit; area "$left" $((H - top - 600)) 1100 600; launch 4
+  last=$(newest); ui key 1 cmd,shift; ui wait BetterShot 1900 1000 4000 > /dev/null; sleep 0.7
+  ui move $((left + 550)) $((top + 150)); ui key 36; closed > /dev/null; sleep 1.5; shot banner-1-start
+  ui scroll 0 -300 "" 1; sleep 1.5; says "banner: 300 points at once by hand" banner-2-too-far
+  ui ax press BetterShot "Start Automatic Scrolling"; sleep 2; says "banner: Auto Scroll waits" banner-3-auto-scroll-waits
+  ui scroll 0 200 "" 1; sleep 1.5; note "banner: 200 points back: $(reached)"; shot banner-4-back
+  ui ax press BetterShot "Start Automatic Scrolling" || fail "Auto Scroll cannot start again"
+  picture=$(result "$last" 400); shot banner-5-end; [ -n "$picture" ] && cp "$picture" "$OUT/banner-result.png"; note "banner: picture ${picture:+$(size "$picture")}"
+  [ -n "$picture" ] || { fail "banner: no picture"; ui key 53; }
+  alive
+}
+
 scrolling() {
   part scrolling; pages; fresh
   pref bs_hotkey_26 -data "$(printf '{"keyCode":1,"modifiers":768,"enabled":true}' | xxd -p | tr -d '\n')"   # ⌘⇧S
   show wide-table; scroll wide-table $((SX + 60)) $((SY + SH - 441)) 900 440 -60 0
   show tall-table; scroll tall-table $((SX + SW - 800)) "$(page_top)" 800 600 0 -60
   show article; scroll article $((SX + SW - 1100)) "$(page_top)" 1100 600 0 -60
+  show banner; banner
 }
 
 full_screen() {
