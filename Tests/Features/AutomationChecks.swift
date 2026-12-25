@@ -25,6 +25,7 @@ func checkAutomation(image: CGImage, source: URL, directory: URL) async throws {
     try await checkServices(source: source, folder: folder)
     try await checkTextInFiles(folder: folder)
     try checkLinkToast()
+    try await checkNamesStayTaken(source: source, folder: folder)
     try await checkAgeLimit(source: source, folder: folder)
     try await checkProtectedPage(source: source, folder: folder)
     try drawAutomationViews(source: source)
@@ -295,6 +296,59 @@ private func checkLinkToast() throws {
 }
 
 // MARK: - History
+
+/// An entry that stays for its cloud link still owns its name, although its files are gone. A new capture gets
+/// another one, and the limit by count never takes a file that a remaining entry names.
+@MainActor
+private func checkNamesStayTaken(source: URL, folder: URL) async throws {
+    let fm = FileManager.default
+    let library = folder.appendingPathComponent("names")
+    let manifest = library.appendingPathComponent("history.json")
+    defer { UserDefaults.standard.removeObject(forKey: "bs_historyRetentionLimit") }
+    var history = HistoryStore(storageDirectory: library)
+    func files(of record: CaptureRecord) -> [URL] {
+        let raw = history.urlForRecord(record)
+        return [raw, raw.deletingPathExtension().appendingPathExtension("preview.png")]
+    }
+    func addReport() throws -> CaptureRecord {
+        let record = history.importCapture(from: source, named: "Report.png", deleteSource: false) {
+            $0.deletingPathExtension().appendingPathExtension("preview.png")
+        }!
+        try fm.copyItem(at: source, to: files(of: record)[1])
+        history.setBeautifiedPath(files(of: record)[1].path, for: record.id)
+        return history.records.first { $0.id == record.id }!
+    }
+    func exist(_ record: CaptureRecord) -> [Bool] { files(of: record).map { fm.fileExists(atPath: $0.path) } }
+
+    var shared = try addReport()
+    for file in files(of: shared) { try fm.removeItem(at: file) }
+    shared.shareURL = "https://cdn.example.com/s/kept"
+    try JSONEncoder().encode([shared]).write(to: manifest)
+    history = HistoryStore(storageDirectory: library)
+    precondition(history.records.map(\.id) == [shared.id])
+
+    AppPreferences.historyRetentionLimit = 1
+    let next = try addReport()
+    precondition(files(of: next) != files(of: shared) && next.displayName == "Report.png", "got \(next.filename)")
+    precondition(history.records.map(\.id) == [next.id] && exist(next) == [true, true], "The new capture keeps both files")
+
+    // Two entries of an earlier build with one file: the older entry goes, the file stays.
+    let twin = CaptureRecord(filename: next.filename, pixelWidth: 1, pixelHeight: 1, beautifiedPath: next.beautifiedPath)
+    try JSONEncoder().encode([next, twin]).write(to: manifest)
+    history = HistoryStore(storageDirectory: library)
+    precondition(history.records.map(\.id) == [next.id] && exist(next) == [true, true], "A file with an entry stays")
+    let last = try addReport()
+    precondition(exist(next) == [false, false] && exist(last) == [true, true], "Without an entry the files go as before")
+
+    let edits = ScreenshotHistoryStore.shared
+    let gone = edits.importScreenshot(from: source, named: "Shared.png")
+    await edits.setCloudURL(for: gone, cloudURL: "https://cdn.example.com/s/kept")
+    try fm.removeItem(at: gone)
+    let other = edits.importScreenshot(from: source, named: "Shared.png")
+    precondition(other != gone, "The name of a shared edit stays taken too")
+    for url in [gone, other] { edits.delete(url: url) }
+    print("PASS names of shared captures without files, and the count limit with files that others name")
+}
 
 /// The limit by age in a library of its own. Everything that is saved, shared, in use, or not finished stays.
 @MainActor

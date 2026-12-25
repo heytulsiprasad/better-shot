@@ -612,7 +612,11 @@ final class ScreenshotHistoryStore {
             extension: pathExtension,
             kind: isVideo ? .recording : .screenshot
         )
-        return ScreenshotFileNaming.uniqueURL(for: fileName, in: Self.historyDirectory, separator: "-")
+        // An entry that stays for its cloud link still owns its name when its file is gone.
+        let names = Set(items.map { $0.fileName.lowercased() })
+        return ScreenshotFileNaming.uniqueURL(for: fileName, in: Self.historyDirectory, separator: "-") { url in
+            names.contains(url.lastPathComponent.lowercased()) || FileManager.default.fileExists(atPath: url.path)
+        }
     }
 
     private func videoMetadata(at url: URL) async -> (width: Int, height: Int, duration: Double?) {

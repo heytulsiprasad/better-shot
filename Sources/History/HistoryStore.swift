@@ -36,9 +36,11 @@ final class HistoryStore {
         let kind = CaptureKind.resolved(for: tempURL, fallback: kind)
         let name = fileName ?? tempURL.lastPathComponent
         let storedName = ScreenshotFileNaming.fileName(of: URL(fileURLWithPath: name), extension: tempURL.pathExtension)
-        let exists = { (url: URL) in FileManager.default.fileExists(atPath: url.path) }
+        // An entry that stays for its cloud link still owns its name when its file is gone, and so does the original of an edit.
+        let named = paths(of: records).union(ScreenshotHistoryStore.shared.items.compactMap { $0.sourceCapturePath?.lowercased() })
+        let isTaken = { (url: URL) in named.contains(url.path.lowercased()) || FileManager.default.fileExists(atPath: url.path) }
         let destURL = ScreenshotFileNaming.uniqueURL(for: storedName, in: storageDir, separator: "-") { url in
-            exists(url) || companion.map { exists($0(url)) } == true
+            isTaken(url) || companion.map { isTaken($0(url)) } == true
         }
 
         do {
@@ -143,12 +145,7 @@ final class HistoryStore {
         return exportURL
     }
 
-    func urlForRecord(_ record: CaptureRecord) -> URL {
-        if let sourcePath = record.sourcePath {
-            return URL(fileURLWithPath: sourcePath)
-        }
-        return storageDir.appendingPathComponent(record.filename)
-    }
+    func urlForRecord(_ record: CaptureRecord) -> URL { record.url(in: storageDir) }
 
     /// Matches the raw capture, its beautified output, the edited copy the preview card shows,
     /// or any flattened deliverable inside a recording's project package.
@@ -327,23 +324,33 @@ final class HistoryStore {
         if isDamaged || records.count != decoded.count { saveRecords() }
     }
 
-    /// Drops the oldest records past the retention limit, deleting only files BetterShot owns.
+    /// Drops the oldest records past the retention limit, deleting only files BetterShot owns
+    /// and no remaining record names.
     func trimToRetentionLimit() {
         let limit = AppPreferences.historyRetentionLimit
         guard limit > 0, records.count > limit else { return }
 
+        let needed = paths(of: records[..<limit])
+        let remove = { (url: URL) in
+            guard !needed.contains(url.path.lowercased()) else { return }
+            try? FileManager.default.removeItem(at: url)
+        }
         for record in records[limit...] where record.isManaged {
-            try? FileManager.default.removeItem(at: urlForRecord(record))
+            remove(urlForRecord(record))
             // The deck preview companion is library-owned too; leaving it behind
             // would block the next capture that reuses this name.
-            if let companion = record.beautifiedPath,
-               URL(fileURLWithPath: companion).deletingLastPathComponent().standardizedFileURL
-                   == storageDir.standardizedFileURL {
-                try? FileManager.default.removeItem(atPath: companion)
+            if let companion = record.beautifiedPath.map(URL.init(fileURLWithPath:)),
+               companion.deletingLastPathComponent().standardizedFileURL == storageDir.standardizedFileURL {
+                remove(companion)
             }
         }
         records.removeSubrange(limit...)
         saveRecords()
+    }
+
+    /// The files that `records` name. In lower case, because the file system reads `Shot.PNG` and `shot.png` as one file.
+    private func paths(of records: some Sequence<CaptureRecord>) -> Set<String> {
+        Set(records.flatMap { [urlForRecord($0).path, $0.beautifiedPath] }.compactMap { $0?.lowercased() })
     }
 
     /// Whether `path` is a file BetterShot owns inside the library folder,
