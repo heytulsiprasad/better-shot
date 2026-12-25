@@ -8,7 +8,7 @@
 //   ui drag x1 y1 x2 y2 [mods] [ms to wait before letting go]
 //   ui scroll dx dy [mods] [events]           pixel scrolling, negative dy scrolls down
 //   ui windows [owner]                        on-screen windows: number level x y w h owner | title
-//   ui wait <owner> <min w> <min h> [ms]      waits for a window of at least that size, prints the milliseconds; fails after 10 s
+//   ui wait <owner> <min w> <min h> [ms] [max w]  waits for a window of that size, prints the milliseconds; fails after 10 s
 //   ui gone <owner> <min w> <min h> [ms]      waits until no window of that size is left
 //   ui answers <app name>                     fails when the app has not answered for 3 s, which means that it is stuck
 //   ui ax tree <app name> [depth]             accessibility tree with roles, names, frames
@@ -115,6 +115,13 @@ switch args.count > 1 ? args[1] : "" {
 case "size":
     let screen = NSScreen.main!
     print(Int(screen.frame.width), Int(screen.frame.height), Int(screen.frame.maxY - screen.visibleFrame.maxY), screen.backingScaleFactor)
+case "front":
+    // The app in front, and the app that gets the keys.
+    var focused: CFTypeRef?
+    AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute as CFString, &focused)
+    var pid: pid_t = 0
+    if let focused { AXUIElementGetPid(focused as! AXUIElement, &pid) }
+    print("front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "none") keys=\(NSRunningApplication(processIdentifier: pid)?.localizedName ?? "none")")
 case "key":
     holding(flags(3)) {
         for down in [true, false] { post(CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(Int(args[2])!), keyDown: down), flags(3)) }
@@ -170,7 +177,8 @@ case "windows":
     }
 case "wait", "gone":
     let start = Date(), limit = args.count > 5 ? Double(args[5])! : 10_000
-    while windows(args[2]).contains(where: { $0.bounds.width >= number(3) && $0.bounds.height >= number(4) }) != (args[1] == "wait") {
+    let maximum = args.count > 6 ? number(6) : .infinity
+    while windows(args[2]).contains(where: { $0.bounds.width >= number(3) && $0.bounds.width <= maximum && $0.bounds.height >= number(4) }) != (args[1] == "wait") {
         if -start.timeIntervalSinceNow * 1_000 > limit { print("not within \(Int(limit))"); exit(6) }
         usleep(15_000)
     }
