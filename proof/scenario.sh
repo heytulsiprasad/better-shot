@@ -7,7 +7,7 @@ limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }                 # seconds, c
 agent="gui/$UID/com.apple.iconservices.iconservicesagent"
 limit 20 launchctl bootout "$agent"; limit 20 launchctl disable "$agent"
 defaults write com.apple.dock autohide -bool true; killall Dock     # room for the wallpaper
-ui wallpaper "$PWD/Resources/Onboarding/coast.png"
+wallpaper
 read -r W H BAR S <<< "$(ui size)"; S=${S%.*}; note "screen: $(ui size)"
 px() { echo $(($1 * S)) $(($2 * S)); }                              # points to pixels
 WRONG=0; PX=900; PY=470                                             # a place in the window of the other app
