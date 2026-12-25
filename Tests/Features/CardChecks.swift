@@ -246,6 +246,11 @@ private func checkCardFiles(image: CGImage, _ fixture: CardFixture) async throws
             : HistoryStore.shared.urlForRecord(HistoryStore.shared.record(matching: card)!)
         precondition(original != card)
         overlay.turn(card, .rotateLeft)
+        for number in 1...PreviewOverlay.maxItems {
+            overlay.show(url: fixture.directory.appendingPathComponent("card-next-\(number).png"), automaticallyDismiss: false)
+        }
+        precondition(overlay.items.count == PreviewOverlay.maxItems && overlay.items.contains(card),
+                     "A full deck gives up an idle card, not one whose file is in use")
         try await wait(for: "Turning ends") { overlay.busyItems.isEmpty }
         for file in [card, original] {
             let picture = NSBitmapImageRep(data: try Data(contentsOf: file))!
