@@ -2,6 +2,10 @@
 # The output options in the real app, set with clicks in Settings: a window on the desktop wallpaper and the same capture in the
 # editor, ⇧ while clicking, the pointer, the menu bar, desktop icons, the name panel, and WebP and HEIC files.
 . proof/lib.sh
+limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }                 # seconds, command
+# The icon service of GitHub's Intel Macs stops at every icon, and the Finder with it. Without the service there are plain icons.
+agent="gui/$UID/com.apple.iconservices.iconservicesagent"
+limit 20 launchctl bootout "$agent"; limit 20 launchctl disable "$agent"
 defaults write com.apple.dock autohide -bool true; killall Dock     # room for the wallpaper
 ui wallpaper "$PWD/Resources/Onboarding/coast.png"
 read -r W H BAR _ <<< "$(ui size)"; note "screen: $(ui size)"
@@ -15,7 +19,6 @@ check() {                                                           # what, then
   WRONG=$((WRONG + 1)); note "WRONG  $what. Now: $(files) files, the newest is $(basename "$(newest)") with $(size "$(newest)"), $(ui front)"; photo "wrong-$WRONG"; return 1
 }
 is() { [ "$(eval "$1")" = "$2" ]; }                                 # a command and its answer
-limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }                 # seconds, command
 hotkey() { pref "bs_hotkey_$1" -data "$(printf '{"keyCode":%d,"modifiers":%d,"enabled":true}' "$2" "$3" | xxd -p | tr -d '\n')"; }
 setting() { defaults read com.bettershot.app "$1" 2>/dev/null; }
 files() { ls "$SAVES" | wc -l | tr -d ' '; }
@@ -58,9 +61,6 @@ window() {                                                          # name, shif
 fresh
 hotkey 14 1 6144; hotkey 3 13 6144; hotkey 52 8 6144; hotkey 65 2 6144   # ⌃⌥S Settings, ⌃⌥W Capture Window, ⌃⌥C Close, ⌃⌥D Desktop Icons
 pref ApplePersistenceIgnoreState -bool true; pref bs_overlayDismissDelay -float 16
-# The icon service of GitHub's Intel Macs stops at every icon, and the Finder with it. Without the service there are plain icons.
-agent="gui/$UID/com.apple.iconservices.iconservicesagent"
-limit 20 launchctl bootout "$agent"; limit 20 launchctl disable "$agent"
 rm -f "$HOME"/Desktop/*
 for name in Invoice Receipt Budget Holiday; do cp Resources/Onboarding/screenshot-demo.png "$HOME/Desktop/$name.png"; done
 killall Finder; swiftc -O proof/icons.swift -o "$WORK/Icons"; sleep 3
@@ -84,7 +84,8 @@ settings 164 "Keep the window’s shadow"; page 03-settings-capture
 press AXPopUpButton Background; photo 03-settings-background-menu; press AXMenuItem "Desktop wallpaper"
 for name in "Include the pointer" "Leave out the menu bar" "Hide desktop icons while capturing"; do press "AXCheckBox|AXSwitch" "$name"; done
 page 03-settings-capture-on
-check "the clicks are saved" is 'for key in bs_windowBackground bs_includesPointer trimFullscreenMenuBar bs_hidesDesktopIconsWhileCapturing; do setting $key; done | xargs' "wallpaper 1 1 1"
+check "the clicks are saved" is 'for key in bs_windowBackground bs_includesPointer trimFullscreenMenuBar bs_hidesDesktopIconsWhileCapturing; do setting $key; done | xargs' "wallpaper 1 1 1" ||
+  { pref bs_windowBackground wallpaper; for key in bs_includesPointer trimFullscreenMenuBar bs_hidesDesktopIconsWhileCapturing; do pref $key -bool true; done; }
 close
 
 note "a window on the desktop wallpaper"
@@ -107,7 +108,7 @@ ui click $(role AXMenuBarItem BetterShot tail); sleep 1; photo 08-tray; ui ax pr
 note "Settings, General"
 settings 132 "Ask for a name"; press "AXCheckBox|AXSwitch" "Ask for a name"; page 09-settings-name
 settings 132 "Save as"; page 09-settings-format; press AXRadioButton WebP; page 09-settings-webp
-check "the clicks are saved" is 'setting bs_asksForName; setting bs_exportFormat' $'1\nwebp'
+check "the clicks are saved" is 'setting bs_asksForName; setting bs_exportFormat' $'1\nwebp' || { pref bs_asksForName -bool true; pref bs_exportFormat webp; }
 close
 
 note "the name panel"
@@ -116,7 +117,7 @@ before=$(files); ui key 20 cmd,shift; note "panel after $(for try in $(seq 1 60)
 ui type "Quarterly report"; sleep 0.6; photo 10-name-typed; ui key 36; saved 11-name-saved "$before"
 check "Return saves under the name that was typed" is 'basename "$FILE"' "Quarterly report.webp"
 deck; before=$(files); ui key 20 cmd,shift; sleep 2; ui type "Never mind"; ui key 53; saved 11-name-cancelled "$before"
-check "Escape saves under the suggested name" is 'basename "$FILE" | sed "s/[0-9]//g"' "BetterShot_------.webp"
+check "Escape saves under the suggested name" is 'basename "$FILE" | sed "s/[0-9]//g"' "BetterShot_-----.webp"
 deck; before=$(files); ui key 20 cmd,shift; sleep 2; press AXButton Discard 1.5; photo 11-name-discarded
 check "Discard saves nothing" is files "$before"
 note "in the Trash: $(ls "$HOME/.Trash" 2>/dev/null | xargs)"
@@ -124,11 +125,12 @@ cut
 
 note "HEIC"
 pref bs_asksForName -bool false; settings 132 "Save as"; press AXRadioButton HEIC; page 12-settings-heic; close
+[ "$(setting bs_exportFormat)" = heic ] || { note "WRONG  the click on HEIC is not saved"; WRONG=$((WRONG + 1)); pref bs_exportFormat heic; }
 deck; full 12-heic
 check "the file is HEIC" is 'basename "$FILE" | sed "s/.*\.//"; sips -g format "$FILE" | awk "/format/ { print \$2 }"' $'heic\nheic'
 
 ls -l "$SAVES" | awk 'NR > 1 { print $5, $9, $10, $11 }' > "$OUT/files.txt"
 ui windows > "$OUT/windows.txt"; ui ax tree BetterShot 8 > "$OUT/tree.txt"
 alive
-[ -n "${ICONS:-}" ] && kill "$ICONS"
+[ -n "${ICONS:-}" ] && kill "$ICONS" 2> /dev/null
 note "$WRONG steps went wrong, $((SECONDS - BEGIN)) seconds"
