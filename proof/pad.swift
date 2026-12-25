@@ -42,7 +42,8 @@ final class Pad: NSObject, NSApplicationDelegate, NSTextViewDelegate {
         }
         // Without this menu ⌘A and ⌘C do nothing.
         let main = NSMenu(), edit = NSMenu(title: "Edit")
-        for (title, action, key) in [("Copy", #selector(NSText.copy(_:)), "c"), ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a")] {
+        for (title, action, key) in [("Copy", #selector(NSText.copy(_:)), "c"), ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a"),
+                                     ("Close", #selector(NSWindow.performClose(_:)), "w")] {
             edit.addItem(withTitle: title, action: action, keyEquivalent: key)
         }
         for menu in [NSMenu(title: "Pad"), edit] { main.addItem(withTitle: menu.title, action: nil, keyEquivalent: "").submenu = menu }

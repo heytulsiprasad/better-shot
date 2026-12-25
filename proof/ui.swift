@@ -10,6 +10,7 @@
 //   ui swipe dx dy [events] [ms to rest]      two fingers on a trackpad, positive dx to the right and dy down, then they lift
 //   ui clip                                   what the clipboard holds: "image", "file mov", or the text
 //   ui front                                  the app in front, and the app that gets the keys
+//   ui wallpaper <picture>                    the desktop picture of every screen
 //   ui windows [owner]                        on-screen windows: number level x y w h owner | title
 //   ui wait <owner> <min w> <min h> [ms] [max w]  waits for a window of that size, prints the milliseconds; fails after 10 s
 //   ui gone <owner> <min w> <min h> [ms]      waits until no window of that size is left
@@ -194,6 +195,9 @@ case "clip":
     let board = NSPasteboard.general
     let file = board.string(forType: .fileURL).flatMap(URL.init(string:))
     print(board.availableType(from: [.png, .tiff]) != nil ? "image" : file.map { "file \($0.pathExtension)" } ?? board.string(forType: .string) ?? "nothing")
+case "wallpaper":
+    for screen in NSScreen.screens { try NSWorkspace.shared.setDesktopImageURL(URL(fileURLWithPath: args[2]), for: screen, options: [:]) }
+    usleep(500_000)
 case "windows":
     for (window, bounds) in windows(args.count > 2 ? args[2] : nil) {
         print(window[kCGWindowNumber as String] ?? 0, window[kCGWindowLayer as String] ?? 0, Int(bounds.minX), Int(bounds.minY), Int(bounds.width), Int(bounds.height),
