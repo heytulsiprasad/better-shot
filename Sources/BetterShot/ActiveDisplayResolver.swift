@@ -27,6 +27,11 @@ enum ActiveDisplayResolver {
         }
     }
 
+    /// An `NSScreen` that somebody still holds outlives its display.
+    static func isConnected(_ screen: NSScreen) -> Bool {
+        self.screen(for: displayID(for: screen)) != nil
+    }
+
     static func activeScreen(preferPointer: Bool = false) -> NSScreen? {
         let pointerScreen = screenContainingMouse()
 

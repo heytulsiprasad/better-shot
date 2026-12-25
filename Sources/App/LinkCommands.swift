@@ -18,7 +18,15 @@ enum LinkCommands {
             refuse((error as? CaptureURLCommand.Problem)?.message ?? error.localizedDescription, on: screen)
             return
         }
-        let screen = command.display.map { screens[$0] } ?? screen
+        var screen = command.display.map { screens[$0] } ?? screen
+        if command.name == .previous, let area = AppPreferences.lastRegionRect {
+            guard let home = screens.first(where: { $0.frame.insetBy(dx: -1, dy: -1).contains(area) }),
+                  command.display == nil || home == screen else {
+                refuse("The last area is not on \(command.display.map { "display \($0 + 1)" } ?? "a display any more").", on: screen)
+                return
+            }
+            screen = home
+        }
         switch command.name {
         case .region, .fullscreen, .window, .previous, .scroll, .ocr:
             await capture(captureRequest(for: command, on: screen), file: command.file)
@@ -29,7 +37,7 @@ enum LinkCommands {
         case .pauseRecording:
             await ShortcutService.shared.performGlobal(.pauseRecording)
         case .pin:
-            if let file = command.file { PinnedScreenshotController.shared.pin(url: file, on: screen) }
+            if let file = command.file { await OpenedFile.pin(file, on: screen) }
         case .annotate, .open:
             if let file = command.file { await OpenedFile.open(file) }
         case .history:
@@ -77,8 +85,8 @@ enum LinkCommands {
     }
 
     private static func record(_ area: CGRect?, on screen: NSScreen?) async {
-        guard !ScreenRecordingManager.shared.isActive else {
-            refuse("A recording is already running.", on: screen)
+        guard !ScreenRecordingManager.shared.isActive, !CaptureCountdownPresenter.shared.isRunning else {
+            refuse("A recording is already running or about to start.", on: screen)
             return
         }
         guard let screen, let displayID = ActiveDisplayResolver.displayID(for: screen) else {
@@ -105,12 +113,15 @@ enum LinkCommands {
 
     // MARK: - Uploads
 
-    /// A web page could otherwise send the user's screen away, so the person sees the picture and decides.
-    static func allowsUpload(of url: URL) -> Bool {
-        // Without cloud sharing nothing leaves this Mac, and the preview card explains what is missing.
-        guard CloudUploader.shared.canShare else { return true }
-        NSApp.activate(ignoringOtherApps: true)
-        return uploadQuestion(for: url).runModal() == .alertSecondButtonReturn
+    /// A web page could otherwise send the user's screen away, so the person sees the picture and decides. Without that
+    /// answer no upload starts, because the Retry button of a failed one asks nothing.
+    static func allowsUpload(of url: URL, on screen: NSScreen? = nil) -> Bool {
+        let problem = R2CredentialStore.shared.snapshot().shareBlocker
+            ?? (ScreenshotImageLoader.imageSize(at: url) == nil ? "BetterShot can’t show you the picture that the link wants to upload." : nil)
+        guard let problem else { return UploadQuestion.ask(uploadQuestion(for: url)) == .alertSecondButtonReturn }
+        ToastWindow.shared.show(isError: true, title: "Nothing was uploaded", message: problem, systemIcon: "icloud.slash",
+            duration: 5, on: screen)
+        return false
     }
 
     static func uploadQuestion(for url: URL) -> NSAlert {

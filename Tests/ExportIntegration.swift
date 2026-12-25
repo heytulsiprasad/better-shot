@@ -9,10 +9,20 @@ import UniformTypeIdentifiers
 
 @main
 struct ExportIntegration {
+    /// Every alert asks macOS for the program's icon, and an "Open in" menu asks for the icons of apps. On GitHub's Macs the
+    /// icon service never answers, and the program would wait forever. No check looks at such an icon.
+    @MainActor private static func answerIconRequests() {
+        let icon = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { _ in true }
+        let answer: @convention(block) (NSWorkspace, AnyObject) -> NSImage = { _, _ in icon }
+        for name in ["iconForFile:", "iconForFiles:", "iconForContentType:"] {
+            guard let method = class_getInstanceMethod(NSWorkspace.self, NSSelectorFromString(name)) else { continue }
+            method_setImplementation(method, imp_implementationWithBlock(answer))
+        }
+    }
+
     @MainActor static func main() {
         let app = NSApplication.shared
-        // This program has no icon of its own. macOS makes one on request, and on a CI machine that request can wait forever.
-        app.applicationIconImage = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { _ in true }
+        answerIconRequests()
         Task { @MainActor in
             do {
                 try await runChecks()
@@ -1472,7 +1482,7 @@ private func checkEarlierLibrarySurvives(source: URL, directory: URL) async thro
     let fm = FileManager.default
     let library = directory.appendingPathComponent("earlier-library")
     let exports = directory.appendingPathComponent("earlier-exports")
-    for folder in [library, exports, CaptureOrchestrator.baseStorageDir] {
+    for folder in [library, exports, library.appendingPathComponent("bases")] {
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
     }
     let manifest = library.appendingPathComponent("history.json")
@@ -1482,7 +1492,7 @@ private func checkEarlierLibrarySurvives(source: URL, directory: URL) async thro
     for index in 0..<count {
         let export = exports.appendingPathComponent("BetterShot \(index).png")
         let original = library.appendingPathComponent("bettershot_\(index).png")
-        for url in [original, export, CaptureOrchestrator.baseImageURL(for: export)] {
+        for url in [original, export, CaptureOrchestrator.baseImageURL(for: export, in: library)] {
             fm.createFile(atPath: url.path, contents: Data("x".utf8))
             files.append(url)
         }
@@ -1536,27 +1546,54 @@ private func checkEarlierLibrarySurvives(source: URL, directory: URL) async thro
     entries[3]["shareURL"] = "https://cdn.example.com/s/kept"
     try write(entries)
     let aging = HistoryStore(storageDirectory: library)
-    precondition(AppPreferences.historyMaximumAgeDays == 0 && aging.expired(after: AppPreferences.historyMaximumAgeDays).isEmpty,
-                 "Without a choice no capture is too old")
-    precondition(aging.expired(after: 1, edits: [], projects: []).isEmpty, "A file that changed today keeps its capture")
-    let start = Date()
-    _ = MediaGalleryItem.collect(history: aging, edits: [], projects: [])
-    let listed = Date()
-    let expired = aging.expired(after: 30, edits: [], projects: [], now: Date().addingTimeInterval(31 * 86_400))
-    let seconds = [listed.timeIntervalSince(start), Date().timeIntervalSince(listed)].map { String(format: "%.2f", $0) }
-    precondition(expired.count == count, "Every capture is old by then, got \(expired.count)")
+    let without = await aging.expired(after: AppPreferences.historyMaximumAgeDays)
+    precondition(AppPreferences.historyMaximumAgeDays == 0 && without.captures.isEmpty, "Without a choice no capture is too old")
+    let fresh = await aging.expired(after: 1, edits: [])
+    precondition(fresh.captures.isEmpty, "A file that changed today keeps its capture")
+
+    var times = [Date()]
+    precondition(MediaGalleryItem.collect(history: aging, edits: [], projects: []).count == count)
+    times.append(Date())
+    var longestStall: TimeInterval = 0
+    let heartbeat = Task { @MainActor in
+        var last = Date()
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(10))
+            longestStall = max(longestStall, Date().timeIntervalSince(last))
+            last = Date()
+        }
+    }
+    // Usually only a few captures became too old since the last look.
+    for file in files.suffix(5 * 3) {
+        try fm.setAttributes([.modificationDate: Date(timeIntervalSinceReferenceDate: 700_000_000)], ofItemAtPath: file.path)
+    }
+    times.append(Date())
+    let few = await aging.expired(after: 30, edits: [], now: Date(timeIntervalSinceReferenceDate: 800_000_000 - Double(count) + 5.5 + 30 * 86_400))
+    times.append(Date())
+    precondition(few.captures.count == 5 && few.captures.allSatisfy { $0.removals.count == 2 }, "got \(few.captures.map(\.removals))")
+    let expired = await aging.expired(after: 30, edits: [], now: Date().addingTimeInterval(31 * 86_400))
+    times.append(Date())
+    precondition(expired.captures.count == count, "Every capture is old by then, got \(expired.captures.count)")
+
     let bin = directory.appendingPathComponent("earlier-trash")
     try fm.createDirectory(at: bin, withIntermediateDirectories: true)
+    UserDefaults.standard.set(30, forKey: AppPreferences.historyMaximumAgeDaysKey)
+    defer { UserDefaults.standard.removeObject(forKey: AppPreferences.historyMaximumAgeDaysKey) }
     let failures = await aging.remove(expired) { try FileManager.default.moveItem(at: $0, to: bin.appendingPathComponent($0.lastPathComponent)) }
+    times.append(Date())
+    heartbeat.cancel()
     precondition(failures == 0)
     for file in files {
-        let isOriginal = file.deletingLastPathComponent().lastPathComponent == library.lastPathComponent
-        precondition(fm.fileExists(atPath: (isOriginal ? bin.appendingPathComponent(file.lastPathComponent) : file).path),
+        let isOurs = file.deletingLastPathComponent().lastPathComponent != exports.lastPathComponent
+        precondition(fm.fileExists(atPath: (isOurs ? bin.appendingPathComponent(file.lastPathComponent) : file).path),
                      "Originals go to the Trash, and everything outside the library stays: \(file.lastPathComponent)")
     }
     precondition(HistoryStore(storageDirectory: library).records.map(\.shareURL) == ["https://cdn.example.com/s/kept"],
                  "Only a capture with a cloud link keeps its entry")
-    print("PASS an age limit moves \(count) originals to the Trash and nothing else; found them in \(seconds[1])s, of which the gallery's list takes \(seconds[0])s")
+    let seconds = zip(times.dropFirst(), times).map { String(format: "%.2f s", $0.timeIntervalSince($1)) }
+    print("PASS an age limit moves the originals and base images of \(count) captures to the Trash and nothing else")
+    print("MEASURE \(count) captures: gallery list \(seconds[0]), 5 old ones found in \(seconds[2]), all old found in \(seconds[3]), moved in \(seconds[4]), longest stall of the main actor \(String(format: "%.2f s", longestStall))")
+    precondition(longestStall < 1, "The search must not hold the main actor, stalled \(longestStall)s")
 }
 
 @MainActor

@@ -109,17 +109,15 @@ final class ScreenshotHistoryStore {
 
     /// The root of everything BetterShot stores. A build with its own bundle id, such as a
     /// development copy, gets its own folder, so it can never touch the installed app's library.
-    nonisolated static var applicationSupportDirectory: URL {
+    nonisolated static let applicationSupportDirectory: URL = {
         if ProcessInfo.processInfo.environment["BETTERSHOT_TESTING"] == "1" { return testingDirectory }
         let baseURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         let bundleID = Bundle.main.bundleIdentifier ?? "com.bettershot.app"
         return baseURL.appendingPathComponent(bundleID == "com.bettershot.app" ? "BetterShot" : "BetterShot-\(bundleID)", isDirectory: true)
-    }
+    }()
 
-    static var historyDirectory: URL {
-        applicationSupportDirectory.appendingPathComponent("History", isDirectory: true)
-    }
+    nonisolated static let historyDirectory = applicationSupportDirectory.appendingPathComponent("History", isDirectory: true)
 
     private static var metadataURL: URL {
         applicationSupportDirectory.appendingPathComponent("editorHistory.json")
@@ -131,18 +129,18 @@ final class ScreenshotHistoryStore {
 
     /// Location of the editable annotation sidecar document for a display image,
     /// e.g. `BetterShot_2026.png` -> `BetterShot_2026.png.bettershot`.
-    static func editDocumentURL(for displayURL: URL) -> URL {
+    nonisolated static func editDocumentURL(for displayURL: URL) -> URL {
         displayURL.appendingPathExtension("bettershot")
     }
 
     /// Location of the untouched base image for a display image,
     /// e.g. `BetterShot_2026.png` -> `BetterShot_2026.base.png`.
-    static func baseImageURL(for displayURL: URL) -> URL {
+    nonisolated static func baseImageURL(for displayURL: URL) -> URL {
         let ext = displayURL.pathExtension
         let stem = displayURL.deletingPathExtension().lastPathComponent
         let directory = displayURL.deletingLastPathComponent()
         let fileName = ext.isEmpty ? "\(stem).base" : "\(stem).base.\(ext)"
-        return directory.appendingPathComponent(fileName)
+        return directory.appendingPathComponent(fileName, isDirectory: false)
     }
 
     /// Loads the editable annotation document for a screenshot, if one exists.
@@ -476,6 +474,14 @@ final class ScreenshotHistoryStore {
         return true
     }
 
+    /// The link that a capture already has. `url` is its file, the picture it was made from, or its recording package.
+    func cloudURL(for url: URL) -> String? {
+        let path = url.standardizedFileURL.path
+        return items.first {
+            $0.cloudURL != nil && [$0.url.standardizedFileURL.path, $0.sourceCapturePath, $0.recordingSessionPath].contains(path)
+        }?.cloudURL
+    }
+
     func setCloudURL(for fileURL: URL, cloudURL: String) async {
         var standardized = fileURL.standardizedFileURL
         if !items.contains(where: { $0.url.standardizedFileURL == standardized }) {
@@ -612,7 +618,11 @@ final class ScreenshotHistoryStore {
             extension: pathExtension,
             kind: isVideo ? .recording : .screenshot
         )
-        return ScreenshotFileNaming.uniqueURL(for: fileName, in: Self.historyDirectory, separator: "-")
+        // An entry that stays for its cloud link still owns its name when its file is gone.
+        let names = Set(items.map { $0.fileName.lowercased() })
+        return ScreenshotFileNaming.uniqueURL(for: fileName, in: Self.historyDirectory, separator: "-") { url in
+            names.contains(url.lastPathComponent.lowercased()) || FileManager.default.fileExists(atPath: url.path)
+        }
     }
 
     private func videoMetadata(at url: URL) async -> (width: Int, height: Int, duration: Double?) {

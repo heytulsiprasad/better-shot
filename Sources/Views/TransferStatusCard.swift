@@ -221,7 +221,8 @@ struct TransferStatusCard: View {
 
                 quietButton("Open") {
                     NSWorkspace.shared.open(url)
-                    onDismiss()
+                    // The card is the only place that still has the password.
+                    if password == nil { onDismiss() }
                 }
 
                 prominentButton(

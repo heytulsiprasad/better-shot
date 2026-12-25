@@ -57,6 +57,43 @@ struct CloudUploadOptions: Sendable {
     }
 }
 
+/// The questions that come before an upload.
+enum UploadQuestion {
+    /// Shows a question. A check answers it without anybody at the Mac.
+    static var ask: (NSAlert) -> NSApplication.ModalResponse = {
+        NSApp.activate(ignoringOtherApps: true)
+        return $0.runModal()
+    }
+
+    /// Media Gallery keeps one link for each capture. A new one with a password or an end date would take the place of an
+    /// earlier one that goes on working without them, and with its address the way to remove it. So the person decides
+    /// first: true when the new link may take the place of `link`. Throws when nothing may be uploaded.
+    static func mayReplace(_ link: String?, with options: CloudUploadOptions) async throws -> Bool {
+        try Task.checkCancellation()
+        guard options.delivery != .viewer, let link = MediaGalleryItem.cloudLink(link),
+              R2SigV4.end(of: link).map({ $0 > .now }) ?? true else { return true }
+        switch ask(aboutEarlierLink(options)) {
+        case .alertSecondButtonReturn: return false
+        case .alertThirdButtonReturn: try await MediaGalleryItem.deleteShare(behind: link)
+        default: throw CancellationError()
+        }
+        return true
+    }
+
+    static func aboutEarlierLink(_ options: CloudUploadOptions) -> NSAlert {
+        let limits = [options.password == nil ? nil : "password", options.lifetime == .unlimited ? nil : "end date"]
+        let alert = NSAlert()
+        alert.messageText = "Remove the earlier link?"
+        alert.informativeText = "You shared this capture before, and that link still opens it without the new "
+            + "\(limits.compactMap { $0 }.joined(separator: " or ")). Media Gallery lists one link for each capture. "
+            + "If you keep the earlier one, the new link is only on the clipboard."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Keep It")
+        alert.addButton(withTitle: "Remove Earlier Link").hasDestructiveAction = true
+        return alert
+    }
+}
+
 /// Small popover form shown from an upload/share button: a title field
 /// prefilled with a suggested default, when the link ends, and a password.
 struct CloudUploadOptionsPopover: View {

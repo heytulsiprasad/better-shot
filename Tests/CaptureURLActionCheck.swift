@@ -61,11 +61,15 @@ struct CaptureURLActionCheck {
         precondition(fullscreen.actions == [.annotate, .upload, .pin])
         precondition(command("bettershot://ocr?linebreaks=false").keepsLineBreaks == false)
 
-        // An area belongs to the display that shows most of it, or to the named one, and never leaves it.
+        // An area lies on one display as a whole. A part of it would be something that the link did not ask for.
         let across = "bettershot://record?x=1400&y=300&width=200&height=100"
-        precondition(command(across).display == 1 && command(across).area == CGRect(x: 1440, y: 300, width: 160, height: 100))
-        precondition(command(across + "&display=1").area == CGRect(x: 1400, y: 300, width: 40, height: 100))
-        precondition(command("bettershot://record?x=-1280&y=-50&width=9999&height=100").area == CGRect(x: 0, y: 0, width: 1440, height: 50))
+        expectRefusal(across, "The area must lie on one display.")
+        expectRefusal(across + "&display=1", "The area must lie on display 1.")
+        for (index, frame) in displays.enumerated() {
+            let whole = "bettershot://record?x=\(frame.minX)&y=\(frame.minY)&width=\(frame.width)&height=\(frame.height)"
+            precondition(command(whole).display == index && command(whole).area == frame)
+            precondition(command(whole + "&display=\(index + 1)").area == frame)
+        }
         precondition(command("bettershot://record?display=3").display == 2)
 
         let area = "x=0&y=0&width=10&height=10"
@@ -91,12 +95,13 @@ struct CaptureURLActionCheck {
             "capture/region?x=0&y=0&width=10&height": "“height” must be a number",
             "capture/region?x=0&y=0&width=10&height=1-0": "“height” must be a number",
             "capture/region?x=0&y=0&width=٣&height=10": "“width” must be a number",
-            "capture/region?x=0&y=0&width=0&height=10": "greater than 0",
-            "capture/region?x=0&y=0&width=10&height=-10": "greater than 0",
-            "capture/region?x=0&y=0&width=0.5&height=10": "outside your displays",
+            "capture/region?x=0&y=0&width=0&height=10": "must be at least 1",
+            "capture/region?x=0&y=0&width=10&height=-10": "must be at least 1",
+            "capture/region?x=0&y=0&width=0.5&height=10": "must be at least 1",
             "capture/region?x=9999&y=0&width=10&height=10": "outside your displays",
             "capture/region?x=999999999999&y=0&width=10&height=10": "outside your displays",
-            "capture/region?\(area)&display=2": "The area is not on display 2",
+            "capture/region?x=0&y=0&width=1441&height=10": "The area must lie on one display",
+            "capture/region?\(area)&display=2": "The area must lie on display 2",
             "capture/region?display=0": "no display “0”",
             "capture/region?display=4": "no display “4”",
             "capture/region?display=1.5": "no display",
@@ -122,8 +127,10 @@ struct CaptureURLActionCheck {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("CaptureURLActionCheck-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("folder.png"), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
+        // The parser goes by names alone. `checkOpenedFiles` covers a file that is not what its name says.
+        let picture = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")!
         for name in ["my shot.png", "clip.mov", "run.sh", "secret.png"] {
-            try Data([1]).write(to: folder.appendingPathComponent(name))
+            try picture.write(to: folder.appendingPathComponent(name))
         }
         for (name, target) in ["link.png": "my shot.png", "script.png": "run.sh", "passwords.png": "/etc/passwd", "device.png": "/dev/null", "broken.png": "gone.png"] {
             try FileManager.default.createSymbolicLink(atPath: folder.appendingPathComponent(name).path, withDestinationPath: target)

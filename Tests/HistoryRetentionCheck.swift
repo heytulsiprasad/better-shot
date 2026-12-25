@@ -89,8 +89,8 @@ enum HistoryRetentionCheck {
         .init(lastChange: now.addingTimeInterval(-daysAgo * 86_400), files: files, isInUse: isInUse, hasCloudLink: hasCloudLink)
     }
 
-    static func removals(_ captures: HistoryAgeRule.Capture..., days: Int = 7, library: URL = storageDir) -> [[URL]?] {
-        HistoryAgeRule(days: days, library: library).removals(from: captures, now: now)
+    static func removals(_ captures: HistoryAgeRule.Capture..., days: Int = 7, library: URL = storageDir, saveFolder: URL? = saveDir) -> [[URL]?] {
+        HistoryAgeRule(days: days, library: library, saveFolder: saveFolder).removals(from: captures, now: now)
     }
 
     static func checkAge() {
@@ -130,6 +130,24 @@ enum HistoryRetentionCheck {
         precondition(removals(capture(daysAgo: 30, original, saved), library: alias) == [[original]], "a moved library still works")
         let aliased = alias.appendingPathComponent("shot.png")
         precondition(removals(capture(daysAgo: 30, aliased, saved)) == [[aliased]], "a path through the link is inside the library")
+
+        // Nothing stops the user from saving into the library, or into a folder around it.
+        let inside = storageDir.appendingPathComponent("My Shots")
+        let savedInside = makeFile(inside.appendingPathComponent("2026/shot.png"))
+        let edited = makeFile(storageDir.appendingPathComponent("History/shot.png"))
+        for folder in [saveDir, inside] {
+            precondition(removals(capture(daysAgo: 30, original, savedInside, edited), saveFolder: folder) == [[original, edited]],
+                         "a folder that BetterShot did not make in its library is somebody else's, now or from an earlier choice")
+        }
+        let history = edited.deletingLastPathComponent()
+        let shortcut = root.appendingPathComponent("Shots")
+        try FileManager.default.createSymbolicLink(at: shortcut, withDestinationURL: history)
+        for folder in [history, storageDir.appendingPathComponent("HISTORY"), shortcut] {
+            precondition(removals(capture(daysAgo: 30, original, edited), saveFolder: folder) == [[original]], "no file in the save folder goes")
+        }
+        precondition(removals(capture(daysAgo: 30, original, edited), saveFolder: storageDir) == [[]], "nothing goes when the library is the save folder")
+        precondition(removals(capture(daysAgo: 30, original, edited), saveFolder: root) == [[original, edited]], "a save folder around the library holds none of these files")
+        precondition(removals(capture(daysAgo: 30, original, edited), saveFolder: nil) == [[original, edited]])
     }
 
     static func checkSharedFiles() {
@@ -140,8 +158,8 @@ enum HistoryRetentionCheck {
                      "an original that a newer capture also uses stays")
         precondition(removals(capture(daysAgo: 30, old, base), capture(daysAgo: 60, new, base, isInUse: true)) == [[old], nil],
                      "an original of a capture in use stays")
-        precondition(removals(capture(daysAgo: 30, old, base), capture(daysAgo: 60, new, base)) == [[old, base], [new, base]],
-                     "an original goes when nobody needs it")
+        precondition(removals(capture(daysAgo: 30, old, base), capture(daysAgo: 60, new, base)) == [[old], [new, base]],
+                     "an original goes when nobody needs it, once and with the last capture that has it")
         let spelledDifferently = storageDir.appendingPathComponent("Bases/Shot.Base.PNG")
         precondition(removals(capture(daysAgo: 30, old, base), capture(daysAgo: 1, spelledDifferently)) == [[old], nil],
                      "the file system reads both names as one file")

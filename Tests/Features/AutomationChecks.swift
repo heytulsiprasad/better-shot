@@ -21,10 +21,13 @@ func checkAutomation(image: CGImage, source: URL, directory: URL) async throws {
         ToastWindow.shared.dismiss(animated: false)
     }
     try await checkOpenedFiles(image: image, source: source, folder: folder)
+    try await checkPictureFromElsewhere(source: source, folder: folder)
     try checkLinkRequests(source: source)
-    try await checkServices(source: source, folder: folder)
     try await checkTextInFiles(folder: folder)
+    try await checkServices(source: source, folder: folder)
     try checkLinkToast()
+    try await checkUploads(image: image, source: source, folder: folder)
+    try await checkNamesStayTaken(source: source, folder: folder)
     try await checkAgeLimit(source: source, folder: folder)
     try await checkProtectedPage(source: source, folder: folder)
     try drawAutomationViews(source: source)
@@ -37,8 +40,8 @@ private func visibleToast() -> NSWindow? {
 
 /// Waits for work that the app starts in a task of its own.
 @MainActor
-private func waitUntil(_ condition: () -> Bool) async throws {
-    for _ in 0..<250 where !condition() { try await Task.sleep(for: .milliseconds(20)) }
+private func waitUntil(seconds: Int = 5, _ condition: () -> Bool) async throws {
+    for _ in 0..<(seconds * 50) where !condition() { try await Task.sleep(for: .milliseconds(20)) }
 }
 
 /// The content of a window as an image, for toasts and alerts, which are more than one SwiftUI view. The picture of
@@ -63,6 +66,11 @@ private func snapshotWindow(_ window: NSWindow, _ name: String, on background: N
 }
 
 // MARK: - Files and links
+
+/// A display that somebody still holds after it was unplugged.
+private final class GoneScreen: NSScreen {
+    override var deviceDescription: [NSDeviceDescriptionKey: Any] { [NSDeviceDescriptionKey("NSScreenNumber"): NSNumber(value: 4_000_000_000 as UInt32)] }
+}
 
 /// Finder, other apps, and links hand over files. Each opens in its editor and stays as it is.
 @MainActor
@@ -90,6 +98,48 @@ private func checkOpenedFiles(image: CGImage, source: URL, folder: URL) async th
     await OpenedFile.open(movies[0])
     precondition(movies == [movies[0], movies[0]], "A movie from the library opens without another copy")
 
+    // A recording in a backup is somebody else's file, although it looks like one of the library.
+    let fm = FileManager.default
+    let backup = RecordingSession(directoryURL: folder.appendingPathComponent("Backup.bettershotrec", isDirectory: true))
+    try fm.createDirectory(at: backup.directoryURL, withIntermediateDirectories: true)
+    try fm.copyItem(at: movie, to: backup.screenURL)
+    try backup.writeCaptureManifest(CaptureManifest())
+    let parts = try fm.contentsOfDirectory(atPath: backup.directoryURL.path).sorted()
+    await OpenedFile.open(backup.screenURL)
+    precondition(movies.count == 3 && !movies[2].path.hasPrefix(folder.path) && library.items.contains { $0.url == movies[2] },
+                 "A movie in a recording from elsewhere opens as a copy, got \(movies)")
+    let sameParts = try fm.contentsOfDirectory(atPath: backup.directoryURL.path).sorted() == parts
+    precondition(sameParts && fm.contentsEqual(atPath: backup.screenURL.path, andPath: movie.path), "The recording itself stays as it is")
+
+    // Without a copy there is nothing to open, and the original is not a substitute.
+    let stores = [ScreenshotHistoryStore.historyDirectory, RecordingSessionStore.recordingsDirectory]
+    for store in stores {
+        try fm.createDirectory(at: store, withIntermediateDirectories: true)
+        try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: store.path)
+    }
+    ToastWindow.shared.dismiss(animated: false)
+    await OpenedFile.open(movie)
+    for store in stores { try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: store.path) }
+    precondition(movies.count == 3 && visibleToast() != nil, "A movie that could not be copied stays closed, got \(movies)")
+
+    // A name proves nothing.
+    let pins = PinnedScreenshotController.shared
+    pins.unpinAll()
+    for name in ["Fake.png", "Fake.mov"] {
+        let fake = folder.appendingPathComponent(name)
+        try Data("Not a picture".utf8).write(to: fake)
+        for isPin in [false, true] {
+            ToastWindow.shared.dismiss(animated: false)
+            if isPin { await OpenedFile.pin(fake, on: nil) } else { await OpenedFile.open(fake) }
+            precondition(pictures.count == 1 && movies.count == 3 && pins.pinnedURLs.isEmpty && visibleToast() != nil,
+                         "\(name) must be refused with a reason")
+        }
+    }
+    for file in [source, movie] { await OpenedFile.pin(file, on: nil) }
+    try await waitUntil { pins.pinnedURLs.count == 2 }
+    precondition(Set(pins.pinnedURLs) == [source, movie], "Real files become pins, got \(pins.pinnedURLs)")
+    pins.unpinAll()
+
     // Any web page can open a link, so a link with parameters does nothing until the user allows it.
     let path = source.path.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
     let link = URL(string: "bettershot://annotate?filepath=\(path)")!
@@ -106,11 +156,70 @@ private func checkOpenedFiles(image: CGImage, source: URL, folder: URL) async th
     for refused in ["annotate?filepath=/etc/hosts", "annotate?filepath=\(path)&filepath=\(path)", "open?filepath=/", "erase", "record/stop?now=1"] {
         ToastWindow.shared.dismiss(animated: false)
         await BetterShotDelegate.open([URL(string: "bettershot://\(refused)")!], on: nil)
-        precondition(pictures.count == 2 && movies.count == 2 && visibleToast() != nil, "\(refused) must be refused with a reason")
+        precondition(pictures.count == 2 && movies.count == 3 && visibleToast() != nil, "\(refused) must be refused with a reason")
     }
+
+    // The last area can lie on a display that is no longer there. Nothing else may be captured in its place.
+    let (last, lastCapture) = (AppPreferences.lastRegionRect, CaptureOrchestrator.shared.lastCaptureURL)
+    defer { AppPreferences.lastRegionRect = last }
+    AppPreferences.lastRegionRect = CGRect(x: 90_000, y: 0, width: 50, height: 50)
+    for link in ["capture/previous", "capture/previous?display=1"] {
+        ToastWindow.shared.dismiss(animated: false)
+        await LinkCommands.run(URL(string: "bettershot://\(link)")!, on: nil)
+        precondition(visibleToast() != nil && CaptureOrchestrator.shared.lastCaptureURL == lastCapture, "\(link) must be refused with a reason")
+    }
+    precondition(ActiveDisplayResolver.isConnected(NSScreen.screens[0]) && !ActiveDisplayResolver.isConnected(GoneScreen()))
     let unchanged = try [source, movie].map { try Data(contentsOf: $0) } == originals
     precondition(unchanged, "Opening a file never changes it")
-    print("PASS opened pictures and movies, copies in the library, and links before and after permission")
+    print("PASS opened pictures and movies, copies in the library, files that are none, and links before and after permission")
+}
+
+/// Someone opens a picture of their own, edits it, saves, and deletes the entry in Media Gallery. Only what BetterShot
+/// made goes, and the folder of the picture is as it was.
+@MainActor
+private func checkPictureFromElsewhere(source: URL, folder: URL) async throws {
+    let fm = FileManager.default
+    let (elsewhere, saves, bin) = (folder.appendingPathComponent("elsewhere"), folder.appendingPathComponent("saves"), folder.appendingPathComponent("removed"))
+    for directory in [elsewhere, saves, bin] { try fm.createDirectory(at: directory, withIntermediateDirectories: true) }
+    let saveDirectory = AppPreferences.saveDirectory
+    AppPreferences.saveDirectory = saves.path
+    defer { AppPreferences.saveDirectory = saveDirectory }
+
+    let original = elsewhere.appendingPathComponent("Holiday.png")
+    try fm.copyItem(at: source, to: original)
+    var opened: [URL] = []
+    PreviewPanelPresenter.shared.onAnnotate = { opened.append($0) }
+    await OpenedFile.open(original)
+    precondition(opened == [original])
+
+    let edits = ScreenshotHistoryStore.shared
+    let editor = AnnotationEditorModel()
+    defer { editor.releaseEditorResources() }
+    editor.load(url: edits.annotationEditorURL(for: original))
+    // Names that an edit of this picture could have, but these are files of the same person.
+    for name in ["Holiday.base.png", "Holiday.png.bettershot", "Holiday.preview.png"] {
+        try fm.copyItem(at: source, to: elsewhere.appendingPathComponent(name))
+    }
+    let names = try fm.contentsOfDirectory(atPath: elsewhere.path).sorted()
+
+    editor.transformImage(.rotateRight)
+    let rendered = folder.appendingPathComponent("Holiday rendered.png")
+    try AnnotationRenderer.render(sourceURL: editor.baseImageURL!, shapes: editor.shapes,
+        backgroundSettings: editor.backgroundSettings, destinationURL: rendered, contentType: .png)
+    let edited = edits.commitAnnotations(displayURL: original, baseURL: editor.baseImageURL!, renderedURL: rendered,
+        document: AnnotationDocument(shapes: editor.shapes, bindings: editor.bindings, background: editor.backgroundSettings))
+    let saved = try ScreenshotFileActions.saveCapture(from: edited, for: original)
+    precondition(saved.deletingLastPathComponent().lastPathComponent == "saves" && !fm.contentsEqual(atPath: edited.path, andPath: original.path))
+
+    let entry = edits.items.first { $0.url == edited }!
+    let item = MediaGalleryItem.collect(history: .shared, edits: edits.items, projects: []).first { $0.historyID == entry.id }!
+    try item.deleteLocal { try fm.moveItem(at: $0, to: bin.appendingPathComponent($0.lastPathComponent)) }
+    precondition(!edits.items.contains { $0.id == entry.id } && !fm.fileExists(atPath: edited.path), "The entry and its files go")
+    let left = try fm.contentsOfDirectory(atPath: elsewhere.path).sorted()
+    precondition(left == names && names.count == 4 && names.allSatisfy { fm.contentsEqual(atPath: elsewhere.appendingPathComponent($0).path, andPath: source.path) },
+                 "Nothing beside the opened picture may change, got \(left)")
+    precondition(fm.fileExists(atPath: saved.path), "A saved file stays")
+    print("PASS a picture from elsewhere opened, edited, saved, and its entry deleted, with its folder unchanged")
 }
 
 /// Every part of a link arrives in the request for the one capture path, and an upload always asks.
@@ -194,6 +303,15 @@ private func checkServices(source: URL, folder: URL) async throws {
     try await waitUntil { !pins().isEmpty }
     precondition(problem.length == 0 && pins().count == 1, "A copied picture becomes a pin")
     PinnedScreenshotController.shared.unpinAll()
+
+    func pictures() -> Set<String> {
+        Set(((try? FileManager.default.contentsOfDirectory(atPath: NSTemporaryDirectory())) ?? []).filter { $0.hasSuffix(".png") })
+    }
+    let before = pictures()
+    provider.recognizeText(pasteboard, userData: "", error: &problem)
+    precondition(problem.length == 0 && pictures().count == before.count + 1, "A copied picture becomes a file for recognition")
+    try await waitUntil(seconds: 60) { pictures() == before }
+    precondition(pictures() == before, "Nobody needs that file afterwards")
 
     pasteboard.clearContents()
     pasteboard.setString("Only text", forType: .string)
@@ -296,6 +414,59 @@ private func checkLinkToast() throws {
 
 // MARK: - History
 
+/// An entry that stays for its cloud link still owns its name, although its files are gone. A new capture gets
+/// another one, and the limit by count never takes a file that a remaining entry names.
+@MainActor
+private func checkNamesStayTaken(source: URL, folder: URL) async throws {
+    let fm = FileManager.default
+    let library = folder.appendingPathComponent("names")
+    let manifest = library.appendingPathComponent("history.json")
+    defer { UserDefaults.standard.removeObject(forKey: "bs_historyRetentionLimit") }
+    var history = HistoryStore(storageDirectory: library)
+    func files(of record: CaptureRecord) -> [URL] {
+        let raw = history.urlForRecord(record)
+        return [raw, raw.deletingPathExtension().appendingPathExtension("preview.png")]
+    }
+    func addReport() throws -> CaptureRecord {
+        let record = history.importCapture(from: source, named: "Report.png", deleteSource: false) {
+            $0.deletingPathExtension().appendingPathExtension("preview.png")
+        }!
+        try fm.copyItem(at: source, to: files(of: record)[1])
+        history.setBeautifiedPath(files(of: record)[1].path, for: record.id)
+        return history.records.first { $0.id == record.id }!
+    }
+    func exist(_ record: CaptureRecord) -> [Bool] { files(of: record).map { fm.fileExists(atPath: $0.path) } }
+
+    var shared = try addReport()
+    for file in files(of: shared) { try fm.removeItem(at: file) }
+    shared.shareURL = "https://cdn.example.com/s/kept"
+    try JSONEncoder().encode([shared]).write(to: manifest)
+    history = HistoryStore(storageDirectory: library)
+    precondition(history.records.map(\.id) == [shared.id])
+
+    AppPreferences.historyRetentionLimit = 1
+    let next = try addReport()
+    precondition(files(of: next) != files(of: shared) && next.displayName == "Report.png", "got \(next.filename)")
+    precondition(history.records.map(\.id) == [next.id] && exist(next) == [true, true], "The new capture keeps both files")
+
+    // Two entries of an earlier build with one file: the older entry goes, the file stays.
+    let twin = CaptureRecord(filename: next.filename, pixelWidth: 1, pixelHeight: 1, beautifiedPath: next.beautifiedPath)
+    try JSONEncoder().encode([next, twin]).write(to: manifest)
+    history = HistoryStore(storageDirectory: library)
+    precondition(history.records.map(\.id) == [next.id] && exist(next) == [true, true], "A file with an entry stays")
+    let last = try addReport()
+    precondition(exist(next) == [false, false] && exist(last) == [true, true], "Without an entry the files go as before")
+
+    let edits = ScreenshotHistoryStore.shared
+    let gone = edits.importScreenshot(from: source, named: "Shared.png")
+    await edits.setCloudURL(for: gone, cloudURL: "https://cdn.example.com/s/kept")
+    try fm.removeItem(at: gone)
+    let other = edits.importScreenshot(from: source, named: "Shared.png")
+    precondition(other != gone, "The name of a shared edit stays taken too")
+    for url in [gone, other] { edits.delete(url: url) }
+    print("PASS names of shared captures without files, and the count limit with files that others name")
+}
+
 /// The limit by age in a library of its own. Everything that is saved, shared, in use, or not finished stays.
 @MainActor
 private func checkAgeLimit(source: URL, folder: URL) async throws {
@@ -303,27 +474,39 @@ private func checkAgeLimit(source: URL, folder: URL) async throws {
     let library = folder.appendingPathComponent("library")
     let bin = folder.appendingPathComponent("bin")
     let export = folder.appendingPathComponent("Saved.png")
-    try fm.createDirectory(at: bin, withIntermediateDirectories: true)
-    try fm.copyItem(at: source, to: export)
+    let base = CaptureOrchestrator.baseImageURL(for: export, in: library)
+    for directory in [bin, base.deletingLastPathComponent()] { try fm.createDirectory(at: directory, withIntermediateDirectories: true) }
+    for copy in [export, base] { try fm.copyItem(at: source, to: copy) }
+
+    let ageKey = AppPreferences.historyMaximumAgeDaysKey
+    defer { UserDefaults.standard.removeObject(forKey: ageKey) }
+    func unwanted() -> HistoryStore { preconditionFailure("With Never the limit must not touch the library") }
+    UserDefaults.standard.removeObject(forKey: ageKey)
+    await HistoryStore.applyAgeLimit(to: unwanted())
+    UserDefaults.standard.set(30, forKey: ageKey)
 
     var history = HistoryStore(storageDirectory: library)
-    let captures = (0..<4).map { _ in history.importCapture(from: source, deleteSource: false)! }
-    let (exported, shared, shown, plain) = (captures[0], captures[1], captures[2], captures[3])
+    let captures = (0..<6).map { _ in history.importCapture(from: source, deleteSource: false)! }
+    let (exported, shared, shown, pinned, touched, plain) = (captures[0], captures[1], captures[2], captures[3], captures[4], captures[5])
     history.setBeautifiedPath(export.path, for: exported.id)
     func addRecording(_ name: String, hasManifest: Bool = true) throws -> RecordingSession {
         let session = RecordingSession(directoryURL: library.appendingPathComponent("Recordings/\(name).bettershotrec", isDirectory: true))
         try fm.createDirectory(at: session.directoryURL, withIntermediateDirectories: true)
         try Data("movie".utf8).write(to: session.screenURL)
         if hasManifest { try session.writeCaptureManifest(CaptureManifest()) }
-        history.referenceCapture(at: session.screenURL, kind: .recording)
         return session
     }
     let finished = try addRecording("Finished")
     let edited = try addRecording("Edited")
     try edited.writeDraftDocument(RecordingEditDocument(style: RecordingStudioStyle(), zoomEnabled: true, zoomCues: []))
+    let damagedDraft = try addRecording("Damaged draft")
     let damagedEdit = try addRecording("Damaged edit")
-    try Data("{".utf8).write(to: damagedEdit.draftDocumentURL)
+    for document in [damagedDraft.draftDocumentURL, damagedEdit.editDocumentURL] { try Data("{".utf8).write(to: document) }
     let unread = try addRecording("Unread", hasManifest: false)
+    let recordings = [finished, edited, damagedDraft, damagedEdit, unread]
+    for recording in recordings { history.referenceCapture(at: recording.screenURL, kind: .recording) }
+    // The gallery shows this one too, although no list has it.
+    let unlisted = try addRecording("Unlisted")
 
     // Older builds kept the link with the capture. Nothing sets it now, so it goes into the file.
     let manifest = library.appendingPathComponent("history.json")
@@ -331,25 +514,39 @@ private func checkAgeLimit(source: URL, folder: URL) async throws {
     records[records.firstIndex { $0.id == shared.id }!].shareURL = "https://cdn.example.com/s/kept"
     try JSONEncoder().encode(records).write(to: manifest)
     history = HistoryStore(storageDirectory: library)
-    let all = history.records.map(\.id)
-    precondition(all.count == 8)
+    let all = Set(history.records.map(\.id))
+    precondition(all.count == captures.count + recordings.count)
     PreviewOverlay.shared.show(url: history.urlForRecord(shown), automaticallyDismiss: false)
-    defer { PreviewOverlay.shared.dismiss() }
+    PinnedScreenshotController.shared.pin(url: history.urlForRecord(pinned))
+    defer {
+        PreviewOverlay.shared.dismiss()
+        PinnedScreenshotController.shared.unpinAll()
+    }
+    precondition(PinnedScreenshotController.shared.pinnedURLs == [history.urlForRecord(pinned)])
 
     let later = Date().addingTimeInterval(40 * 86_400)
-    func expired(_ days: Int, now: Date) -> [HistoryStore.ExpiredCapture] {
-        history.expired(after: days, edits: [], projects: [], now: now)
+    func expired(_ days: Int, now: Date) async -> HistoryStore.Expired { await history.expired(after: days, edits: [], now: now) }
+    for (days, now) in [(0, later), (30, Date()), (90, later)] {
+        let none = await expired(days, now: now)
+        precondition(none.captures.isEmpty, "Never means never, and a capture stays until it has the age")
     }
-    precondition(expired(0, now: later).isEmpty && expired(30, now: Date()).isEmpty && expired(90, now: later).isEmpty,
-                 "Never means never, and a capture stays until it has the age")
-    let old = expired(30, now: later)
-    let oldNames = old.flatMap { $0.files.map(\.lastPathComponent) }
-    let gone = [exported, shared, plain].map(history.urlForRecord) + [finished.directoryURL]
-    precondition(old.count == 4 && oldNames.sorted() == gone.map(\.lastPathComponent).sorted(), "got \(oldNames)")
+    let old = await expired(30, now: later)
+    let originals = [exported, shared, touched, plain].map(history.urlForRecord)
+    let gone = originals + [base, finished.directoryURL, unlisted.directoryURL]
+    let removals = old.captures.flatMap(\.removals).map(\.lastPathComponent)
+    precondition(old.captures.count == 6 && removals.sorted() == gone.map(\.lastPathComponent).sorted(), "got \(removals)")
 
-    let failures = await history.remove(old) { _ in throw CocoaError(.fileWriteNoPermission) }
-    precondition(failures == 4 && history.records.map(\.id) == all, "A capture that cannot move keeps its entry")
+    // The original goes last, so a failure on the way leaves an entry that the next try still knows.
+    let failures = await history.remove(old) { file in
+        guard file.lastPathComponent == base.lastPathComponent else { throw CocoaError(.fileWriteNoPermission) }
+        try FileManager.default.moveItem(at: file, to: bin.appendingPathComponent(file.lastPathComponent))
+    }
+    precondition(failures == 6 && Set(history.records.map(\.id)) == all, "A capture that cannot move keeps its entry")
+    history = HistoryStore(storageDirectory: library)
+    precondition(Set(history.records.map(\.id)) == all && !fm.fileExists(atPath: base.path), "The entry is still there after a restart")
 
+    // The list can be some minutes old when its turn comes.
+    try fm.setAttributes([.modificationDate: later], ofItemAtPath: history.urlForRecord(touched).path)
     let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     let editor = EditorCloseGuard()
@@ -358,23 +555,36 @@ private func checkAgeLimit(source: URL, folder: URL) async throws {
     await history.remove(old) { _ in preconditionFailure("Nothing may move while an editor is open") }
     editor.detach()
     window.close()
+    UserDefaults.standard.set(90, forKey: ageKey)
+    await history.remove(old) { _ in preconditionFailure("Nothing may move for a limit that Settings no longer has") }
+    UserDefaults.standard.set(30, forKey: ageKey)
 
-    let left = await history.remove(old) { try FileManager.default.moveItem(at: $0, to: bin.appendingPathComponent($0.lastPathComponent)) }
-    let kept = [shown.id, shared.id] + history.records.filter { $0.kind == .recording }.map(\.id)
-    precondition(left == 0 && kept.count == 5 && Set(history.records.map(\.id)) == Set(kept), "got \(history.records.map(\.displayName))")
-    precondition(gone.allSatisfy { !fm.fileExists(atPath: $0.path) && fm.fileExists(atPath: bin.appendingPathComponent($0.lastPathComponent).path) },
+    let toBin: @Sendable (URL) throws -> Void = { try FileManager.default.moveItem(at: $0, to: bin.appendingPathComponent($0.lastPathComponent)) }
+    let stopped = await history.remove(old) { file in
+        try toBin(file)
+        UserDefaults.standard.set(0, forKey: ageKey)
+    }
+    precondition(stopped == 0 && history.records.count == all.count - 1, "Never stops a round that is on its way, got \(history.records.count)")
+    UserDefaults.standard.set(30, forKey: ageKey)
+
+    let left = await history.remove(old, trash: toBin)
+    let kept = Set([shown.id, pinned.id, shared.id, touched.id] + history.records.filter { $0.kind == .recording }.map(\.id))
+    precondition(left == 0 && kept.count == 8 && Set(history.records.map(\.id)) == kept, "got \(history.records.map(\.displayName))")
+    let moved = gone.filter { $0 != history.urlForRecord(touched) }
+    precondition(moved.allSatisfy { !fm.fileExists(atPath: $0.path) && fm.fileExists(atPath: bin.appendingPathComponent($0.lastPathComponent).path) },
                  "Files go to the Trash as they are, a recording as one package")
-    let staying = [export, source, history.urlForRecord(shown)] + [edited, damagedEdit, unread].map(\.screenURL)
+    let staying = [export, source] + [shown, pinned, touched].map(history.urlForRecord) + [edited, damagedDraft, damagedEdit, unread].map(\.screenURL)
     precondition(staying.allSatisfy { fm.fileExists(atPath: $0.path) },
-                 "Saved files, shown captures, unsaved edits, and footage without details stay")
-    precondition(Set(HistoryStore(storageDirectory: library).records.map(\.id)) == Set(kept), "The list on disk says the same")
-    precondition(expired(30, now: later).isEmpty, "There is nothing left to remove, and the entry with the link stays")
+                 "Saved files, captures in use, files that changed, unsaved or damaged edits, and footage without details stay")
+    precondition(Set(HistoryStore(storageDirectory: library).records.map(\.id)) == kept, "The list on disk says the same")
+    let rest = await expired(30, now: later)
+    precondition(rest.captures.isEmpty, "There is nothing left to remove, and the entry with the link stays")
 
     for count in [0, 1, 12] {
         let question = HistoryAgeSettingRow.question(count: count)
         precondition(question.contains(count == 0 ? "No capture" : "\(count) capture"), question)
     }
-    print("PASS age limit: own files only, exports, shown captures, unsaved edits, cloud links, failures, and open editors")
+    print("PASS age limit: own files only, exports, captures in use, unsaved and damaged edits, cloud links, failures, open editors, and a changed choice")
 }
 
 // MARK: - Share links
@@ -431,6 +641,178 @@ private func checkProtectedPage(source: URL, folder: URL) async throws {
     print("PASS a share with a password opens in WebKit with the right password only")
 }
 
+/// Answers in place of the storage, so nothing leaves this Mac, and notes what was asked for.
+private final class StorageStub: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var calls: [String] = []
+    nonisolated(unsafe) static var refusesDeletion = false
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "acct.r2.cloudflarestorage.com" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        let method = request.httpMethod ?? ""
+        Self.calls.append("\(method) \(request.url!.path)")
+        // No share has a manifest here, as for a file that was uploaded alone.
+        let status = method == "GET" ? 404 : method == "DELETE" && Self.refusesDeletion ? 403 : 200
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!,
+                            cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data())
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+/// The two questions before an upload and what each answer does: a link that wants to upload, and a share with a
+/// password while an open link is still there. Cancel stops a share before its transfer begins.
+@MainActor
+private func checkUploads(image: CGImage, source: URL, folder: URL) async throws {
+    let fm = FileManager.default
+    let (store, uploader, overlay) = (R2CredentialStore.shared, R2Uploader.shared, PreviewOverlay.shared)
+    let (edits, history) = (ScreenshotHistoryStore.shared, HistoryStore.shared)
+    let account = (store.accountID, store.bucket, store.privateBucket, store.publicBaseURL, store.accessKeyID, store.secretAccessKey, store.enabled)
+    let (session, ask) = (uploader.session, UploadQuestion.ask)
+    let known = Set(edits.items.map(\.id) + history.records.map(\.id))
+    var questions = 0
+    var answer = NSApplication.ModalResponse.alertFirstButtonReturn
+    UploadQuestion.ask = { _ in
+        questions += 1
+        return answer
+    }
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [StorageStub.self]
+    uploader.session = URLSession(configuration: configuration)
+    URLProtocol.registerClass(StorageStub.self)
+    (store.accountID, store.bucket, store.privateBucket, store.publicBaseURL, store.accessKeyID, store.secretAccessKey, store.enabled)
+        = ("acct", "captures", "captures-private", "https://share.example.com", "EXAMPLE", "EXAMPLE", true)
+    defer {
+        URLProtocol.unregisterClass(StorageStub.self)
+        (uploader.session, UploadQuestion.ask) = (session, ask)
+        (store.accountID, store.bucket, store.privateBucket, store.publicBaseURL, store.accessKeyID, store.secretAccessKey, store.enabled) = account
+        overlay.dismiss()
+        for item in edits.items where !known.contains(item.id) { edits.delete(item) }
+        for record in history.records where !known.contains(record.id) { history.deleteRecord(record) }
+    }
+
+    // A LINK THAT WANTS TO UPLOAD
+
+    var opened: [URL] = []
+    PreviewPanelPresenter.shared.onAnnotate = { opened.append($0) }
+    func capture(_ actions: Set<AfterCaptureAction>) async throws -> URL? {
+        overlay.dismiss()
+        ToastWindow.shared.dismiss(animated: false)
+        (StorageStub.calls, questions, opened) = ([], 0, [])
+        let shot = folder.appendingPathComponent("\(UUID().uuidString).png")
+        try fm.copyItem(at: source, to: shot)
+        await CaptureOrchestrator.shared.processCapturedImage(shot, afterCapture: actions, confirmsUpload: true)
+        return overlay.items.first
+    }
+    func status(_ capture: URL?) -> TransferStatus? { capture.flatMap { overlay.transferStatus(for: $0) } }
+
+    store.enabled = false
+    answer = .alertSecondButtonReturn
+    let off = try await capture([.upload])
+    precondition(off != nil && questions == 0 && status(off) == nil && visibleToast() != nil && StorageStub.calls.isEmpty,
+                 "With sharing off a link starts nothing that Retry could upload without the question")
+    store.enabled = true
+    answer = .alertFirstButtonReturn
+    let refused = try await capture([.upload])
+    precondition(refused != nil && questions == 1 && status(refused) == nil && StorageStub.calls.isEmpty, "Cancel uploads nothing")
+    answer = .alertSecondButtonReturn
+    for actions: Set<AfterCaptureAction> in [[.upload], [.upload, .annotate]] {
+        let shot = try await capture(actions)
+        func link() -> URL? {
+            if case .linkReady(let url, _) = status(shot) { url } else { nil }
+        }
+        try await waitUntil(seconds: 30) { link() != nil }
+        let files = StorageStub.calls.map { $0.split(separator: "/").last ?? "" }
+        precondition(link() != nil && questions == 1 && files.count == 3 && files.suffix(2) == ["poster.jpg", "meta.json"]
+            && StorageStub.calls.allSatisfy { $0.hasPrefix("PUT /captures/s/") }, "got \(StorageStub.calls), \(String(describing: status(shot)))")
+        precondition(opened.count == actions.count - 1, "The editor opens, and the upload goes on")
+    }
+
+    // SHARING AGAIN WITH A PASSWORD
+
+    let package = RecordingSession(directoryURL: folder.appendingPathComponent("Shared.bettershotrec", isDirectory: true))
+    try fm.createDirectory(at: package.directoryURL, withIntermediateDirectories: true)
+    try await ExportIntegration.makeMovie(
+        at: package.screenURL, image: image.cropping(to: CGRect(x: 0, y: 0, width: 320, height: 180))!, duration: 1)
+    var manifest = CaptureManifest()
+    manifest.pointerSynthesized = true
+    try package.writeCaptureManifest(manifest)
+    try package.writePointerCapture(PointerCaptureFile(travel: [PointerTravelSample(time: 0, x: 0.5, y: 0.5)]))
+    await edits.importRecordingSession(package)
+    let editor = RecordingStudioModel(url: package.directoryURL)
+    await editor.load()
+    defer {
+        editor.teardown()
+        edits.deleteRecordingSession(package)
+    }
+    func share(_ options: CloudUploadOptions) async throws -> String? {
+        (StorageStub.calls, questions) = ([], 0)
+        editor.acknowledgeShareResult()
+        editor.shareToCloud(options: options)
+        precondition(editor.shareState.isBusy, "The recording must be ready to share")
+        try await waitUntil(seconds: 120) { !editor.shareState.isBusy }
+        if case .finished(let link) = editor.shareState { return link }
+        return nil
+    }
+    func listed() -> String? { edits.cloudURL(for: package.directoryURL) }
+
+    let first = try await share(CloudUploadOptions(title: "Clip"))
+    precondition(first != nil && listed() == first && questions == 0, "The first share asks nothing, got \(editor.shareState)")
+    let locked = CloudUploadOptions(title: "Clip", password: "abcd-efgh-jkmn-pqrs")
+    answer = .alertFirstButtonReturn
+    let canceled = try await share(locked)
+    precondition(canceled == nil && editor.shareState == .idle && questions == 1 && StorageStub.calls.isEmpty && listed() == first, "Cancel changes nothing")
+
+    answer = .alertSecondButtonReturn
+    let beside = try await share(locked)
+    precondition(beside?.hasSuffix("/capture.html") == true && StorageStub.calls.count == 1 && listed() == first,
+                 "An open link that stays is still in the gallery, got \(StorageStub.calls)")
+
+    answer = .alertThirdButtonReturn
+    StorageStub.refusesDeletion = true
+    let failed = try await share(locked)
+    precondition(failed == nil && editor.shareState != .idle && !StorageStub.calls.contains { $0.hasPrefix("PUT") } && listed() == first,
+                 "Nothing goes online while the open link cannot be removed, got \(StorageStub.calls)")
+    StorageStub.refusesDeletion = false
+    let instead = try await share(locked)
+    let slug = R2Uploader.slug(fromShareLink: first!)!
+    precondition(instead?.hasSuffix("/capture.html") == true && listed() == instead && StorageStub.calls.last?.hasPrefix("PUT") == true
+        && StorageStub.calls.contains("DELETE /captures/s/\(slug)/meta.json"), "The open link goes first, got \(StorageStub.calls)")
+
+    let past = Date().addingTimeInterval(-7_200)
+    let ended = R2SigV4.presignedURL(host: "acct.r2.cloudflarestorage.com", canonicalURI: "/captures-private/s/a/Clip.mp4",
+        accessKeyID: "EXAMPLE", secretAccessKey: "EXAMPLE", seconds: 3_600, date: past)!.absoluteString
+    questions = 0
+    let harmless: [(String?, CloudUploadOptions)] = [(nil, locked), (ended, locked), (first, CloudUploadOptions())]
+    for (link, options) in harmless {
+        let mayReplace = try await UploadQuestion.mayReplace(link, with: options)
+        precondition(mayReplace && questions == 0, "Only a link that still opens the capture needs an answer")
+    }
+
+    // Cancel while the file is made smaller or encrypted. A slow Mac can miss that moment, so it gets some tries.
+    func isPreparing() -> Bool {
+        (try? fm.contentsOfDirectory(atPath: NSTemporaryDirectory()))?.contains { $0.hasPrefix("BetterShotShare-") } == true
+    }
+    answer = .alertSecondButtonReturn
+    var wasInTime = false
+    for _ in 0..<5 where !wasInTime {
+        StorageStub.calls = []
+        editor.acknowledgeShareResult()
+        editor.shareToCloud(options: locked)
+        try await waitUntil(seconds: 60) { isPreparing() }
+        wasInTime = isPreparing() && uploader.uploadingItems.isEmpty && StorageStub.calls.isEmpty
+        editor.cancelShare()
+        try await waitUntil(seconds: 60) { !isPreparing() }
+        try await Task.sleep(for: .milliseconds(200))
+        precondition(editor.shareState == .idle && listed() == instead && (!wasInTime || StorageStub.calls.isEmpty),
+                     "Cancel must stop the whole share, got \(editor.shareState) and \(StorageStub.calls)")
+    }
+    precondition(wasInTime, "This Mac was too slow to cancel in time")
+    print("PASS the questions before an upload with every answer, a link while sharing is off, and Cancel before the transfer")
+}
+
 // MARK: - Snapshots
 
 @MainActor
@@ -483,10 +865,12 @@ private func drawAutomationViews(source: URL) throws {
             TransferStatusCard(status: .working(stage: TransferStage(label: "Recognizing page 2 of 3", icon: "doc.text.viewfinder"), progress: 0.33))
         }, "cards", width: 380, height: 560)
 
-        let question = LinkCommands.uploadQuestion(for: source)
-        question.window.appearance = NSApp.appearance
-        question.layout()
-        try snapshotWindow(question.window, "automation-upload-question-\(name)", on: .windowBackgroundColor)
+        let protected = CloudUploadOptions(lifetime: .week, password: "abcd-efgh-jkmn-pqrs")
+        for (question, title) in [(LinkCommands.uploadQuestion(for: source), "upload"), (UploadQuestion.aboutEarlierLink(protected), "earlier-link")] {
+            question.window.appearance = NSApp.appearance
+            question.layout()
+            try snapshotWindow(question.window, "automation-\(title)-question-\(name)", on: .windowBackgroundColor)
+        }
     }
     print("PASS automation, recognition, history age, and sharing views in both appearances")
 }

@@ -1,6 +1,8 @@
 import AppKit
 import CoreImage
 import ImageIO
+import Vision
+import VisionKit
 
 @main
 enum TextRecognitionCheck {
@@ -56,6 +58,13 @@ enum TextRecognitionCheck {
         let paragraphImage = try fixture(paragraphLines)
         let germanImage = try fixture(["Grüße aus München"])
 
+        // A Mac that has just started loads macOS's own services first, which took 38 s on a slow one. They get their
+        // first picture straight from here, so that the first scan below shows only what BetterShot adds.
+        let coldStart = Date()
+        _ = try? await ImageAnalyzer().analyze(imageAt: latinImage, orientation: .up, configuration: .init(.text))
+        try VNImageRequestHandler(url: latinImage).perform([VNDetectBarcodesRequest()])
+        let systemStart = Date().timeIntervalSince(coldStart)
+
         var longestMainActorStall: TimeInterval = 0
         let heartbeat = Task { @MainActor in
             var last = Date()
@@ -90,6 +99,9 @@ enum TextRecognitionCheck {
         let paragraph = try await ImageTextRecognizer.recognizeContent(at: paragraphImage, options: .init(joinsLines: true))
         assert(paragraph == paragraphLines.joined(separator: " "), "wrapped lines become one paragraph, got \(paragraph.debugDescription)")
 
+        let chosen = Array(ImageAnalyzer.supportedTextRecognitionLanguages.prefix(2))
+        assert(!chosen.isEmpty && ImageTextRecognizer.liveTextConfiguration(for: chosen)?.locales == chosen, "Live Text gets the languages \(chosen)")
+        assert(ImageTextRecognizer.liveTextConfiguration(for: chosen + ["tlh"]) == nil, "Live Text must not read a language it does not know")
         assert(ImageTextRecognizer.supportedLanguages.contains("de-DE"), "got \(ImageTextRecognizer.supportedLanguages)")
         let german = try await ImageTextRecognizer.recognizeContent(at: germanImage, options: .init(languages: ["de-DE", "en-US"]))
         assert(german.contains("Grüße") && german.contains("München"), "chosen languages are used, got \(german.debugDescription)")
@@ -102,6 +114,6 @@ enum TextRecognitionCheck {
 
         heartbeat.cancel()
         assert(longestMainActorStall < 0.5, "recognition must not block the main actor, stalled \(longestMainActorStall)s")
-        print("TextRecognitionCheck: Latin, CJK, Cyrillic, barcode, blank, sideways, paragraph, chosen language, and missing files; first scan \(String(format: "%.2f", firstScan))s, main actor stall \(String(format: "%.2f", longestMainActorStall))s")
+        print("TextRecognitionCheck: Latin, CJK, Cyrillic, barcode, blank, sideways, paragraph, chosen language, and missing files; macOS alone \(String(format: "%.2f", systemStart))s, first scan \(String(format: "%.2f", firstScan))s, main actor stall \(String(format: "%.2f", longestMainActorStall))s")
     }
 }
