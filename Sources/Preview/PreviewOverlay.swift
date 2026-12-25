@@ -118,7 +118,7 @@ final class PreviewOverlay {
 
     /// Closes the card, not the capture: one that only the deck has goes to History first.
     func close(_ url: URL) {
-        if retainedURL(for: url) != nil { remove(url) }
+        if items.contains(url), retainedURL(for: url) != nil { remove(url) }
     }
 
     /// The library's copy of a card's file. Without one the card stays, and says why.

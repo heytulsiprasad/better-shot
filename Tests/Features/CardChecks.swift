@@ -153,6 +153,11 @@ private func checkCardClosing(_ fixture: CardFixture) async throws {
         overlay.close(card)
         precondition(overlay.items.isEmpty && HistoryStore.shared.records.count == count + (keep ? 1 : 0),
                      "Closing a card with a key or a swipe leaves the capture in History")
+        ToastWindow.shared.dismiss(animated: false)
+        if keep { try await wait(for: "The files of a closed card go") { !FileManager.default.fileExists(atPath: card.path) } }
+        overlay.close(card)
+        precondition(!NSApp.windows.contains { $0.identifier?.rawValue == "BetterShot.Toast" && $0.isVisible },
+                     "Closing a card that is gone reports no failure")
     }
     AppPreferences.keepInDeckUntilSaved = false
     print("PASS closing a card after Copy and Save, ⌥, and the saved file on a card that stays")
