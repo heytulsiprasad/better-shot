@@ -30,7 +30,7 @@ final class ScrollCaptureSessionPresenter {
         controller?.stopSession()
     }
 
-    func capture(rect: CGRect, on screen: NSScreen) async -> Result {
+    func capture(rect: CGRect, on screen: NSScreen, autoScrolls: Bool? = nil) async -> Result {
         guard continuation == nil else { return .cancelled }
 
         let controller = ScrollCaptureController(captureRect: rect, screen: screen)
@@ -87,7 +87,10 @@ final class ScrollCaptureSessionPresenter {
 
         return await withCheckedContinuation { continuation in
             self.continuation = continuation
-            Task { await controller.startSession() }
+            Task {
+                await controller.startSession()
+                if let autoScrolls, controller.autoScrollActive != autoScrolls { controller.toggleAutoScroll() }
+            }
         }
     }
 

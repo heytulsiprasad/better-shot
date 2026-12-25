@@ -158,16 +158,17 @@ open 'bettershot://capture/region?x=100&y=200&width=800&height=600&delay=2&actio
 | `capture/fullscreen` | Fullscreen screenshot | `display`, `delay`, `cursor`, `action` |
 | `capture/window` | Window screenshot | `display`, `delay`, `action` |
 | `capture/previous` * | The previous region again | `display`, `delay`, `cursor`, `action` |
-| `capture/scroll` | Scrolling capture | area, `display`, `delay`, `action` |
+| `capture/scroll` | Scrolling capture | area, `display`, `delay`, `autoscroll`, `action` |
 | `ocr` | OCR text scan | area, or `filepath` of an image; `linebreaks` |
 | `color-picker` | Color picker | |
 | `record` | Open the recording bar, or record an area or a display at once | area, `display` |
 | `record/stop` *, `record/pause` * | Stop, or pause and continue | |
 | `open` *, `pin` * | Open an image or a movie, or pin it | `filepath` |
 | `annotate` * | Edit an image | `filepath` |
+| `annotate/clipboard` * | Edit the image or movie on the clipboard, or else the last capture | |
 | `history` *, `restore` * | Show the history bar, or the last capture again | |
-| `desktop-icons/toggle` * | Hide or show the desktop icons | |
-| `settings` | Open Settings | |
+| `desktop-icons/show` *, `desktop-icons/hide` *, `desktop-icons/toggle` * | Show or hide the desktop icons | |
+| `settings` | Open Settings | `tab` |
 
 Any web page can open such a link. Every parameter and the routes with * therefore do nothing
 until you turn on **Settings > General > Automation**. An upload that a link asks for always shows
@@ -176,10 +177,13 @@ the picture first and waits for your answer. With sharing off, a link uploads no
 - An area is `x`, `y`, `width`, and `height` in points, from the lower left corner of the main display.
   All of it must lie on one display.
 - `display` counts from 1, and `delay` is 0 to 60 seconds.
-- `cursor` and `linebreaks` are `true` or `false`.
+- `cursor`, `autoscroll`, and `linebreaks` are `true` or `false`.
 - `action` replaces your After Capture choices: `copy`, `save`, `annotate`, `upload`, and `pin`,
   separated by commas.
-- `filepath` is the absolute path of a file. Percent-encode it.
+- `filepath` is the absolute path of a file. Percent-encode it. Without one, `open`, `pin`, and
+  `annotate` ask you for a file.
+- `tab` is a page of Settings: `home`, `general`, `capture`, `overlay`, `recording`, `shortcuts`,
+  `sharing`, or `about`.
 
 ## Build from source
 

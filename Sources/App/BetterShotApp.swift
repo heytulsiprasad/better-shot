@@ -28,18 +28,22 @@ struct BetterShotApp: App {
                     .keyboardShortcut(",")
             }
         }
+        // The delegate opens links and files. SwiftUI would add an empty window to each of them.
+        .handlesExternalEvents(matching: [])
 
         WindowGroup("BetterShot Annotate", id: "ANNOTATION_EDITOR", for: URL.self) { value in
             AnnotationEditorWindow(url: value)
         }
         .windowResizability(.contentMinSize)
         .defaultSize(width: 1100, height: 760)
+        .handlesExternalEvents(matching: [])
 
         WindowGroup("BetterShot Recording Editor", id: "VIDEO_EDITOR", for: URL.self) { value in
             RecordingStudioWindow(url: value)
         }
         .windowResizability(.contentMinSize)
         .defaultSize(width: 1360, height: 860)
+        .handlesExternalEvents(matching: [])
     }
 
     /// The menu bar popover, preview card, and settings history are

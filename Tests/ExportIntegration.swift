@@ -1384,7 +1384,7 @@ private func checkScreenshotCopyAndSave(source: URL, directory: URL) async throw
                              "Restore Last Capture retains a valid URL after dismissal")
             }
         }
-        for action in [ShortcutService.Action.regionCopy, .regionEdit, .regionPin, .regionSave] {
+        for action in [ShortcutService.Action.regionCopy, .regionEdit, .regionPin, .regionUpload, .regionSave] {
             let before = savedFiles().count
             _ = try await capture(action)
             precondition(savedFiles().count == before + (action == .regionSave ? 1 : 0),

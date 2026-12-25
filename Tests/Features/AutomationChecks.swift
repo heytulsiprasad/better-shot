@@ -158,6 +158,19 @@ private func checkOpenedFiles(image: CGImage, source: URL, folder: URL) async th
         await BetterShotDelegate.open([URL(string: "bettershot://\(refused)")!], on: nil)
         precondition(pictures.count == 2 && movies.count == 3 && visibleToast() != nil, "\(refused) must be refused with a reason")
     }
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.writeObjects([source as NSURL])
+    await BetterShotDelegate.open([URL(string: "bettershot://annotate/clipboard")!], on: nil)
+    precondition(pictures.count == 3 && pictures[2].path == source.path, "A link opens the copied picture, got \(pictures)")
+    let settings = SettingsWindowController.shared
+    await BetterShotDelegate.open([URL(string: "bettershot://settings?tab=sharing")!], on: nil)
+    let settingsPages = NSApp.windows.filter { $0.delegate === settings }.map(\.title)
+    settings.close()
+    precondition(settingsPages == [SettingsSection.sharing.title], "A link opens a page of Settings, got \(settingsPages)")
+    for (link, isCovered) in [("show", false), ("hide", true), ("hide", true), ("show", false), ("toggle", true), ("toggle", false)] {
+        await BetterShotDelegate.open([URL(string: "bettershot://desktop-icons/\(link)")!], on: nil)
+        precondition(DesktopCover.shared.isShown(for: .user) == isCovered, "desktop-icons/\(link) must leave the icons \(isCovered ? "hidden" : "shown")")
+    }
 
     // The last area can lie on a display that is no longer there. Nothing else may be captured in its place.
     let (last, lastCapture) = (AppPreferences.lastRegionRect, CaptureOrchestrator.shared.lastCaptureURL)
@@ -171,7 +184,7 @@ private func checkOpenedFiles(image: CGImage, source: URL, folder: URL) async th
     precondition(ActiveDisplayResolver.isConnected(NSScreen.screens[0]) && !ActiveDisplayResolver.isConnected(GoneScreen()))
     let unchanged = try [source, movie].map { try Data(contentsOf: $0) } == originals
     precondition(unchanged, "Opening a file never changes it")
-    print("PASS opened pictures and movies, copies in the library, files that are none, and links before and after permission")
+    print("PASS opened pictures and movies, copies in the library, files that are none, links before and after permission, and what they open")
 }
 
 /// Someone opens a picture of their own, edits it, saves, and deletes the entry in Media Gallery. Only what BetterShot
@@ -228,7 +241,8 @@ private func checkLinkRequests(source: URL) throws {
     let displays = NSScreen.screens.map(\.frame)
     let screen = NSScreen.screens[0]
     func request(_ link: String) throws -> CaptureRequest {
-        LinkCommands.captureRequest(for: try CaptureURLCommand(url: URL(string: "bettershot://\(link)")!, displays: displays), on: screen)
+        LinkCommands.captureRequest(
+            for: try CaptureURLCommand(url: URL(string: "bettershot://\(link)")!, displays: displays, settingsPages: []), on: screen)
     }
 
     let full = try request("capture/region?x=10&y=20&width=300&height=200&delay=3&cursor=true&action=copy,upload")
@@ -245,6 +259,8 @@ private func checkLinkRequests(source: URL) throws {
         .map { try request("capture/\($0)") }
     precondition(captures.map(\.action) == [.region, .fullscreen, .window, .previousRegion, .scrollCapture])
     precondition(captures[3].area == AppPreferences.lastRegionRect && captures.allSatisfy(\.confirmsUpload))
+    let scrolls = try ["autoscroll=true", "autoscroll=false", "delay=1"].map { try request("capture/scroll?\($0)").autoScrolls }
+    precondition(scrolls == [true, false, nil], "A link can start Auto Scroll, got \(scrolls)")
     precondition(CaptureURLCommand.Action.allCases.allSatisfy { AfterCaptureAction(rawValue: $0.rawValue) != nil },
                  "Every action of a link needs an action of the app")
 
@@ -671,7 +687,7 @@ private func checkUploads(image: CGImage, source: URL, folder: URL) async throws
     let (store, uploader, overlay) = (R2CredentialStore.shared, R2Uploader.shared, PreviewOverlay.shared)
     let (edits, history) = (ScreenshotHistoryStore.shared, HistoryStore.shared)
     let account = (store.accountID, store.bucket, store.privateBucket, store.publicBaseURL, store.accessKeyID, store.secretAccessKey, store.enabled)
-    let (session, ask) = (uploader.session, UploadQuestion.ask)
+    let (session, ask, keepsInDeck) = (uploader.session, UploadQuestion.ask, AppPreferences.keepInDeckUntilSaved)
     let known = Set(edits.items.map(\.id) + history.records.map(\.id))
     var questions = 0
     var answer = NSApplication.ModalResponse.alertFirstButtonReturn
@@ -687,48 +703,57 @@ private func checkUploads(image: CGImage, source: URL, folder: URL) async throws
         = ("acct", "captures", "captures-private", "https://share.example.com", "EXAMPLE", "EXAMPLE", true)
     defer {
         URLProtocol.unregisterClass(StorageStub.self)
-        (uploader.session, UploadQuestion.ask) = (session, ask)
+        (uploader.session, UploadQuestion.ask, AppPreferences.keepInDeckUntilSaved) = (session, ask, keepsInDeck)
         (store.accountID, store.bucket, store.privateBucket, store.publicBaseURL, store.accessKeyID, store.secretAccessKey, store.enabled) = account
         overlay.dismiss()
         for item in edits.items where !known.contains(item.id) { edits.delete(item) }
         for record in history.records where !known.contains(record.id) { history.deleteRecord(record) }
     }
 
-    // A LINK THAT WANTS TO UPLOAD
+    // A LINK THAT WANTS TO UPLOAD, AND THE USER'S OWN SHORTCUT
 
     var opened: [URL] = []
     PreviewPanelPresenter.shared.onAnnotate = { opened.append($0) }
-    func capture(_ actions: Set<AfterCaptureAction>) async throws -> URL? {
+    AppPreferences.keepInDeckUntilSaved = false
+    let orchestrator = CaptureOrchestrator.shared
+    /// The actions of a link, or nil for "Capture Region & Upload".
+    func capture(_ actions: Set<AfterCaptureAction>?) async throws -> URL {
         overlay.dismiss()
         ToastWindow.shared.dismiss(animated: false)
         (StorageStub.calls, questions, opened) = ([], 0, [])
         let shot = folder.appendingPathComponent("\(UUID().uuidString).png")
         try fm.copyItem(at: source, to: shot)
-        await CaptureOrchestrator.shared.processCapturedImage(shot, afterCapture: actions, confirmsUpload: true)
-        return overlay.items.first
+        await orchestrator.processCapturedImage(
+            shot, action: actions == nil ? .regionUpload : .region, afterCapture: actions, confirmsUpload: actions != nil)
+        return orchestrator.lastCaptureURL!
     }
-    func status(_ capture: URL?) -> TransferStatus? { capture.flatMap { overlay.transferStatus(for: $0) } }
 
     store.enabled = false
     answer = .alertSecondButtonReturn
     let off = try await capture([.upload])
-    precondition(off != nil && questions == 0 && status(off) == nil && visibleToast() != nil && StorageStub.calls.isEmpty,
+    precondition(questions == 0 && overlay.transferStatus(for: off) == nil && visibleToast() != nil && StorageStub.calls.isEmpty,
                  "With sharing off a link starts nothing that Retry could upload without the question")
+    ToastWindow.shared.dismiss(animated: false)
+    await orchestrator.performCapture(.regionUpload)
+    precondition(visibleToast() != nil && orchestrator.lastCaptureURL == off, "With sharing off the shortcut says so and takes no picture")
     store.enabled = true
     answer = .alertFirstButtonReturn
     let refused = try await capture([.upload])
-    precondition(refused != nil && questions == 1 && status(refused) == nil && StorageStub.calls.isEmpty, "Cancel uploads nothing")
+    precondition(questions == 1 && overlay.transferStatus(for: refused) == nil && StorageStub.calls.isEmpty, "Cancel uploads nothing")
     answer = .alertSecondButtonReturn
-    for actions: Set<AfterCaptureAction> in [[.upload], [.upload, .annotate]] {
+    for actions: Set<AfterCaptureAction>? in [[.upload], [.upload, .annotate], nil] {
         let shot = try await capture(actions)
         func link() -> URL? {
-            if case .linkReady(let url, _) = status(shot) { url } else { nil }
+            if case .linkReady(let url, _) = overlay.transferStatus(for: shot) { url } else { nil }
         }
         try await waitUntil(seconds: 30) { link() != nil }
         let files = StorageStub.calls.map { $0.split(separator: "/").last ?? "" }
-        precondition(link() != nil && questions == 1 && files.count == 3 && files.suffix(2) == ["poster.jpg", "meta.json"]
-            && StorageStub.calls.allSatisfy { $0.hasPrefix("PUT /captures/s/") }, "got \(StorageStub.calls), \(String(describing: status(shot)))")
-        precondition(opened.count == actions.count - 1, "The editor opens, and the upload goes on")
+        precondition(link() != nil && files.count == 3 && files.suffix(2) == ["poster.jpg", "meta.json"]
+            && StorageStub.calls.allSatisfy { $0.hasPrefix("PUT /captures/s/") },
+            "got \(StorageStub.calls), \(String(describing: overlay.transferStatus(for: shot)))")
+        precondition(questions == (actions == nil ? 0 : 1), "A link asks, and the user's own shortcut does not")
+        precondition(opened.count == (actions?.contains(.annotate) == true ? 1 : 0), "The editor opens, and the upload goes on")
+        precondition(history.record(matching: shot) != nil, "An uploaded capture is in History")
     }
 
     // SHARING AGAIN WITH A PASSWORD
@@ -811,7 +836,7 @@ private func checkUploads(image: CGImage, source: URL, folder: URL) async throws
                      "Cancel must stop the whole share, got \(editor.shareState) and \(StorageStub.calls)")
     }
     precondition(wasInTime, "This Mac was too slow to cancel in time")
-    print("PASS the questions before an upload with every answer, a link while sharing is off, and Cancel before the transfer")
+    print("PASS the questions before an upload with every answer, the upload shortcut, sharing off, and Cancel before the transfer")
 }
 
 // MARK: - Snapshots

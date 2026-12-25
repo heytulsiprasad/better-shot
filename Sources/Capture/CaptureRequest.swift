@@ -16,4 +16,6 @@ struct CaptureRequest {
     var confirmsUpload = false
     /// Applies to text recognition.
     var textRecognition: ImageTextRecognizer.Options?
+    /// Applies to scrolling captures.
+    var autoScrolls: Bool?
 }

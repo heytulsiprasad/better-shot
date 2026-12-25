@@ -17,9 +17,13 @@ nonisolated struct CaptureURLCommand {
         case ocr
         case pin
         case annotate
+        case annotateClipboard = "annotate/clipboard"
         case open
         case history
         case restore
+        case settings
+        case showDesktopIcons = "desktop-icons/show"
+        case hideDesktopIcons = "desktop-icons/hide"
         case toggleDesktopIcons = "desktop-icons/toggle"
 
         fileprivate var parameters: Set<String> {
@@ -28,11 +32,13 @@ nonisolated struct CaptureURLCommand {
             case .region: area.union(["display", "delay", "cursor", "action"])
             case .fullscreen, .previous: ["display", "delay", "cursor", "action"]
             case .window: ["display", "delay", "action"]
-            case .scroll: area.union(["display", "delay", "action"])
+            case .scroll: area.union(["display", "delay", "action", "autoscroll"])
             case .record: area.union(["display"])
             case .ocr: area.union(["linebreaks", "filepath"])
             case .pin, .annotate, .open: ["filepath"]
-            case .stopRecording, .pauseRecording, .history, .restore, .toggleDesktopIcons: []
+            case .settings: ["tab"]
+            case .stopRecording, .pauseRecording, .annotateClipboard, .history, .restore,
+                 .showDesktopIcons, .hideDesktopIcons, .toggleDesktopIcons: []
             }
         }
     }
@@ -54,13 +60,16 @@ nonisolated struct CaptureURLCommand {
     private(set) var delay: Int?
     private(set) var includesCursor: Bool?
     private(set) var actions: Set<Action>?
+    private(set) var autoScrolls: Bool?
     private(set) var keepsLineBreaks: Bool?
+    private(set) var settingsPage: String?
+    /// Without one, the commands that open or pin a file ask for it.
     private(set) var file: URL?
 
     private static let areaParameters = ["x", "y", "width", "height"]
 
-    /// `displays` are the frames of all displays, the main one first.
-    init(url: URL, displays: [CGRect]) throws {
+    /// `displays` are the frames of all displays, the main one first, and `settingsPages` the names of the pages in Settings.
+    init(url: URL, displays: [CGRect], settingsPages: [String]) throws {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               components.scheme?.lowercased() == "bettershot",
               components.user == nil, components.password == nil, components.port == nil, components.fragment == nil,
@@ -100,6 +109,7 @@ nonisolated struct CaptureURLCommand {
         if name == .region, includesCursor != nil, area == nil {
             throw Problem("“cursor” also needs x, y, width, and height.")
         }
+        autoScrolls = try values["autoscroll"].map { try Self.flag($0, named: "autoscroll") }
         keepsLineBreaks = try values["linebreaks"].map { try Self.flag($0, named: "linebreaks") }
         actions = try values["action"].map { list in
             try Set(list.split(separator: ",", omittingEmptySubsequences: false).map {
@@ -112,8 +122,10 @@ nonisolated struct CaptureURLCommand {
         if let path = values["filepath"] {
             guard area == nil else { throw Problem("Use “filepath” or an area, not both.") }
             file = try Self.mediaFile(atPath: path, allowsMovies: name == .open || name == .pin)
-        } else if name.parameters == ["filepath"] {
-            throw Problem("\(name.rawValue) needs “filepath”.")
+        }
+        settingsPage = values["tab"]
+        if let settingsPage, !settingsPages.contains(settingsPage) {
+            throw Problem("“tab” must be one of \(settingsPages.joined(separator: ", ")).")
         }
     }
 
