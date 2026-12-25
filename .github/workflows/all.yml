@@ -62,6 +62,9 @@ jobs:
           for i in $(seq 1 40); do grep -q "ready\|^no " evidence/stage.txt && break; sleep 0.5; done; cat evidence/stage.txt
         timeout-minutes: 3
       - run: bash proof/scenario.sh
+      # A picture of the whole Retina screen has 8 MB. As a JPEG it has a tenth of that and still every pixel.
+      - if: always()
+        run: find evidence -name '*.png' -size +2500k -print0 | xargs -0 -n 1 -P 4 sh -c 'sips -s format jpeg -s formatOptions 88 "$0" --out "${0%.png}.jpg" > /dev/null && rm "$0"'; du -sh evidence
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "live-${{ matrix.lane }}", path: evidence, retention-days: 5 }
