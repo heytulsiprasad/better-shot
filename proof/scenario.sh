@@ -193,7 +193,9 @@ dialog() {                                                                    # 
   before=$(others); ui click $(item "$2" "$3"); LIMIT=15
   check "$1 opens" appeared "$before"; local seen=$?; LIMIT=4; sleep 1.5
   if [ "$1" = Print ]; then                                                   # the first time, macOS asks before it looks for printers
-    sleep 2; ui ax press UserNotificationCenter Allow > /dev/null && { note "macOS asked about the local network"; sleep 1; }
+    sleep 2; ui ax press UserNotificationCenter Allow > /dev/null && { note "macOS asked about the local network"; sleep 1
+      # That question took the keyboard from the dialog, and a click on its title gives it back.
+      ui click $(ui windows BetterShot | awk '$5 >= 600 && $6 >= 500 { print int($3 + $5 / 2), $4 + 12; exit }'); sleep 0.5; }
   fi
   photo "$4"
   [ $seen = 0 ] || sample "$APP_PID" 1 -file "$OUT/$4.txt" > /dev/null 2>&1
