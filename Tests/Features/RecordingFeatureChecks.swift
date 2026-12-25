@@ -772,14 +772,21 @@ private func checkOpenedMovies(_ fixture: RecordingFixture) async throws {
     AppPreferences.historyRetentionLimit = HistoryStore.shared.records.count
     let captures = HistoryStore.shared.records.map(\.id)
     var opened: URL?
-    PreviewPanelPresenter.shared.onEditVideo = { opened = $0 }
+    PreviewPanelPresenter.shared.onEditVideo = {
+        opened = $0
+        // A studio that comes up keeps the app busy.
+        DispatchQueue.main.async { Thread.sleep(forTimeInterval: 0.7) }
+    }
     RecordingImport.open(mp4)
     try await waitFor("The studio opens the movie") { opened != nil }
     guard let session = RecordingDeliverable.session(for: opened!) else { preconditionFailure("The studio needs a package") }
     defer { RecordingProjectStore.shared.delete(session) }
     expect(HistoryStore.shared.records.map(\.id) == captures, "An opened movie pushes no capture out of a full history")
-    expect(RecordingProjectStore.shared.projects.contains { $0.session.directoryURL.path == session.directoryURL.path },
-           "An opened movie is listed with the projects")
+    // By name, because the list has the real path of the temporary folder.
+    let projects = RecordingProjectStore.shared.projects.map(\.session.directoryURL.lastPathComponent)
+    expect(projects.contains(session.directoryURL.lastPathComponent), "An opened movie is listed with the projects, got \(projects)")
+    try await Task.sleep(for: .seconds(1))
+    expect(toast() == nil, "The card must not come when the movie is already open")
 
     opened = nil
     RecordingImport.open(text)
