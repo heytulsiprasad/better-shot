@@ -362,7 +362,8 @@ and printable keypad keys still pass through the recording modifier guard.
 others, and `LinkCommands` runs them only after the user has allowed it, through the same
 `CaptureRequest` as every capture. An upload from a link always asks, and none starts while
 sharing is off, because the Retry button of a failed one asks nothing. An area or a display that
-the link cannot get is refused, never replaced by another. The app delegate dispatches both.
+the link cannot get is refused, never replaced by another. The app delegate dispatches both,
+so no scene takes external events; otherwise every link and file also opens an empty editor.
 Preserve malformed-URL rejection and the guard against starting a second recording session.
 
 `OpenedFile` opens what Finder, links, Services, and the clipboard hand over: an image in the
