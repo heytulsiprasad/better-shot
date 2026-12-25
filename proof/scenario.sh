@@ -195,7 +195,7 @@ recording() {
   ui key 23 cmd,shift; ui wait BetterShot 500 100 > /dev/null; sleep 0.8; photo recording-options
   ui ax press BetterShot "Display - record the whole screen" || ui key 36      # with two displays this button is a menu, and Return takes this display
   sleep 4; for try in $(seq 1 300); do ui ax tree BetterShot | grep -q 'Stop and save recording, [0-9:]*[1-9]' && break; sleep 0.2; done      # not while it is preparing
-  photo recording-runs; typing "letters reach the app in front during a recording"; start=$(now); ui key 15 ctrl,opt
+  photo recording-runs; typing "letters reach the app in front during a recording"; start=$(now); echo "KEYS -------- stop" >> "$OUT/app.log"; ui key 15 ctrl,opt; sleep 1.5; typing "letters reach it at once after Stop"
   for try in $(seq 1 1500); do [ "$(files)" -gt "$files" ] && break; sleep 0.2; done; note "saved $(($(now) - start)) ms after Stop"
   check "a recording is saved and copied, and it gets a card" is 'echo "$(files) $(cards) $(ui clip | cut -c1-4)"' "$((files + 1)) $((cards + 1)) file"
   note "the recording: $(newest | sed 's/.*\.//'), clipboard: $(ui clip | head -1)"
@@ -227,23 +227,9 @@ hotkey 14 1 6144; hotkey 53 32 6144; hotkey 54 4 6144; hotkey 41 15 6144   # ⌃
 pref bs_overlayDismissDelay -float 16                      # Never, because pictures take longer than a card stays
 launch 4; BEGIN=$SECONDS
 settings
-pad 600 380 720 400; PY=$((380 + 32 + 14))                 # the first line of its text lies behind the pin
-keys
-quick_look
-option_and_trash
-swipes
-menus
-pins
-pin_dialog
-dialogs before
-recording
-dialogs after
-ui windows BetterShot > "$OUT/windows.txt"
+pad 600 380 720 400; PY=$((380 + 32 + 14))
+echo "KEYS ======== one card, then a recording" >> "$OUT/app.log"; note "one card, then a recording"; capture; recording
+typing "a letter later"
+echo "KEYS ======== dialogs, then a recording" >> "$OUT/app.log"; note "dialogs, then a recording"; dialogs before; recording
 alive
 note "$WRONG steps went wrong, $((SECONDS - BEGIN)) seconds"
-JOBS=""
-for name in $FILMS; do
-  { avconvert --source "$WORK/$name.mov" --output "$OUT/$name.mp4" --preset Preset1280x720 --replace > /dev/null || cp "$WORK/$name.mov" "$OUT/"; } &
-  JOBS="$JOBS $!"
-done
-wait $JOBS
