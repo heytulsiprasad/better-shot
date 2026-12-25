@@ -14,6 +14,7 @@ static NSImage *answer(void) {
     return icon;
 }
 __attribute__((constructor)) static void answerIconRequests(void) {
+    setvbuf(stdout, NULL, _IONBF, 0); // What the app prints reaches app.log at once, also when it is killed later.
     IMP reply = imp_implementationWithBlock(^NSImage *(id workspace, id request) { return answer(); });
     for (NSString *name in @[@"iconForFile:", @"iconForFiles:", @"iconForFileType:", @"iconForContentType:", @"_iconForURL:"]) {
         Method method = class_getInstanceMethod([NSWorkspace class], NSSelectorFromString(name));
