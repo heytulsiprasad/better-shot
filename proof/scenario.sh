@@ -70,7 +70,13 @@ submenu() {
   done
   note "NO SUBMENU"; return 1
 }
-tray() { ui click $(ui ax tree BetterShot 4 | grep 'AXMenuBarItem.*"BetterShot"' | tail -1 | sed 's/.*\] //; s/[,x]/ /g' | awk '{ print int($1 + $3 / 2), int($2 + $4 / 2) }'); sleep 0.8; }
+tray() {                                                                       # macOS does not always say at once where the item is
+  local at="" try
+  for try in $(seq 1 12); do
+    at=$(ui ax tree BetterShot 4 | grep 'AXMenuBarItem.*"BetterShot"' | tail -1 | sed 's/.*\] //; s/[,x]/ /g' | awk '{ print int($1 + $3 / 2), int($2 + $4 / 2) }')
+    [ "${at%% *}" -gt 200 ] 2> /dev/null && break; sleep 0.5
+  done; ui click $at; sleep 0.8
+}
 
 # --- Settings
 settings() {
@@ -189,10 +195,11 @@ recording() {
   ui key 23 cmd,shift; ui wait BetterShot 500 100 > /dev/null; sleep 0.8; photo recording-options
   ui ax press BetterShot "Display - record the whole screen" || ui key 36      # with two displays this button is a menu, and Return takes this display
   sleep 4; for try in $(seq 1 300); do ui ax tree BetterShot | grep -q 'Stop and save recording, [0-9:]*[1-9]' && break; sleep 0.2; done      # not while it is preparing
-  photo recording-runs; start=$(now); ui key 15 ctrl,opt
+  photo recording-runs; typing "letters reach the app in front during a recording"; start=$(now); ui key 15 ctrl,opt
   for try in $(seq 1 600); do [ "$(files)" -gt "$files" ] && break; sleep 0.2; done; note "saved $(($(now) - start)) ms after Stop"
   check "a recording is saved and copied, and it gets a card" is 'echo "$(files) $(cards) $(ui clip | cut -c1-4)"' "$((files + 1)) $((cards + 1)) file"
   note "the recording: $(newest | sed 's/.*\.//'), clipboard: $(ui clip | head -1)"
+  typing "and after it, while two cards are there"
   ui move $(place 1); sleep 1.2; corner recording-details; menu $(place 1); photo recording-menu; ui key 53; sleep 0.4
 }
 
