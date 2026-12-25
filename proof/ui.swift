@@ -16,6 +16,7 @@
 //   ui ax press <app name> <name>             presses the first element with that title, description, or help text
 //   ui ax center <app name> <name>            x y of that element, for click, drag, or move
 //   ui ax top <app name> <name>               the same for the highest element with that name, and the last one in its row
+//   ui ax focus <app name>                    the element that gets the keys
 import AppKit
 
 let args = CommandLine.arguments
@@ -228,6 +229,9 @@ case "ax":
         let row = boxes.map(\.midY).min() ?? 0
         guard let last = boxes.filter({ $0.midY < row + 14 }).max(by: { $0.midX < $1.midX }) else { print("not found: \(args[4])"); exit(4) }
         print(Int(last.midX), Int(last.midY))
+    case "focus":
+        guard let element = attribute(app, kAXFocusedUIElementAttribute) else { print("nothing"); break }
+        print(attribute(element as! AXUIElement, kAXRoleAttribute) as? String ?? "?", names(element as! AXUIElement))
     default: exit(2)
     }
 default:

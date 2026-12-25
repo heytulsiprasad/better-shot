@@ -4,11 +4,13 @@
 swiftc -O proof/page.swift -o "$WORK/page" || exit 1
 defaults write com.apple.dock autohide -bool true; killall Dock     # room for the whole page
 
-# Names are what VoiceOver reads. A menu opens with a click, and typing chooses the entry.
+# Names are what VoiceOver reads.
 press() { ui ax press BetterShot "$1" || note "could not press: $1"; sleep 0.3; }
 choose() {
   local at; at=$(ui ax center BetterShot "$1") || { note "no menu: $1"; return; }
-  ui click $at; sleep 0.5; ui type "$2"; sleep 0.2; ui key 36; sleep 0.4
+  ui click $at; sleep 0.5
+  at=$(ui ax center BetterShot "$2") || { note "no entry: $2"; ui key 53; return; }
+  ui click $at; sleep 0.4
 }
 # The switch at the right end of a row. The background has a shadow too, further down.
 switch() {
@@ -21,6 +23,7 @@ draw() { ui drag $(at "$1" "$2" "$3" "$4") "${5:-}" 60; sleep 0.2; }
 tap() { ui click $(at "$1" "$2"); sleep 0.25; }
 part() { read -r px py <<< "$(at "$2" "$3")"; shotrect "$1" "$px" "$py" $(awk -v w="$4" -v h="$5" -v s="$SCALE" 'BEGIN { printf "%d %d", w * s, h * s }'); }
 write() { tap "$1" "$2"; ui type "$3"; ui key 53; sleep 0.2; }
+keyboard() { note "the keyboard belongs to: $(ui ax focus BetterShot)"; }
 
 open_page() {
   "$WORK/page" make "$WORK/page.png"
@@ -33,19 +36,23 @@ open_page() {
   [ -n "$SCALE" ] || { shot no-page; exit 1; }
 }
 
+# Gives an action a key: number of the action, key code, modifiers.
+shortcut() { pref "bs_hotkey_$1" -data "$(printf '{"keyCode":%d,"modifiers":%d,"enabled":true}' "$2" "$3" | xxd -p | tr -d '\n')"; }
+
 fresh
-# 17 is the number of that action, 14 the key E, 768 are ⌘ and ⇧.
-pref bs_hotkey_17 -data "$(printf '{"keyCode":14,"modifiers":768,"enabled":true}' | xxd -p | tr -d '\n')"
+shortcut 17 14 768                                                  # Edit Clipboard Image: ⌘⇧E
+shortcut 133 27 0                                                   # Decrease Tool Size: -
 launch; open_page
+keyboard
 
 ui key 46; sleep 0.5; shot 00-highlighter-options                   # M: from now on the app looks for lines of text
 film 01-tools 120
 
 note "arrows"
 press Arrow                                                         # the tip that points at this tool goes away with it
-draw 760 85 1060 85
-press Blue;   draw 760 140 1060 140;   press Curved
-press Green;  draw 760 195 1060 195;   press Double
+draw 760 80 1060 80                                                 # a style applies to the arrow that was drawn last
+press Blue;   draw 760 165 1060 165;   press Curved
+press Green;  draw 760 200 1060 200;   press Standard; press Double
 press Red;    draw 760 245 1060 245;   press Tapered
 press Purple; draw 1120 90 1400 90;    press Standard; choose "Start of the arrow" "Dot"; choose "End of the arrow" "Diamond"
 press Orange; draw 1120 165 1400 165;  choose "Start of the arrow" "Bar"; choose "End of the arrow" "Triangle"; choose "Line style" "Dashed"
@@ -54,14 +61,14 @@ shot 02-arrows; part 02-arrows-part 730 26 710 250
 
 note "text styles"
 ui key 17                                                           # T
-press Blue
-write 760 350 "Plain"
-write 760 405 "Outline";     choose "Text style" "Bold"
-write 760 465 "Box";         choose "Text style" "Box"
-write 760 530 "Rounded box"; choose "Text style" "Rounded"
-write 1080 350 "Outlined box"; choose "Text style" "Outlined"
-write 1080 420 "Soft shadow"; choose "Text style" "Soft"
-write 1080 490 "Typewriter"; choose "Text style" "Typewriter"
+press Blue; for _ in 1 2 3 4 5 6; do ui key 27; done                # 48 becomes 36
+write 760 330 "Plain"
+write 760 395 "Bold outline"; choose "Text style" "Bold Outline"
+write 760 460 "Box";          choose "Text style" "Box"
+write 760 530 "Rounded box";  choose "Text style" "Rounded Box"
+write 1100 330 "Outlined box"; choose "Text style" "Outlined Box"
+write 1100 415 "Soft shadow"; choose "Text style" "Soft Shadow"
+write 1100 495 "Typewriter";  choose "Text style" "Typewriter"
 shot 03-text; part 03-text-part 730 292 710 300
 
 note "counters"
@@ -85,18 +92,22 @@ press "Black out"; draw 212 538 530 574
 shot 06-black-out; part 06-redactions-part 30 306 660 280
 
 note "opacity and shadow"
-press "Solid rectangle"; press Yellow; draw 90 640 270 745; switch Shadow
-draw 300 640 480 745
+press "Solid rectangle"; press Yellow
+draw 75 640 245 745
+draw 275 640 445 745; switch Shadow
+draw 475 640 645 745; switch Shadow
 at=$(ui ax top BetterShot Opacity) && ui click 120 "${at#* }"; sleep 0.4
+keyboard
 shot 07-opacity-and-shadow; part 07-opacity-and-shadow-part 40 610 640 164
 
 note "highlighter"
 ui key 46                                                           # M
 draw 60 108 330 112
+keyboard                                                            # a stroke takes it from the slider
 press Green; draw 220 156 420 160
 press Pink
 ui hold cmd 2500 & sleep 0.2; ui path $(at 45 210 90 196 130 218 180 196 230 216 280 198 330 212) cmd; wait $!
-press Blue; ui hold shift 2500 & sleep 0.2; draw 45 268 560 262 shift; wait $!
+press Blue; ui hold shift 2500 & sleep 0.2; draw 45 252 560 246 shift; wait $!
 shot 08-highlighter; part 08-highlighter-part 20 20 690 280
 
 note "saved colors"
@@ -112,6 +123,8 @@ ui ax tree BetterShot 14 > "$OUT/tree.txt"
 alive; quit
 
 note "after a new start, in the dark appearance"
-defaults write -g AppleInterfaceStyle Dark
-launch; open_page; ui key 46; sleep 0.8; shot 11-next-start
+pref bs_appAppearance dark
+launch; open_page                                                   # the highlighter and its color are remembered
+draw 60 108 330 112; shot 11-next-start
+keyboard
 alive
