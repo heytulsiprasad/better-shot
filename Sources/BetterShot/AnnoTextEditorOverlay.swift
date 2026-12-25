@@ -3,7 +3,8 @@ import Foundation
 
 /// A text view laid over the canvas while a text shape is being edited.
 ///
-/// The canvas skips drawing the shape while this is up, so what you see is the live text view.
+/// The canvas skips the shape's letters while this is up, so what you see is the live text view. A
+/// box or an outline behind the letters still comes from the canvas.
 /// Using a real `NSTextView` means selection, arrow keys, IME and system text services all work,
 /// rather than reimplementing them against a hand-rolled caret.
 ///
@@ -80,18 +81,20 @@ final class AnnoTextEditorOverlay: NSTextView {
         var attributes: [NSAttributedString.Key: Any] = [
             .font: font,
             .paragraphStyle: paragraph,
-            .foregroundColor: props.swatch.nsColor,
+            .foregroundColor: props.textColor,
         ]
         if props.isUnderline {
             attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
         }
+        attributes[.shadow] = AnnoShapeDrawing.letterShadow(of: shape, scale: zoom)
 
         typingAttributes = attributes
         defaultParagraphStyle = paragraph
         self.font = font
-        textColor = props.swatch.nsColor
+        textColor = props.textColor
         alignment = paragraph.alignment
-        insertionPointColor = props.swatch.nsColor
+        insertionPointColor = props.textColor
+        alphaValue = shape.opacity
         if let storage = textStorage, storage.length > 0 {
             storage.setAttributes(attributes, range: NSRange(location: 0, length: storage.length))
         }
@@ -103,6 +106,8 @@ final class AnnoTextEditorOverlay: NSTextView {
         // On commit the shared shape renderer reflects the glyphs with the image.
         let localOrigin = Vec(shape.isMirrored ? bounds.w : 0, 0)
         let origin = editor.pageToScreen(shape.pageTransform.applyToPoint(localOrigin))
+        let inset = TextMeasure.boxPadding(viewProps).side
+        textContainerInset = NSSize(width: inset, height: 0)
         var width = Swift.max(bounds.w * zoom, Double(fontSize) * 0.6)
         var height = Swift.max(bounds.h * zoom, Double(TextMeasure.lineHeight(viewProps)))
 
@@ -120,10 +125,10 @@ final class AnnoTextEditorOverlay: NSTextView {
             let natural = ceil(used.width)
             container.size = CGSize(width: natural + 2, height: CGFloat.greatestFiniteMagnitude)
             // Leave room for the caret past the last glyph.
-            width = Swift.max(width, Double(natural + fontSize * 0.5))
+            width = Swift.max(width, Double(natural + fontSize * 0.5) + inset * 2)
             height = Swift.max(height, Double(ceil(used.height)))
         } else {
-            textContainer?.size = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+            textContainer?.size = CGSize(width: width - inset * 2, height: CGFloat.greatestFiniteMagnitude)
         }
 
         frameRotation = 0

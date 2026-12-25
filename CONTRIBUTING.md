@@ -252,12 +252,39 @@ copy/remux before replacing an export, and choose collision-free default names
 after asynchronous conversion. Keep the naming and failed-save regressions in
 `Tests/ExportIntegration.swift` against these production paths.
 
+### History and upgrades
+
+`HistoryStore` never loses the list of captures. Without a chosen retention limit it
+keeps everything, and `AppPreferences.storeHistoryLimit` stores that choice, because
+upstream builds read a missing limit as 100 and delete the rest. A manifest with a
+damaged entry is copied to `history-unreadable.json` before it is replaced, and one
+that cannot be read or copied is not replaced at all. `AfterCaptureActions.keepEarlierBehavior`
+writes down what the fork's 0.3.7 build did without a setting; it recognizes that build by
+the file names in its history. `MediaGalleryItem.deleteLocal` serves both Media Gallery and
+the history bar (`CaptureHistoryOverlay`): it leaves files that belong to another capture
+and refuses a recording that is open in the editor. `checkEarlierLibrarySurvives`,
+`checkScreenshotSavingDefaults`, and `checkGalleryDeletion` cover these rules.
+
 ### Editing, rendering, and persistence
 
 Image annotations use source-pixel coordinates. `AnnoShapeDrawing` is shared by
 the canvas and export; `AnnotationImageTransform` handles full-resolution rotation
 and reflection while retaining editable annotations and undo history. A
 low-resolution preview must never become an export source.
+
+`AnnotationToolOptions` keeps what the tools remember besides color, width, and
+type, and `AnnotationToolInspector` shows it for the active tool or the selection.
+A saved edit cannot be decoded when a key is missing, so new shape properties stay
+optional and nil keeps the old look. `checkAnnotationTools` in
+`Tests/Features/AnnotationToolChecks.swift` opens an edit of the version before
+them, and compares the canvas with the export for every style.
+`HighlighterTextRecognizer` finds the lines of text once per picture, and
+`HighlighterSnap` puts a stroke on them. A highlighter stroke multiplies with the
+screenshot, so the canvas draws the screenshot under it first. Secure Blur and
+Random blocks store a seed with the object. `RedactionScramble` changes the blocks
+from that seed before anything else happens to them, so every zoom, preview, and
+export looks the same. Measure blocks and blurs in page units, never in the pixels
+of a preview. Draw a solid color when such a redaction fails.
 
 Recording capture starts at `RecordingCaptureEntry` and `ScreenRecordingManager`.
 Packages retain `screen.mov`, optional `camera.mov`, input/capture/edit metadata,
@@ -531,9 +558,10 @@ Use short, descriptive commit messages, such as
 reviewer understand the problem, change, and validation without reading the
 original conversation.
 
-[CI](.github/workflows/build.yml) currently runs `make release` and checks that the
-app exists. It does **not** run the full regression suite, so a green CI build
-alone does not replace local validation.
+CI runs the standalone and integration checks on every push
+([checks.yml](.github/workflows/checks.yml)) and `make release` for `main` and pull
+requests ([build.yml](.github/workflows/build.yml)). Neither covers live capture,
+permissions, or global shortcuts, so test those by hand.
 
 [version.json](version.json) is the version source. Do not bump a version or
 publish release binaries as part of a routine contribution. `make ship` is a

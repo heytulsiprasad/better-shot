@@ -45,7 +45,8 @@ a PR unless explicitly requested.
 
 - Both editors keep their inspector on the left. Image tools belong in one
   toolbar; do not duplicate tool, aspect-ratio, or redaction controls in the
-  image sidebar.
+  image sidebar. Options of the active image tool, or of the selected objects,
+  belong at the top of that sidebar and not in the toolbar.
 - Video inspector tabs are Background, Cursor, Camera, Effects, and Zoom & Clips.
   Keep its effect cards expanded with no outer disclosure chevrons. Advanced
   controls may use the existing Advanced section.

@@ -41,6 +41,19 @@ final class AnnotationEditorModel {
     var selectedSwatch: AnnotationSwatch = .red
     var strokeWidth: CGFloat = 4
     var redactionDensity: CGFloat = 0.55
+    /// The other styles of the tools. The engine keeps them, because it uses them for new objects.
+    var toolOptions: AnnotationToolOptions {
+        get {
+            _ = revision
+            return engine.options
+        }
+        set {
+            engine.options = newValue
+            revision &+= 1
+        }
+    }
+    /// The picture that the engine's text lines belong to.
+    @ObservationIgnored private var textLinesRevision: UUID?
     var backgroundSettings = AnnotationBackgroundSettings()
     var appliedBackgroundPresetID: AnnotationBackgroundPreset.ID?
     var errorMessage: String?
@@ -138,10 +151,7 @@ final class AnnotationEditorModel {
     var isColorStyleAvailable: Bool { isStyleAvailable { $0.supportsColorStyle } }
     var isStrokeStyleAvailable: Bool { isStyleAvailable { $0.supportsStrokeStyle } }
     var isRedactionStyleAvailable: Bool { isStyleAvailable { $0.supportsRedactionDensityStyle } }
-
-    var hasInspectorStyleControls: Bool {
-        isTextStyleAvailable || isColorStyleAvailable || isStrokeStyleAvailable || isRedactionStyleAvailable
-    }
+    var hasInspectorStyleControls: Bool { isStyleAvailable { $0.supportsColorStyle || $0.isRedactionTool } }
 
     private func isStyleAvailable(_ supportsStyle: (AnnotationTool) -> Bool) -> Bool {
         let selected = engine.selectedShapes
@@ -272,6 +282,20 @@ final class AnnotationEditorModel {
     /// Keep the engine's camera in step with where the canvas is drawing the image.
     func updateViewport(imageFrame: CGRect) {
         engine.viewport = AnnoViewport(imageFrame: imageFrame, imageSize: imageSize)
+        findTextLines()
+    }
+
+    /// Looks for lines of text once per picture, as soon as the highlighter needs them.
+    private func findTextLines() {
+        guard selectedTool == .highlighter, textLinesRevision != imageRevision,
+              let url = baseImageURL ?? sourceURL else { return }
+        let revision = imageRevision, size = imageSize
+        textLinesRevision = revision
+        engine.textLines = []
+        Task {
+            let lines = await HighlighterTextRecognizer.lines(at: url, size: size)
+            if textLinesRevision == revision { engine.textLines = lines }
+        }
     }
 
     private func pointer(at location: CGPoint) -> PointerInfo {
@@ -332,16 +356,23 @@ final class AnnotationEditorModel {
         selectedTool = selectedTool == tool ? .select : tool
         engine.tool = selectedTool
         saveAnnotationPreset()
+        findTextLines()
     }
 
     func setSwatch(_ swatch: AnnotationSwatch) {
-        selectedSwatch = swatch
-        engine.currentSwatch = swatch
+        switch inspectedTool {
+        case .highlighter: toolOptions.markerSwatch = swatch
+        case .blackout: toolOptions.blackoutSwatch = swatch
+        default:
+            selectedSwatch = swatch
+            engine.currentSwatch = swatch
+        }
         saveAnnotationPreset()
 
         engine.applyStyleToSelection { shape in
             switch shape.kind {
             case var .geo(p): p.swatch = swatch; shape.kind = .geo(p)
+            case var .redaction(p) where p.kind == .blackout: p.swatch = swatch; shape.kind = .redaction(p)
             case var .draw(p): p.swatch = swatch; shape.kind = .draw(p)
             case var .arrow(p): p.swatch = swatch; shape.kind = .arrow(p)
             case var .text(p): p.swatch = swatch; shape.kind = .text(p)
@@ -360,7 +391,7 @@ final class AnnotationEditorModel {
         engine.applyStyleToSelection { shape in
             switch shape.kind {
             case var .geo(p): p.strokeWidth = pageWidth; shape.kind = .geo(p)
-            case var .draw(p): p.strokeWidth = pageWidth; shape.kind = .draw(p)
+            case var .draw(p) where p.marker != true: p.strokeWidth = pageWidth; shape.kind = .draw(p)
             case var .arrow(p): p.strokeWidth = pageWidth; shape.kind = .arrow(p)
             default: break
             }
@@ -372,7 +403,8 @@ final class AnnotationEditorModel {
         engine.currentRedactionDensity = Double(density)
         saveAnnotationPreset()
 
-        engine.applyStyleToSelection { shape in
+        // The slider marks one undo step for its whole drag.
+        engine.applyStyleToSelection(marksUndo: false) { shape in
             if case var .redaction(p) = shape.kind {
                 p.density = Double(density)
                 shape.kind = .redaction(p)
@@ -383,7 +415,8 @@ final class AnnotationEditorModel {
     /// Pull the inspector's values from whatever is selected, so selecting a shape shows its style.
     private func syncStyleFromSelection() {
         guard let shape = selectedShape else { return }
-        if let swatch = shape.swatch, shape.tool.supportsColorStyle {
+        rememberOptions(of: shape)
+        if let swatch = shape.swatch, shape.tool.supportsColorStyle, !shape.isMarker {
             selectedSwatch = swatch
             engine.currentSwatch = swatch
         }
@@ -491,11 +524,7 @@ final class AnnotationEditorModel {
                 height: region.bounds.height * imageSize.height
             )
             guard rect.width >= 2, rect.height >= 2 else { return nil }
-            var props = RedactionProps()
-            props.kind = tool == .blur ? .blur : .pixelate
-            props.density = Double(redactionDensity)
-            props.w = Double(rect.width)
-            props.h = Double(rect.height)
+            let props = engine.newRedaction(tool, width: Double(rect.width), height: Double(rect.height))
             return AnnoShape(x: Double(rect.minX), y: Double(rect.minY), kind: .redaction(props))
         }
 
@@ -541,6 +570,7 @@ final class AnnotationEditorModel {
         textIsItalic = preset.textIsItalic
         textIsUnderline = preset.textIsUnderline
         textAlignment = preset.textAlignment
+        toolOptions = preset.options ?? AnnotationToolOptions()
 
         engine.tool = selectedTool
         engine.currentSwatch = selectedSwatch
@@ -567,7 +597,8 @@ final class AnnotationEditorModel {
             textIsBold: textIsBold,
             textIsItalic: textIsItalic,
             textIsUnderline: textIsUnderline,
-            textAlignmentRawValue: textAlignment.rawValue
+            textAlignmentRawValue: textAlignment.rawValue,
+            options: toolOptions
         )
         AnnotationPresetStore.save(preset)
     }

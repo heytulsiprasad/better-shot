@@ -47,7 +47,8 @@ subtitles and teleprompter speech tracking need macOS 26.
 ## Features
 
 - **Screenshots:** region, window, fullscreen, and scrolling capture, plus OCR and a color picker.
-- **Image editor:** arrows, shapes, text, numbered markers, highlights, blur, and pixelate.
+- **Image editor:** arrows, shapes, text, numbered markers, highlights, and a highlighter pen that
+  follows lines of text. Hide parts with blur, pixelate, or black out.
   Crop, rotate, flip, and frame captures with backgrounds, padding, corners, and shadow.
 - **Recording:** a display, window, or area, with system audio, microphone, camera, and a teleprompter.
 - **Video editor:** cuts, speed, zooms, captions, masks, camera layouts, cursor styles, and 3D shots.

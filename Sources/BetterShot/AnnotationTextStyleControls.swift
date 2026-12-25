@@ -13,12 +13,16 @@ struct AnnotationTextStyleControls: View {
 
     var body: some View {
         VStack(spacing: InspectorMetrics.rowSpacing) {
-            fontFamilyMenu
-                .frame(minWidth: 0, maxWidth: .infinity)
-
-            AnnotationSwatchStrip(selectedSwatch: model.selectedSwatch) { swatch in
-                model.setSwatch(swatch)
+            InspectorRow("Font") {
+                InspectorMenu(
+                    title: "Font family",
+                    options: AnnoFontFamily.allCases,
+                    selection: $model.selectedTextFontFamily,
+                    name: { $0.title }
+                )
             }
+            // The typewriter style brings its own font.
+            .disabled(model.inspectedOptions.textStyle == .typewriter)
 
             HStack(spacing: 6) {
                 fontSizeStepper
@@ -78,40 +82,6 @@ struct AnnotationTextStyleControls: View {
                 commitFontSizeText()
             }
         }
-    }
-
-    private var fontFamilyMenu: some View {
-        Menu {
-            ForEach(AnnoFontFamily.allCases) { family in
-                Button {
-                    model.selectedTextFontFamily = family
-                } label: {
-                    if model.selectedTextFontFamily == family {
-                        Label(family.title, systemImage: "checkmark")
-                    } else {
-                        Text(family.title)
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Text(model.selectedTextFontFamily.title)
-                    .font(.inspectorValue)
-                    .foregroundStyle(.primary.opacity(0.85))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(.horizontal, 8)
-            .inspectorField()
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .help("Font family")
     }
 
     private var fontSizeStepper: some View {

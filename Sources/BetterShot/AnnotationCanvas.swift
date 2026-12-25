@@ -92,6 +92,7 @@ struct AnnotationCanvas: View {
             let sceneSettleKey = AnnotationSceneSettleKey(
                 sourceID: ObjectIdentifier(image),
                 shapes: model.shapes,
+                bindings: model.bindings,
                 settings: model.backgroundSettings,
                 contentPixelWidth: previewPixelWidth,
                 isEligible: usesSceneBlur
@@ -395,10 +396,14 @@ struct AnnotationCanvas: View {
             // with the exporter.
             AnnoCanvasLayer(
                 editor: model.engine,
-                sourceImage: model.previewCGImage,
+                // What is on screen here, because a blur and a highlighter in the export work on it too.
+                sourceImage: displayedImage === image
+                    ? model.previewCGImage
+                    : displayedImage.cgImage(forProposedRect: nil, context: nil, hints: nil),
                 imageFrame: imageFrame,
                 imageSize: model.imageSize,
-                spotlightClip: nil,
+                spotlightClip: UnevenRoundedRectangle(cornerRadii: clipCorners, style: .continuous)
+                    .path(in: imageFrame).cgPath,
                 revision: model.revision
             )
             // Hit testing is declined everywhere except the text caret, so the drag gesture that
@@ -547,6 +552,8 @@ struct AnnotationCanvas: View {
         guard let output = await AnnotationProgressiveBlurPreviewWorker.shared.renderScene(
             source: source,
             shapes: key.shapes,
+            bindings: key.bindings,
+            pageSize: model.imageSize,
             settings: key.settings,
             contentPixelWidth: key.contentPixelWidth,
             colorSpace: colorSpace

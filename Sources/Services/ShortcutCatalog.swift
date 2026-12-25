@@ -113,6 +113,10 @@ extension ShortcutService {
         case videoPixelate = 216
         case videoInspector = 217
         case videoAddZoom = 218
+        // At the end, so that a key which the user gave to another tool before still goes there.
+        case imageHighlighter = 114
+        case imageBlackout = 115
+        case imageRenumberCounters = 138
 
         var title: String {
             switch self {
@@ -198,6 +202,9 @@ extension ShortcutService {
             case .videoPixelate: "Pixelate Mask"
             case .videoInspector: "Show / Hide Inspector"
             case .videoAddZoom: "Add Zoom at Playhead"
+            case .imageHighlighter: "Highlighter Tool"
+            case .imageBlackout: "Black Out Tool"
+            case .imageRenumberCounters: "Renumber Counters"
             }
         }
 
@@ -211,6 +218,8 @@ extension ShortcutService {
             case .imageBackground, .imageSelect, .imageCrop, .imageRectangle, .imageFilledRectangle, .imageEllipse, .imageLine, .imageArrow, .imageFreehand, .imageCounter, .imageText, .imageHighlight, .imagePixelate, .imageBlur: .imageTools
             case .imageSave, .imageExport, .imageCopy, .imageShare, .imageUndo, .imageRedo, .imageSelectAll, .imageDelete, .imageZoomIn, .imageZoomOut, .imageFit, .imageActualSize, .imageIncreaseSize, .imageDecreaseSize, .imageRotateLeft, .imageRotateRight, .imageFlipHorizontal, .imageFlipVertical: .imageEditing
             case .videoSave, .videoExport, .videoShare, .videoPlay, .videoStart, .videoEnd, .videoSplitTool, .videoCut, .videoDelete, .videoUndo, .videoRedo, .videoZoomIn, .videoZoomOut, .videoFit, .videoCrop, .videoBlur, .videoPixelate, .videoInspector, .videoAddZoom: .videoEditing
+            case .imageHighlighter, .imageBlackout: .imageTools
+            case .imageRenumberCounters: .imageEditing
             }
         }
 
@@ -242,6 +251,7 @@ extension ShortcutService {
             case .imageText: Shortcut(keyCode: UInt32(kVK_ANSI_T), modifiers: UInt32(0), enabled: true)
             case .imagePixelate: Shortcut(keyCode: UInt32(kVK_ANSI_P), modifiers: UInt32(0), enabled: true)
             case .imageBlur: Shortcut(keyCode: UInt32(kVK_ANSI_B), modifiers: UInt32(0), enabled: true)
+            case .imageHighlighter: Shortcut(keyCode: UInt32(kVK_ANSI_M), modifiers: UInt32(0), enabled: true)
             case .imageSave: Shortcut(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(cmdKey), enabled: true)
             case .imageCopy: Shortcut(keyCode: UInt32(kVK_ANSI_C), modifiers: UInt32(cmdKey | shiftKey), enabled: true)
             case .imageUndo: Shortcut(keyCode: UInt32(kVK_ANSI_Z), modifiers: UInt32(cmdKey), enabled: true)
@@ -280,6 +290,8 @@ extension ShortcutService {
             case .imageHighlight: .highlight
             case .imagePixelate: .pixelate
             case .imageBlur: .blur
+            case .imageHighlighter: .highlighter
+            case .imageBlackout: .blackout
             default: nil
             }
         }
