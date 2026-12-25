@@ -701,7 +701,7 @@ struct AnnotationEditorWindow: View {
         let shapes = model.shapes
         let bindings = model.bindings
         let backgroundSettings = model.backgroundSettings
-        let hasContent = !shapes.isEmpty || backgroundSettings.hasRenderableContent || model.hasImageEdits
+        let hasContent = model.hasContent
         let hadDocument = ScreenshotHistoryStore.shared.hasEditDocument(for: sourceURL)
 
         // Nothing drawn and nothing previously saved: there is no work to lose.
@@ -740,7 +740,7 @@ struct AnnotationEditorWindow: View {
         }
 
         if updatingExport {
-            lastExportURL = try ScreenshotFileActions.saveCapture(
+            lastExportURL = try await ScreenshotFileActions.saveCaptureInBackground(
                 from: resultURL, for: sourceURL, replacing: exportURL)
         }
         model.markSaved()

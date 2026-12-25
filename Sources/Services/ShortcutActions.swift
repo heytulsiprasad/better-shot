@@ -103,6 +103,12 @@ extension ShortcutService {
                 guard alert.runModal() == .alertSecondButtonReturn else { return }
             }
             overlay.clearAll()
+        case .toggleDesktopIcons:
+            if DesktopCover.shared.isShown(for: .user) {
+                DesktopCover.shared.hide(for: .user)
+            } else if ScreenCapturePermission.isReadyToCapture() {
+                await DesktopCover.shared.show(for: .user)
+            }
         default: break // Editor actions are dispatched only by their own window.
         }
     }

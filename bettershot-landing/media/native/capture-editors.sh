@@ -14,6 +14,8 @@ objects=()
 for object in .build/Build/Intermediates.noindex/BetterShot.build/Debug/BetterShot.build/Objects-normal/"$arch"/*.o; do
     [[ "$object" == */BetterShotApp.o ]] || objects+=("$object")
 done
+objects+=(.build/Build/Products/Debug/libwebp.o
+    -Xcc -fmodule-map-file=.build/Build/Intermediates.noindex/GeneratedModuleMaps/libwebp.modulemap)
 swiftc -parse-as-library -module-cache-path .build/ExportCheckModules \
     -I .build/Build/Products/Debug bettershot-landing/media/native/CaptureEditors.swift \
     "${objects[@]}" .build/Build/Products/Debug/DockProgress.o -o "$app/Contents/MacOS/BetterShotMedia"

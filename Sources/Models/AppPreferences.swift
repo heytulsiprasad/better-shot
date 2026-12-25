@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum AppPreferences {
     // MARK: - Keys
@@ -172,11 +173,7 @@ enum AppPreferences {
 
     // MARK: - Export
     static var exportFormat: ExportFormat {
-        get {
-            guard let raw = UserDefaults.standard.string(forKey: exportFormatKey),
-                  let fmt = ExportFormat(rawValue: raw) else { return .png }
-            return fmt
-        }
+        get { ExportFormat(stored: UserDefaults.standard.string(forKey: exportFormatKey)) }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: exportFormatKey) }
     }
 
@@ -295,6 +292,12 @@ enum AppPreferences {
         set { UserDefaults.standard.set(newValue, forKey: historyRetentionKey) }
     }
 
+    /// Upstream builds read a missing limit as 100 and delete the rest, so store the default for anyone who goes back to one.
+    /// Run after `OnboardingState.prepareForLaunch`, which reads any stored preference as an earlier install.
+    static func storeHistoryLimit(defaults: UserDefaults = .standard) {
+        if defaults.object(forKey: historyRetentionKey) == nil { defaults.set(0, forKey: historyRetentionKey) }
+    }
+
     // MARK: - Default Beautifier Config
     static var defaultBeautifierConfig: BeautifierConfig {
         get {
@@ -384,22 +387,34 @@ enum OverlayCardSize: String, CaseIterable, Identifiable {
     }
 }
 
-/// Formats ImageIO can encode. macOS decodes WebP but cannot write it.
-enum ExportFormat: String, CaseIterable {
-    case png, jpeg
+/// The formats for saved screenshots. Settings offers the `available` ones.
+nonisolated enum ExportFormat: String, CaseIterable {
+    case png, jpeg, heic, avif, webp
 
-    var utType: String {
+    /// The formats that this Mac can write. Not every Mac has an encoder for HEIC and AVIF.
+    static let available = allCases.filter { ImageFileWriter.canWrite($0.contentType) }
+
+    /// PNG replaces an unknown choice and one that this Mac cannot write.
+    init(stored raw: String?) {
+        self = Self.available.first { $0.rawValue == raw } ?? .png
+    }
+
+    var title: String {
+        self == .webp ? "WebP" : rawValue.uppercased()
+    }
+
+    var contentType: UTType {
         switch self {
-        case .png: return "public.png"
-        case .jpeg: return "public.jpeg"
+        case .png: .png
+        case .jpeg: .jpeg
+        case .heic: .heic
+        case .avif: UTType(importedAs: "public.avif")
+        case .webp: .webP
         }
     }
 
     var fileExtension: String {
-        switch self {
-        case .png: return "png"
-        case .jpeg: return "jpg"
-        }
+        self == .jpeg ? "jpg" : rawValue
     }
 
     var usesLossyQuality: Bool {

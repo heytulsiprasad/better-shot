@@ -204,7 +204,16 @@ captures stay live. The setting is disabled while native selection is on, and
 native mode must never snapshot displays.
 `Tests/FrozenScreenFrameCheck.swift` covers crop origins, scales, and PNG pixels.
 Window screenshots use `/usr/sbin/screencapture -i -w`, retaining cancellation,
-shadow options, native pixel dimensions, and private PNG staging.
+native pixel dimensions, and private PNG staging. Settings > Capture > Window adds
+the window's shadow and a background of its own. `ScreenCapture.windowDetails` hands
+that look and the clicked window's title to `CaptureOrchestrator`, `CaptureRecord.look`
+keeps it, and the editor opens with it as an editable background. The picker tells
+neither where it was clicked nor whether Shift was held, so `lastClick` reads the click
+count, the pointer, and the modifier state while the picker is open. Never replace that
+with an event monitor. Shift leaves out only the background: the picture that the user
+accepted stays as it is, and no second shot replaces it.
+The pointer, menu bar, and desktop icon options change the shot itself. Every way out
+of a capture must end `DesktopCover.show(for: .capture)`.
 OCR and color results copy through `CaptureOrchestrator.completeTextCapture`;
 empty OCR must not erase the clipboard.
 Recording areas use BetterShot's adjustable AppKit selector.
@@ -236,6 +245,22 @@ Image-editor Save commits to history and creates or atomically replaces the
 associated export, even for an untouched image. Copy and Share do not update
 that export. Export opens a save panel for a new destination.
 
+The 1x size, sRGB, and border options change the delivered picture and never the raw
+capture. `CaptureFinish` runs when the card is rendered and inside
+`AnnotationRenderer.render`, so the card, clipboard, saved file, upload, and editor
+export agree. `ImageFileWriter` writes every picture format: HEIC and AVIF are offered
+only where ImageIO can encode them, WebP comes from the libwebp package
+(`Resources/Licenses/libwebp.txt`), and a picture that a format cannot hold becomes a
+PNG, beside the export that is there already. The editor's Save encodes off the main
+actor (`saveCaptureInBackground`). `Tests/run-exports.sh` links libwebp by
+hand. `CaptureNamePanel` asks for a name before staging. The next capture answers it, one
+that waits already keeps it closed, and quitting keeps the capture in History, or in the
+save folder when History cannot take it. After a Discard that the Trash refuses, the
+capture only gets its card.
+`Tests/CaptureFinishCheck.swift`, `Tests/ExportFormatCheck.swift`, and
+`Tests/Features/CaptureOutputChecks.swift` cover these rules. The last one also takes
+real captures, but only on a CI machine, because it moves the pointer.
+
 A recording package's `exportPath` metadata names its save-folder file.
 `RecordingDeliverable.save` replaces that file in its own format while it exists,
 and otherwise writes a new file and records it. Video-editor Save re-renders it;
@@ -244,13 +269,30 @@ in `Tests/ExportIntegration.swift` covers this against the production editor.
 
 [ScreenshotFileNaming](Sources/BetterShot/ScreenshotFileNaming.swift) is the shared,
 Foundation-only deliverable name renderer. Preserve sanitization and keep
-previews from advancing counters. Recording package directory names identify
-projects and must not change with the deliverable template.
+previews from advancing counters. `{app}` and `{window}` hold text from other apps,
+so only their cleaned and shortened form may reach a name; a recording gets them from its
+source. `uniqueURL` picks every free name. It never gives out one that an edited picture
+needs for its `.base` original or its `.bettershot` edits, and a number goes before `@2x`.
+Recording package directory
+names identify projects and must not change with the deliverable template.
 `captureName` already removes the format extension; append the requested
 extension without stripping another dotted suffix. Video saves stage the complete
 copy/remux before replacing an export, and choose collision-free default names
 after asynchronous conversion. Keep the naming and failed-save regressions in
 `Tests/ExportIntegration.swift` against these production paths.
+
+### History and upgrades
+
+`HistoryStore` never loses the list of captures. Without a chosen retention limit it
+keeps everything, and `AppPreferences.storeHistoryLimit` stores that choice, because
+upstream builds read a missing limit as 100 and delete the rest. A manifest with a
+damaged entry is copied to `history-unreadable.json` before it is replaced, and one
+that cannot be read or copied is not replaced at all. `AfterCaptureActions.keepEarlierBehavior`
+writes down what the fork's 0.3.7 build did without a setting; it recognizes that build by
+the file names in its history. `MediaGalleryItem.deleteLocal` serves both Media Gallery and
+the history bar (`CaptureHistoryOverlay`): it leaves files that belong to another capture
+and refuses a recording that is open in the editor. `checkEarlierLibrarySurvives`,
+`checkScreenshotSavingDefaults`, and `checkGalleryDeletion` cover these rules.
 
 ### Editing, rendering, and persistence
 
@@ -531,9 +573,10 @@ Use short, descriptive commit messages, such as
 reviewer understand the problem, change, and validation without reading the
 original conversation.
 
-[CI](.github/workflows/build.yml) currently runs `make release` and checks that the
-app exists. It does **not** run the full regression suite, so a green CI build
-alone does not replace local validation.
+CI runs the standalone and integration checks on every push
+([checks.yml](.github/workflows/checks.yml)) and `make release` for `main` and pull
+requests ([build.yml](.github/workflows/build.yml)). Neither covers live capture,
+permissions, or global shortcuts, so test those by hand.
 
 [version.json](version.json) is the version source. Do not bump a version or
 publish release binaries as part of a routine contribution. `make ship` is a

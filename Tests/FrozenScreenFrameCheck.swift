@@ -51,7 +51,10 @@ enum FrozenScreenFrameCheck {
         let exported = CGImageSourceCreateImageAtIndex(source, 0, nil)!
         precondition(exported.width == cropped.width && exported.height == cropped.height)
         precondition(rgba(exported) == rgba(cropped), "PNG must retain the frozen pixels regardless of decoded channel layout")
-        print("FrozenScreenFrameCheck passed: display origins, 1x/2x crops, orientation, bounds, and lossless PNG pixels")
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as! [CFString: Any]
+        let dpi = (properties[kCGImagePropertyDPIWidth] as! NSNumber).doubleValue
+        precondition(abs(dpi - 144) < 0.1, "A frozen Retina capture must state its resolution like a live one, got \(dpi)")
+        print("FrozenScreenFrameCheck passed: display origins, 1x/2x crops, orientation, bounds, and lossless PNG pixels at 144 dpi")
     }
 
     private static func rgba(_ image: CGImage) -> [UInt8] {

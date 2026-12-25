@@ -30,11 +30,14 @@ struct MediaGalleryItem: Identifiable {
         return url
     }
 
+    /// `records` narrows the list to some captures of the history; nil takes all of them.
     @MainActor
-    static func collect(history: HistoryStore, edits: [ScreenshotHistoryItem],
+    static func collect(history: HistoryStore, records: [CaptureRecord]? = nil, edits: [ScreenshotHistoryItem],
                         projects: [RecordingProjectSummary]) -> [Self] {
         var result: [Self] = []
         var representedPaths: [String: Int] = [:]
+        // A stored original is a capture of its own, even when it was saved under a file name that another one had before.
+        var withOriginal: Set<Int> = []
         for item in edits {
             let session = item.recordingSession
                 ?? RecordingSession.sessionDirectory(containing: item.url).map { RecordingSession(directoryURL: $0) }
@@ -58,19 +61,22 @@ struct MediaGalleryItem: Identifiable {
                 }
             }
         }
-        for record in history.records {
+        for record in records ?? history.records {
             let raw = history.urlForRecord(record)
             let session = RecordingSession.sessionDirectory(containing: raw).map { RecordingSession(directoryURL: $0) }
             let display = session?.deliverableURL ?? history.displayURLForRecord(record)
             let paths = [raw.path, display.path] + [record.beautifiedPath].compactMap { $0 }
             let files = paths.flatMap { localFiles(for: URL(fileURLWithPath: $0), kind: record.kind) }
-            if let index = paths.compactMap({ representedPaths[URL(fileURLWithPath: $0).standardizedFileURL.path] }).first {
+            if let index = paths.compactMap({ representedPaths[URL(fileURLWithPath: $0).standardizedFileURL.path] })
+                .first(where: { !record.isManaged || !withOriginal.contains($0) }) {
+                if record.isManaged { withOriginal.insert(index) }
                 result[index].captureIDs.append(record.id)
                 result[index].deletionURLs += files
                 if result[index].cloudURL == nil { result[index].cloudURL = cloudLink(record.shareURL) }
                 continue
             }
             for path in paths { representedPaths[URL(fileURLWithPath: path).standardizedFileURL.path] = result.count }
+            if record.isManaged { withOriginal.insert(result.count) }
             if let session { representedPaths[session.screenURL.standardizedFileURL.path] = result.count }
             result.append(Self(id: record.id.uuidString, title: record.displayName,
                 createdAt: record.createdAt, kind: record.kind, localURL: display,
@@ -441,13 +447,13 @@ struct MediaGalleryCard: View {
         .accessibilityAction(named: "Select", onSelect)
         .help(item.title + (item.hasLocalFile ? " — Double-click to open. Right-click for actions." : " — Local source unavailable for editing."))
         .disabled(deleting)
-        .alert(cloud ? "Delete this cloud share?" : "Move this capture to Trash?", isPresented: $confirmingDelete) {
+        .alert(cloud ? "Delete this cloud share?" : MediaGalleryItem.trashQuestion, isPresented: $confirmingDelete) {
             Button(cloud ? "Delete Cloud Share" : "Move to Trash", role: .destructive) { delete() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(cloud
                 ? "The shared copy of “\(item.title)” will be permanently deleted and its link will stop working. Local files stay on your Mac."
-                : "“\(item.title)” and its local source and edit files will move to Trash. Close its editor first. Existing cloud shares stay online.")
+                : MediaGalleryItem.trashWarning(item.title))
         }
         .task(id: [item.previewURL.path, String(describing: item.modifiedAt)]) {
             let source = HistoryStore.ThumbnailSource(url: item.previewURL, kind: item.kind)

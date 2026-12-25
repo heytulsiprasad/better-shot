@@ -12,6 +12,9 @@ objects=()
 for object in "$derived"/Build/Intermediates.noindex/BetterShot.build/"$configuration"/BetterShot.build/Objects-normal/"$arch"/*.o; do
     [[ "$object" == */BetterShotApp.o ]] || objects+=("$object")
 done
+# The app's module imports the C module of this package, so whoever imports the app needs its module map too.
+objects+=("$derived/Build/Products/$configuration/libwebp.o"
+    -Xcc "-fmodule-map-file=$derived/Build/Intermediates.noindex/GeneratedModuleMaps/libwebp.modulemap")
 if [[ "${BETTERSHOT_CHECK_SCROLL_CAPTURE:-0}" == "1" ]]; then
     swiftc -parse-as-library -module-cache-path .build/ExportCheckModules \
         -I "$derived/Build/Products/$configuration" Tests/ScrollCaptureIntegration.swift \

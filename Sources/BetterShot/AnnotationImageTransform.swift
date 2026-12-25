@@ -91,10 +91,9 @@ enum AnnotationImageTransform: CaseIterable {
         context.draw(image, in: CGRect(origin: .zero, size: sourceSize))
         guard let transformed = context.makeImage() else { return nil }
         let destinationURL = ScreenshotFileNaming.scratchURL("Transform", extension: "png")
-        guard let destination = CGImageDestinationCreateWithURL(destinationURL as CFURL,
-            UTType.png.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(destination, transformed, nil)
-        guard CGImageDestinationFinalize(destination) else {
+        do {
+            try ImageFileWriter.write(transformed, to: destinationURL, as: .png, quality: 1, dpi: ImageFileWriter.dpi(of: source))
+        } catch {
             try? FileManager.default.removeItem(at: destinationURL)
             return nil
         }

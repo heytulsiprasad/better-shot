@@ -169,7 +169,7 @@ struct GeneralSettingsTab: View {
 
     private var exportFormat: Binding<ExportFormat> {
         Binding(
-            get: { ExportFormat(rawValue: exportFormatRaw) ?? .png },
+            get: { ExportFormat(stored: exportFormatRaw) },
             set: { exportFormatRaw = $0.rawValue }
         )
     }
@@ -191,9 +191,12 @@ struct GeneralSettingsTab: View {
     }
 
     private var formatCaption: String {
-        switch ExportFormat(rawValue: exportFormatRaw) ?? .png {
+        switch ExportFormat(stored: exportFormatRaw) {
         case .jpeg: "Much smaller files. A little detail is lost every time one is saved."
         case .png: "Keeps every pixel exactly as captured, the safer choice for text."
+        case .heic: "Smaller than JPEG at the same quality. Apple devices open it, many websites do not."
+        case .avif: "Smaller still. Browsers show it, but some apps cannot open it."
+        case .webp: "Smaller than JPEG, made for the web. Colors are always sRGB. At 100% nothing else is lost."
         }
     }
 
@@ -273,10 +276,11 @@ struct GeneralSettingsTab: View {
                             .disabled(fileNameCounter == 1)
                     }
                 }
+                FileNameOptionRows()
                 SettingsDivider()
                 SettingToggle("Copy to the clipboard", caption: "Every new screenshot is ready to paste.", isOn: $copyAfterSave)
                 SettingsDivider()
-                SettingToggle("Play a shutter sound", isOn: $playSound)
+                ShutterSoundRow(isOn: $playSound)
             } footer: {
                 Text("Capture & Copy, Edit, and Pin shortcuts skip automatic saving.")
             }
@@ -288,15 +292,15 @@ struct GeneralSettingsTab: View {
             SettingsGroup("File Format") {
                 SettingRow("Save as", caption: formatCaption) {
                     Picker("Save as", selection: exportFormat) {
-                        ForEach(ExportFormat.allCases, id: \.self) { format in
-                            Text(format.rawValue.uppercased()).tag(format)
+                        ForEach(ExportFormat.available, id: \.self) { format in
+                            Text(format.title).tag(format)
                         }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .fixedSize()
                 }
-                if (ExportFormat(rawValue: exportFormatRaw) ?? .png).usesLossyQuality {
+                if ExportFormat(stored: exportFormatRaw).usesLossyQuality {
                     SettingsDivider()
                     InspectorSlider("Quality", value: Binding(
                         get: { CGFloat(exportQuality) },
@@ -304,6 +308,7 @@ struct GeneralSettingsTab: View {
                     ), range: 0.1...1, format: .percent(step: 0.05))
                     .settingsRowPadding()
                 }
+                PictureOptionRows()
             }
 
             SettingsGroup("Default Look") {
@@ -423,7 +428,7 @@ struct GeneralSettingsTab: View {
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
                     .fixedSize()
-                    .help("Add a date, a random string, or a counter")
+                    .help("Add a date, the app in front, a counter, and more")
                     .accessibilityLabel("Insert into the file name")
                 }
             }
@@ -461,8 +466,8 @@ struct GeneralSettingsTab: View {
     private func refreshFileNamePreview() {
         fileNamePreview = ScreenshotFileNaming.fileName(
             template: fileNameTemplate,
-            extension: (ExportFormat(rawValue: exportFormatRaw) ?? .png).fileExtension,
-            context: .init(counter: fileNameCounter)
+            extension: ExportFormat(stored: exportFormatRaw).fileExtension,
+            context: .init(counter: fileNameCounter, subject: .init(app: "Safari", window: "Start Page"))
         )
     }
 
@@ -492,6 +497,7 @@ struct GeneralSettingsTab: View {
         playSound = true
         exportFormatRaw = ExportFormat.png.rawValue
         exportQuality = 0.9
+        AppPreferences.resetSavingOptions()
         fileNameTemplate = ScreenshotFileNaming.defaultTemplate
         fileNameCounter = 1
         refreshFileNamePreview()
@@ -986,6 +992,8 @@ struct CaptureSettingsTab: View {
                         : "Draw an area, then press Return to capture it or drag its handles to adjust it. Space switches to window selection, and Escape cancels.")
             }
 
+            CaptureContentsSettings()
+
             SettingsGroup("After Capture") {
                 SettingToggle("Open the editor straight away", caption: "Otherwise a preview card appears. Automatic saving follows General \u{203A} Saving.", isOn: $openEditorAfterCapture)
                 SettingsDivider()
@@ -999,6 +1007,7 @@ struct CaptureSettingsTab: View {
         }
         .alert("Restore Capture settings to their defaults?", isPresented: $isConfirmingReset) {
             Button("Restore Defaults", role: .destructive) {
+                AppPreferences.resetCaptureContents()
                 selfTimerRaw = 0
                 overlayFollowsMouse = true
                 overlayPinnedDisplayIDRaw = 0

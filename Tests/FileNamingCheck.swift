@@ -19,8 +19,71 @@ enum FileNamingCheck {
         checkKind(date: date)
         checkCounterSpending()
         checkUniqueURL()
+        checkAppAndWindow(date: date)
+        checkUTC(context: context)
+        checkSuffix(context: context)
+        checkTypedNames()
 
-        print("file naming: 10 groups checked")
+        print("file naming: 14 groups checked")
+    }
+
+    /// Any app can put any text into its window's title, and that text becomes part of a path.
+    private static func checkAppAndWindow(date: Date) {
+        func name(_ template: String, app: String = "Safari", window: String) -> String {
+            ScreenshotFileNaming.fileName(template: template, extension: "png",
+                context: .init(date: date, subject: .init(app: app, window: window)))
+        }
+        assert(name("{app} {window}", window: "Start Page") == "Safari Start Page.png")
+        assert(name("{window}", window: "..//../etc:\u{0}\u{202E}pass\nwd") == "etcpasswd.png",
+               "a title must not carry separators, control characters, or leading dots, got \(name("{window}", window: "..//../etc:\u{0}\u{202E}pass\nwd"))")
+        assert(name("a-{window}", window: ".hidden") == "a-hidden.png", "leading dots go before the title joins the name")
+        assert(name("{window}", window: String(repeating: "x", count: 300)) == String(repeating: "x", count: 80) + ".png",
+               "a title gives at most 80 characters")
+        assert(name("{window}", window: "{uuid}") == "{uuid}.png", "a title is text, never a template")
+
+        let japanese = name("{window} {date}", window: String(repeating: "\u{65E5}", count: 300))
+        assert(japanese.hasSuffix(" 2025-09-17.png") || japanese.hasSuffix(" 2025-09-18.png"),
+               "a long title must leave room for the rest, got \(japanese)")
+        let widest = name(String(repeating: "\u{65E5}", count: 300), window: "")
+        assert(widest.utf8.count <= 204, "the file system counts bytes, got \(widest.utf8.count)")
+
+        // Finder without a window, an app that hides its titles, and nothing known at all.
+        for empty in ["", "   ", "...", "/"] {
+            assert(name("{window}", window: empty) == "Safari.png", "an empty title falls back to the app")
+            assert(name("{window}", app: empty, window: empty) == "Screenshot.png", "nothing known falls back to the kind")
+            assert(name("{app}", app: empty, window: "Title") == "Screenshot.png", "an empty app falls back to the kind")
+        }
+        assert(ScreenshotFileNaming.tokenNames(in: "{app}{window}") == ["app", "window"])
+    }
+
+    private static func checkUTC(context: ScreenshotFileNaming.Context) {
+        assert(ScreenshotFileNaming.render("{utcdate} {utctime}", context: context) == "2025-09-17 13-30-02",
+               "UTC does not depend on this Mac's time zone, got \(ScreenshotFileNaming.render("{utcdate} {utctime}", context: context))")
+        assert(ScreenshotFileNaming.render("{utcdate:yyyyMMdd}T{utctime:HHmm}Z", context: context) == "20250917T1330Z")
+    }
+
+    private static func checkSuffix(context: ScreenshotFileNaming.Context) {
+        func name(_ template: String) -> String {
+            ScreenshotFileNaming.fileName(template: template, extension: "png", suffix: "@2x", context: context)
+        }
+        assert(name("shot") == "shot@2x.png", "the suffix goes before the extension, got \(name("shot"))")
+        assert(name("shot.png") == "shot@2x.png", "also when the template brings the extension, got \(name("shot.png"))")
+        assert(name("shot.{ext}") == "shot@2x.png")
+        assert(name(String(repeating: "x", count: 500)).hasSuffix("x@2x.png"), "a long name keeps the suffix")
+    }
+
+    private static func checkTypedNames() {
+        func name(_ text: String) -> String? { ScreenshotFileNaming.fileName(typed: text, extension: "png") }
+        assert(name("Invoice 12") == "Invoice 12.png")
+        assert(name("Invoice.png") == "Invoice.png", "a typed extension is not doubled")
+        assert(name("v2.1") == "v2.1.png", "a dot does not make an extension")
+        assert(name("../a/b") == "ab.png", "a typed name stays in its folder")
+        assert(name("{date}") == "{date}.png", "tokens belong to the template")
+        assert(name("  ") == nil && name("/") == nil, "nothing usable is no name")
+        for typed in ["Invoice 1", "Invoice 1@2x", "Invoice 1@2x.png"] {
+            let retina = ScreenshotFileNaming.fileName(typed: typed, extension: "png", suffix: "@2x")
+            assert(retina == "Invoice 1@2x.png", "a typed name gets the suffix once, got \(retina ?? "nil")")
+        }
     }
 
     /// Two captures can render the same name; the second must not overwrite the first.
@@ -40,6 +103,18 @@ enum FileNamingCheck {
                 .contains { FileManager.default.fileExists(atPath: $0.path) }
         }
         assert(companionFree.lastPathComponent == "c-1.png", "a name whose companion exists is taken, got \(companionFree.lastPathComponent)")
+
+        // An edited picture has its base and its edits beside it, and nothing may take their place.
+        for existing in ["shot@2x.png", "d.base.webp", "e.base.png", "f.png.bettershot"] {
+            FileManager.default.createFile(atPath: taken.appendingPathComponent(existing).path, contents: Data())
+        }
+        for (wanted, expected) in [
+            ("shot@2x.png", "shot-1@2x.png"), ("d.webp", "d-1.webp"), ("e.webp", "e-1.webp"), ("f.png", "f-1.png"),
+            ("Report.base.png", "Report.base-1.png"), ("Report.BASE.png", "Report.BASE-1.png"), ("database.png", "database.png"),
+        ] {
+            let name = ScreenshotFileNaming.uniqueURL(for: wanted, in: taken, separator: "-").lastPathComponent
+            assert(name == expected, "\(wanted) must become \(expected), got \(name)")
+        }
     }
 
     /// `currentFileName` has a side effect, which is why it is a function and

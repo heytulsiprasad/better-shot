@@ -11,12 +11,16 @@ final class HistoryStore {
     private(set) var records: [CaptureRecord] = []
     private let storageDir: URL
     private let manifestURL: URL
+    /// The manifest on disk has entries that are neither loaded nor backed up, so replacing it would lose them.
+    private var isManifestAtRisk = false
 
     init(storageDirectory: URL? = nil) {
         storageDir = storageDirectory ?? ScreenshotHistoryStore.applicationSupportDirectory
         manifestURL = storageDir.appendingPathComponent("history.json")
 
         try? FileManager.default.createDirectory(at: storageDir, withIntermediateDirectories: true)
+        // Early editor builds kept their own list in this file. Let the editor take it over before this store saves here.
+        if storageDirectory == nil { _ = ScreenshotHistoryStore.shared }
         loadRecords()
     }
 
@@ -26,9 +30,10 @@ final class HistoryStore {
     /// was given when it was taken; defaults to the source file's own name.
     /// The stored copy keeps the source's extension, since that is its format.
     /// `companion` maps a storage URL to a file that will be written beside it;
-    /// the chosen name leaves that path free too.
+    /// the chosen name leaves that path free too. `look` is what the editor opens the capture with.
     func importCapture(from tempURL: URL, named fileName: String? = nil, deleteSource: Bool = true,
-                       kind: CaptureKind = .screenshot, companion: ((URL) -> URL)? = nil) -> CaptureRecord? {
+                       kind: CaptureKind = .screenshot, look: BeautifierConfig? = nil,
+                       companion: ((URL) -> URL)? = nil) -> CaptureRecord? {
         let kind = CaptureKind.resolved(for: tempURL, fallback: kind)
         let name = fileName ?? tempURL.lastPathComponent
         let storedName = ScreenshotFileNaming.fileName(of: URL(fileURLWithPath: name), extension: tempURL.pathExtension)
@@ -45,13 +50,14 @@ final class HistoryStore {
         }
 
         let size = Self.pixelSize(of: destURL, kind: kind)
-        let record = CaptureRecord(
+        var record = CaptureRecord(
             filename: destURL.lastPathComponent,
             name: name,
             pixelWidth: size.width,
             pixelHeight: size.height,
             kind: kind
         )
+        record.look = look
         insert(record)
 
         if deleteSource {
@@ -95,6 +101,7 @@ final class HistoryStore {
     }
 
     private func insert(_ record: CaptureRecord) {
+        if isManifestAtRisk { loadRecords() }
         records.insert(record, at: 0)
         trimToRetentionLimit()
         saveRecords()
@@ -158,6 +165,13 @@ final class HistoryStore {
                     && urlForRecord(record).standardizedFileURL.deletingLastPathComponent().path == packagePath
                     && RecordingSession.isSessionDirectory(URL(fileURLWithPath: packagePath, isDirectory: true)))
         }
+    }
+
+    /// The background that the untouched capture at `url` got for itself. Few captures have one, so this is quick
+    /// in a large library.
+    func look(ofCaptureAt url: URL) -> BeautifierConfig? {
+        let path = url.standardizedFileURL.path
+        return records.first { $0.look != nil && urlForRecord($0).standardizedFileURL.path == path }?.look
     }
 
     func displayURLForRecord(_ record: CaptureRecord) -> URL {
@@ -226,7 +240,7 @@ final class HistoryStore {
     func forgetLocalRecords(ids: Set<UUID>) throws {
         guard !ids.isEmpty else { return }
         let remaining = records.filter { !ids.contains($0.id) || $0.shareURL != nil }
-        try JSONEncoder().encode(remaining).write(to: manifestURL, options: .atomic)
+        try writeManifest(remaining)
         records = remaining
     }
 
@@ -237,7 +251,7 @@ final class HistoryStore {
             remaining[index].shareURL = nil
         }
         remaining.removeAll { $0.shareURL == nil && !FileManager.default.fileExists(atPath: urlForRecord($0).path) }
-        try JSONEncoder().encode(remaining).write(to: manifestURL, options: .atomic)
+        try writeManifest(remaining)
         records = remaining
     }
 
@@ -292,20 +306,26 @@ final class HistoryStore {
         init(from decoder: Decoder) { record = try? CaptureRecord(from: decoder) }
     }
 
+    /// Also runs again after a load that failed, so it adds to the captures taken since then.
     private func loadRecords() {
+        isManifestAtRisk = false
         guard FileManager.default.fileExists(atPath: manifestURL.path) else { return }
-        let stored = (try? Data(contentsOf: manifestURL))
-            .flatMap { try? JSONDecoder().decode([StoredRecord].self, from: $0) }
+        guard let data = try? Data(contentsOf: manifestURL) else {
+            isManifestAtRisk = true
+            return
+        }
+        let stored = try? JSONDecoder().decode([StoredRecord].self, from: data)
         let decoded = stored?.compactMap(\.record) ?? []
         let isDamaged = stored?.count != decoded.count
         if isDamaged {
             // The next save replaces the manifest, and with it the only list of the files
-            // behind the entries that did not decode. Put the original aside first.
-            let aside = ScreenshotFileNaming.uniqueURL(for: "history-unreadable.json", in: storageDir, separator: "-")
-            try? FileManager.default.moveItem(at: manifestURL, to: aside)
+            // behind the entries that did not decode. Keep a copy of the original first.
+            let copy = ScreenshotFileNaming.uniqueURL(for: "history-unreadable.json", in: storageDir, separator: "-")
+            do { try data.write(to: copy, options: .atomic) } catch { isManifestAtRisk = true }
         }
+        let known = Set(records.map(\.id))
         // Filter out records whose files no longer exist
-        records = decoded.map { record in
+        records += decoded.filter { !known.contains($0.id) }.map { record in
             var record = record
             record.kind = CaptureKind.resolved(for: urlForRecord(record), fallback: record.kind)
             return record
@@ -341,8 +361,10 @@ final class HistoryStore {
         URL(fileURLWithPath: path).standardizedFileURL.path.hasPrefix(storageDir.standardizedFileURL.path + "/")
     }
 
-    private func saveRecords() {
-        guard let data = try? JSONEncoder().encode(records) else { return }
-        try? data.write(to: manifestURL, options: .atomic)
+    private func saveRecords() { try? writeManifest(records) }
+
+    private func writeManifest(_ list: [CaptureRecord]) throws {
+        guard !isManifestAtRisk else { throw CocoaError(.fileReadUnknown, userInfo: [NSFilePathErrorKey: manifestURL.path]) }
+        try JSONEncoder().encode(list).write(to: manifestURL, options: .atomic)
     }
 }
