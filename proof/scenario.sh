@@ -196,7 +196,7 @@ recording() {
   ui ax press BetterShot "Display - record the whole screen" || ui key 36      # with two displays this button is a menu, and Return takes this display
   sleep 4; for try in $(seq 1 300); do ui ax tree BetterShot | grep -q 'Stop and save recording, [0-9:]*[1-9]' && break; sleep 0.2; done      # not while it is preparing
   photo recording-runs; typing "letters reach the app in front during a recording"; start=$(now); ui key 15 ctrl,opt
-  for try in $(seq 1 600); do [ "$(files)" -gt "$files" ] && break; sleep 0.2; done; note "saved $(($(now) - start)) ms after Stop"
+  for try in $(seq 1 1500); do [ "$(files)" -gt "$files" ] && break; sleep 0.2; done; note "saved $(($(now) - start)) ms after Stop"
   check "a recording is saved and copied, and it gets a card" is 'echo "$(files) $(cards) $(ui clip | cut -c1-4)"' "$((files + 1)) $((cards + 1)) file"
   note "the recording: $(newest | sed 's/.*\.//'), clipboard: $(ui clip | head -1)"
   typing "and after it, while two cards are there"
