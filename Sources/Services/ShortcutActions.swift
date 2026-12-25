@@ -91,7 +91,8 @@ extension ShortcutService {
             panel.allowsMultipleSelection = true
             panel.message = "Choose images or projects to annotate in BetterShot."
             NSApp.activate(ignoringOtherApps: true)
-            if panel.runModal() == .OK {
+            // `runModal` would stop every upload and conversion until the panel closes.
+            if await panel.begin() == .OK {
                 for url in panel.urls { await OpenedFile.open(url) }
             }
         case .ocrFile:

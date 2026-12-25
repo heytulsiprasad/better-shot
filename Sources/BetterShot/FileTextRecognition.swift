@@ -14,7 +14,8 @@ enum FileTextRecognition {
         panel.allowsMultipleSelection = true
         panel.message = "Choose images or PDF documents. Their text goes to the clipboard."
         NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK else { return }
+        // `runModal` would stop every upload and conversion until the panel closes.
+        guard await panel.begin() == .OK else { return }
         await recognize(panel.urls, on: screen)
     }
 
