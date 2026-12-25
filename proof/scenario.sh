@@ -25,7 +25,7 @@ check() {                                                                      #
 is() { [ "$(eval "$1")" = "$2" ]; }                                            # a command and its answer
 section() { note "--- $1, after $((SECONDS - START)) s"; ui answers BetterShot || { alive; quit; launch 4; }; }
 press() {                                                                      # a click in the middle of a control
-  local at; at=$(ui ax center BetterShot "$1") || { note "NOT FOUND: $1"; return 1; }
+  local at; at=$(ui ax center BetterShot "$1") || { WRONG=$((WRONG + 1)); note "NOT FOUND: $1"; return 1; }
   ui click $at; sleep "${2:-0.4}"
 }
 pick() {                                                                       # the same in the inspector, which scrolls
@@ -35,7 +35,7 @@ pick() {                                                                       #
     [[ "$at" =~ ^[0-9]+$ ]] && [ "$at" -gt 150 ] && [ "$at" -lt 940 ] && { press "$1" "$2"; return; }
     ui move 270 600; if [[ "$at" =~ ^[0-9]+$ ]] && [ "$at" -le 150 ]; then ui scroll 0 60 "" 5; else ui scroll 0 -60 "" 5; fi
   done
-  note "NOT FOUND IN THE INSPECTOR: $1"; return 1
+  WRONG=$((WRONG + 1)); note "NOT FOUND IN THE INSPECTOR: $1"; return 1
 }
 tray() { local x y w h; read -r x y w h _ <<< "$(ui item BetterShot)"; TRAY=$((x + w / 2)); ui click $TRAY $((y + h / 2)); ui wait BetterShot 250 250 5000 420 > /dev/null; sleep 0.5; }
 menu() { shotrect "$1" $((TRAY - 190)) 0 380 "${2:-640}"; }                    # the open menu, with the menu bar above it
