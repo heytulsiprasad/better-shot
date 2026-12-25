@@ -901,7 +901,14 @@ extension AnnotationEditorModel {
             p.w *= sx
             shape.kind = .text(p)
         case var .image(p):
-            p.w *= sx; p.h *= sy
+            // It has to cover all that it covered, so it reaches over the leaning shape on both sides.
+            let shift = lean * p.h
+            let start = shape.isMirrored ? max(0, shift) : min(0, shift)
+            shape.x += start * cos(shape.rotation)
+            shape.y += start * sin(shape.rotation)
+            p.w = p.w * sx + abs(shift)
+            p.h *= sy
+            if uniform != 1 { p.scale = (p.scale ?? 1) * uniform }
             shape.kind = .image(p)
         }
     }
@@ -948,9 +955,13 @@ extension AnnotationEditorModel {
 
     /// Image history must never point at a History display URL, because annotation commits can
     /// replace that file while this editor stays open.
+        // How far the bottom edge moves along the top one, for each unit of the height that it was. A
+        // turned rectangle becomes such a leaning shape, which a rectangle can only follow roughly.
+        var lean = 0.0
     private func stableImageSnapshotURL(for url: URL) -> URL? {
         if ownedImageURLs.contains(url) { return url }
 
+            lean = c * s * (sy * sy - sx * sx) / hypot(c * sx, s * sy)
         let destinationURL = ScreenshotFileNaming.scratchURL("ImageSnapshot", extension: url.pathExtension)
 
         do {

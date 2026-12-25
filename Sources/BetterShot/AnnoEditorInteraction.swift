@@ -492,7 +492,10 @@ extension AnnoEditor {
             applyScale(
                 to: id, scaleX: scaleX, scaleY: scaleY,
                 anchor: anchor, selectionTransform: bounds.transform,
-                isWidthOnly: !handle.scalesY && !keepsRatio
+                isWidthOnly: !handle.scalesY && !keepsRatio,
+                // A redaction has to hide the picture that grows with it. It never gets weaker here,
+                // because the screenshot below it stays as it is.
+                redactionScale: keepsRatio ? Swift.max(1, abs(scaleX)) : 1
             )
         }
     }
@@ -504,7 +507,8 @@ extension AnnoEditor {
         scaleY: Double,
         anchor: Vec,
         selectionTransform: Mat,
-        isWidthOnly: Bool
+        isWidthOnly: Bool,
+        redactionScale: Double
     ) {
         guard let shape = document.shape(id) else { return }
         let toSelection = Mat.multiply(selectionTransform.inverse, shape.pageTransform)
@@ -536,6 +540,7 @@ extension AnnoEditor {
                 props.w = Swift.max(1, abs(props.w * sx))
                 props.h = Swift.max(1, abs(props.h * sy))
                 shape.kind = .redaction(props)
+                if redactionScale > 1 { props.scale = (props.scale ?? 1) * redactionScale }
             case var .highlight(props):
                 props.w = Swift.max(1, abs(props.w * sx))
                 props.h = Swift.max(1, abs(props.h * sy))

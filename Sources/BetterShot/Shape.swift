@@ -139,6 +139,9 @@ struct RedactionProps: Codable, Equatable {
     var kind: RedactionKind = .blur
     var w: Double = 100
     var h: Double = 100
+    /// How much larger the picture below is than when this was drawn; nil means 1. Radius and blocks grow
+    /// with it, or they would show again what they hid.
+    var scale: Double?
     /// 0...1; drives blur radius and pixel block size.
     var density: Double = 0.55
 }

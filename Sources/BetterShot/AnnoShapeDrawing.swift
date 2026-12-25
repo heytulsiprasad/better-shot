@@ -320,8 +320,8 @@ enum AnnoShapeDrawing {
 
         guard let sampled = sample(contextBounds) else { return }
         let processed: CGImage? = switch props.kind {
-        case .blur: blurred(sampled, density: props.density)
-        case .pixelate: pixelated(sampled, density: props.density)
+        case .blur: blurred(sampled, density: props.density, scale: scale)
+        case .pixelate: pixelated(sampled, density: props.density, scale: scale)
         }
         guard let processed else { return }
 
@@ -338,20 +338,23 @@ enum AnnoShapeDrawing {
             context.translateBy(x: 0, y: -contextBounds.midY)
         }
         context.draw(processed, in: contextBounds)
+        let scale = CGFloat(props.scale ?? 1)
         context.restoreGState()
     }
 
-    private static func blurred(_ image: CGImage, density: Double) -> CGImage? {
+    private static func blurred(_ image: CGImage, density: Double, scale: CGFloat) -> CGImage? {
         let input = CIImage(cgImage: image)
         let filter = CIFilter.gaussianBlur()
         filter.inputImage = input.clampedToExtent()
-        filter.radius = Float(RedactionImageProcessor.blurRadius(for: CGFloat(density)))
+        // Nothing is left to see before the radius is as long as the sample, whatever the scale says.
+        let radius = RedactionImageProcessor.blurRadius(for: CGFloat(density))
+        filter.radius = Float(Swift.min(radius * scale, Swift.max(radius, CGFloat(Swift.max(image.width, image.height)))))
         guard let output = filter.outputImage else { return nil }
         return ciContext.createCGImage(output, from: input.extent)
     }
 
-    private static func pixelated(_ image: CGImage, density: Double) -> CGImage? {
-        let block = RedactionImageProcessor.pixelBlockSize(for: CGFloat(density))
+    private static func pixelated(_ image: CGImage, density: Double, scale: CGFloat) -> CGImage? {
+        let block = Swift.max(1, RedactionImageProcessor.pixelBlockSize(for: CGFloat(density)) * scale)
         let lowWidth = Swift.max(1, Int(CGFloat(image.width) / block))
         let lowHeight = Swift.max(1, Int(CGFloat(image.height) / block))
         guard let low = CGContext(
