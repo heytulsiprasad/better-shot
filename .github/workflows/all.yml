@@ -1,5 +1,6 @@
 name: Live proof of all lanes
-# Builds the merged app once and runs the live scenario of every lane against it. This branch is never merged.
+# Builds the merged app once and runs the live scenario of every lane against it: on a Retina display for sharp pictures,
+# and on the plain one of these Macs for films. This branch is never merged.
 on:
   push:
     branches: ["proof/all"]
@@ -37,14 +38,17 @@ jobs:
           xcodebuild -quiet -project BetterShot.xcodeproj -scheme BetterShot -configuration Debug -derivedDataPath dd \
             CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= COMPILER_INDEX_STORE_ENABLE=NO build
   live:
-    name: ${{ matrix.lane }}
+    name: ${{ matrix.lane }}, ${{ matrix.stage }}
     needs: build
     runs-on: macos-26-intel
-    timeout-minutes: 30
+    timeout-minutes: 40
+    env: { STAGE: "${{ matrix.stage }}" }
     strategy:
       fail-fast: false
       matrix:
         lane: [selector, output, card, tools, canvas, recording, automation]
+        stage: [plain, retina]
+        exclude: [{ lane: recording, stage: retina }]
     steps:
       - uses: actions/checkout@v4
         with: { ref: "proof/live-${{ matrix.lane }}" }
@@ -53,11 +57,17 @@ jobs:
       - uses: actions/checkout@v4
         with: { ref: "proof/retina", path: "stage" }
       # Sharp pictures, and faults that only two pixels per point show. A film of four times the pixels is too much for a Mac without a GPU.
-      - name: Retina display and desktop picture
+      # The icon service of these Macs never answers, and the Dock, the Finder, and the file panels wait for it. Without it they
+      # take plain icons at once (actions/runner-images 14751).
+      - name: Display and desktop picture
         run: |
+          limit() { perl -e 'alarm shift; exec @ARGV' "$@" || true; }
+          agent="gui/$UID/com.apple.iconservices.iconservicesagent"
+          limit 20 launchctl bootout "$agent"; limit 20 launchctl disable "$agent"
+          defaults write com.apple.dock autohide -bool true; killall Dock || true; sleep 2
           clang -fobjc-arc -framework Cocoa stage/proof/retina.m -o "$RUNNER_TEMP/retina"
           mkdir -p evidence
-          if [ "${{ matrix.lane }}" = recording ]; then "$RUNNER_TEMP/retina" paint | tee evidence/stage.txt; exit; fi
+          if [ "$STAGE" = plain ]; then "$RUNNER_TEMP/retina" paint | tee evidence/stage.txt; exit; fi
           nohup "$RUNNER_TEMP/retina" > evidence/stage.txt 2>&1 &
           for i in $(seq 1 40); do grep -q "ready\|^no " evidence/stage.txt && break; sleep 0.5; done; cat evidence/stage.txt
         timeout-minutes: 3
@@ -67,4 +77,4 @@ jobs:
         run: find evidence -name '*.png' -size +2500k -print0 | xargs -0 -n 1 -P 4 sh -c 'sips -s format jpeg -s formatOptions 88 "$0" --out "${0%.png}.jpg" > /dev/null && rm "$0"'; du -sh evidence
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "live-${{ matrix.lane }}", path: evidence, retention-days: 5 }
+        with: { name: "live-${{ matrix.lane }}-${{ matrix.stage }}", path: evidence, retention-days: 5 }
