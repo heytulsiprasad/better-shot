@@ -1768,7 +1768,8 @@ private func checkPreviewOverlay(imageURL: URL) async throws {
     AppPreferences.overlayCardSize = .medium
     overlay.show(url: imageURL)
     let panel = NSApp.windows.first { $0.identifier?.rawValue == "BetterShot.CaptureOverlay" }!
-    precondition(panel.canBecomeKey && !panel.canBecomeMain, "Overlay actions must support native keyboard focus")
+    precondition(panel.canBecomeKey == KeyboardLoan.isInFront && !panel.canBecomeMain,
+                 "The deck must leave the keyboard with another app in front until something asks for it")
     let originalWidth = panel.frame.width
     AppPreferences.overlayCardSize = .large
     overlay.refreshSettings()

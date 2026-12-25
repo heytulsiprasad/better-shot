@@ -826,8 +826,21 @@ private final class PreviewDeckHostingView: NSHostingView<PreviewDeckView> {
 }
 
 private final class PreviewDeckPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
+    /// When a window goes away, such as the bar of a recording, AppKit gives the keyboard to the one that had it before, also
+    /// while another app is in front. There, the deck takes it only for something that asks, such as the share menu.
+    private var isAsked = false
+    override var canBecomeKey: Bool { isAsked || KeyboardLoan.isInFront }
     override var canBecomeMain: Bool { false }
+
+    override func makeKey() {
+        isAsked = true
+        super.makeKey()
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        isAsked = false
+    }
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .scrollWheel {

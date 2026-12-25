@@ -85,7 +85,7 @@ final class RecordingBarPresenter {
     }
 
     private func restoreFocus() {
-        previousApp?.activate()
+        if let previousApp { previousApp.activate() } else { KeyboardLoan.endWithoutWindow() }
         previousApp = nil
     }
 
@@ -166,9 +166,9 @@ final class RecordingBarPresenter {
             mode = .recording
             position(panel, displayID: displayID)
         }
-        // Without the keyboard: what somebody types now belongs in the recording. The bar that opens with BetterShot has taken
-        // it with a click, while another app stayed in front.
-        if !NSApp.isActive, NSApp.keyWindow != nil { panel.orderOut(nil) }
+        // Without the keyboard: what somebody types now belongs in the recording. A click on the bar that opens with BetterShot
+        // takes it, while another app stays in front.
+        if panel.isKeyWindow, !KeyboardLoan.isInFront { panel.orderOut(nil) }
         panel.orderFrontRegardless()
     }
 
@@ -325,8 +325,9 @@ final class RecordingBarPresenter {
 }
 
 private final class RecordingBarPanel: NSPanel {
+    /// During a recording, the app in front keeps the keyboard, also when another window of BetterShot goes away.
     override var canBecomeKey: Bool {
-        true
+        RecordingBarPresenter.shared.mode == .picker || KeyboardLoan.isInFront
     }
 
     override var canBecomeMain: Bool {
