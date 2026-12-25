@@ -1,14 +1,16 @@
 // Drives the real app on a test Mac. Points, origin at the top left of the main display.
 //   ui size                                   width height menu-bar-height scale
 //   ui key <code> [cmd,shift,opt,ctrl]        one key press (53 Escape, 36 Return, 49 Space, 123-126 arrows)
+//   ui modifiers                              the modifier keys that are down now: none, or a number
 //   ui type <text>
 //   ui hold <code|cmd|shift|opt|ctrl> <ms>    holds one key down; run it in the background while you drag
 //   ui move x y | click x y [mods] | double x y | right x y | middle x y
 //   ui drag x1 y1 x2 y2 [mods] [ms to wait before letting go]
 //   ui scroll dx dy [mods] [events]           pixel scrolling, negative dy scrolls down
 //   ui windows [owner]                        on-screen windows: number level x y w h owner | title
-//   ui wait <owner> <min w> <min h> [ms]      waits for a window of at least that size, prints the milliseconds; fails after 10 s
+//   ui wait <owner> <min w> <min h> [ms] [max w]  waits for a window of that size, prints the milliseconds; fails after 10 s
 //   ui gone <owner> <min w> <min h> [ms]      waits until no window of that size is left
+//   ui answers <app name>                     fails when the app has not answered for 3 s, which means that it is stuck
 //   ui ax tree <app name> [depth]             accessibility tree with roles, names, frames
 //   ui ax press <app name> <name>             presses the first element with that title, description, or help text
 //   ui ax center <app name> <name>            x y of that element, for click, drag, or move
@@ -27,6 +29,21 @@ func post(_ event: CGEvent?, _ flags: CGEventFlags = [], wait: useconds_t = 60_0
     if !flags.isEmpty { event?.flags = flags }
     event?.post(tap: .cghidEventTap)
     usleep(wait)
+}
+// Presses the modifiers as real keys and lets them go again. An event without flags of its own takes over the ones that
+// are down, so a modifier that stays down would turn the next Escape into Command-Shift-Escape.
+func holding(_ flags: CGEventFlags, _ body: () -> Void) {
+    let keys: [(code: CGKeyCode, flag: CGEventFlags)] = [(55, .maskCommand), (56, .maskShift), (58, .maskAlternate), (59, .maskControl)]
+        .filter { flags.contains($0.1) }
+    var held: CGEventFlags = []
+    func press(_ code: CGKeyCode, down: Bool) {
+        let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
+        event?.flags = held
+        post(event, wait: 20_000)
+    }
+    for key in keys { held.insert(key.flag); press(key.code, down: true) }
+    body()
+    for key in keys.reversed() { held.remove(key.flag); press(key.code, down: false) }
 }
 func mouse(_ type: CGEventType, _ point: CGPoint, _ button: CGMouseButton = .left) -> CGEvent? {
     CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button)
@@ -64,6 +81,10 @@ func frame(_ element: AXUIElement) -> CGRect {
 }
 func children(_ element: AXUIElement) -> [AXUIElement] {
     var all = attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    // Asking the Apple menu for its entries fills it. Once an app has opened a file it has recent items, whose icons
+    // come from the icon service, and that never answers on these machines: the app would hang for ever.
+    if let first = all.first, attribute(element, kAXRoleAttribute) as? String == kAXMenuBarRole,
+       attribute(first, kAXTitleAttribute) as? String == "Apple" { all.removeFirst() }
     // A menu bar extra is not among the application's children.
     if let extras = attribute(element, "AXExtrasMenuBar") { all.append(extras as! AXUIElement) }
     return all
@@ -99,8 +120,17 @@ switch args.count > 1 ? args[1] : "" {
 case "size":
     let screen = NSScreen.main!
     print(Int(screen.frame.width), Int(screen.frame.height), Int(screen.frame.maxY - screen.visibleFrame.maxY), screen.backingScaleFactor)
+case "front":
+    // The app in front, and the app that gets the keys.
+    var focused: CFTypeRef?
+    AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute as CFString, &focused)
+    var pid: pid_t = 0
+    if let focused { AXUIElementGetPid(focused as! AXUIElement, &pid) }
+    print("front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "none") keys=\(NSRunningApplication(processIdentifier: pid)?.localizedName ?? "none")")
 case "key":
-    for down in [true, false] { post(CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(Int(args[2])!), keyDown: down), flags(3)) }
+    holding(flags(3)) {
+        for down in [true, false] { post(CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(Int(args[2])!), keyDown: down), flags(3)) }
+    }
 case "type":
     for character in args[2] {
         for down in [true, false] {
@@ -114,7 +144,12 @@ case "hold":
     let modifiers: [String: (CGKeyCode, CGEventFlags)] = ["cmd": (55, .maskCommand), "shift": (56, .maskShift), "opt": (58, .maskAlternate), "ctrl": (59, .maskControl)]
     let (code, mask) = modifiers[args[2]] ?? (CGKeyCode(Int(args[2])!), [])
     post(CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true), mask, wait: useconds_t(Int(args[3])! * 1_000))
-    post(CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false))
+    let release = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
+    release?.flags = []
+    post(release)
+case "modifiers":
+    let state = CGEventSource.flagsState(.hidSystemState)
+    print(state.isDisjoint(with: [.maskCommand, .maskShift, .maskAlternate, .maskControl]) ? "none" : "\(state.rawValue)")
 case "move": glide(to: CGPoint(x: number(2), y: number(3)))
 case "click", "double":
     let point = CGPoint(x: number(2), y: number(3))
@@ -147,7 +182,8 @@ case "windows":
     }
 case "wait", "gone":
     let start = Date(), limit = args.count > 5 ? Double(args[5])! : 10_000
-    while windows(args[2]).contains(where: { $0.bounds.width >= number(3) && $0.bounds.height >= number(4) }) != (args[1] == "wait") {
+    let maximum = args.count > 6 ? number(6) : .infinity
+    while windows(args[2]).contains(where: { $0.bounds.width >= number(3) && $0.bounds.width <= maximum && $0.bounds.height >= number(4) }) != (args[1] == "wait") {
         if -start.timeIntervalSinceNow * 1_000 > limit { print("not within \(Int(limit))"); exit(6) }
         usleep(15_000)
     }
@@ -157,6 +193,11 @@ case "service":
     pasteboard.clearContents()
     pasteboard.writeObjects([URL(fileURLWithPath: args[3]) as NSURL])
     print(NSPerformService(args[2], pasteboard) ? "the service ran" : "macOS found no such service, or it reported an error")
+case "answers":
+    let app = application(args[2])
+    AXUIElementSetMessagingTimeout(app, 3)
+    var role: CFTypeRef?
+    exit(AXUIElementCopyAttributeValue(app, kAXRoleAttribute as CFString, &role) == .success ? 0 : 6)
 case "ax":
     let app = application(args[3])
     switch args[2] {
