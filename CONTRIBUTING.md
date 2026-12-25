@@ -234,7 +234,10 @@ focus while the panel is key; hover/focus callbacks must not cancel its task.
 
 Image-editor Save commits to history and creates or atomically replaces the
 associated export, even for an untouched image. Copy and Share do not update
-that export. Export opens a save panel for a new destination.
+that export. Export opens a save panel for a new destination. Print, Pin, Share
+with Apps, and the drag handle use temporary files from `AnnotationRendition`.
+A picture in history is replaced only by a complete copy, and a commit that fails
+is an error beside the action, never a save.
 
 A recording package's `exportPath` metadata names its save-folder file.
 `RecordingDeliverable.save` replaces that file in its own format while it exists,
@@ -297,6 +300,25 @@ in the export integration run covers these rules against production code.
 is the palette source. General > Default Look initializes new media; editing a
 saved project must not overwrite those defaults. No Background retains framing
 settings for reuse. MP4 has no alpha channel, so uncovered areas render black.
+
+A picture among the annotations is a shape with its own file (`AnnoPicture`). Shapes
+encode its hash, and `AnnotationDocument.pictures` keeps every file once. A redaction
+covers the screenshot and the pictures below it, never vector shapes. A new stored
+property of a shape or document must be optional or read with `decodeIfPresent`:
+`checkOldDocument` in `Tests/Features/CanvasChecks.swift` opens a document that an
+earlier version wrote.
+
+Expanding, combining, resizing, and Auto Balance (`AnnotationEditorCanvasSize.swift`)
+write a new base image with `AnnotationImageComposer` and install it with
+`AnnotationEditorModel.replaceImage`, as one undo step. A resized image keeps the
+picture with all its pixels in `resizeSourceURL`. That picture is saved as the base,
+and the document's `imageSize` brings the size back.
+
+`AnnotationProjectFile` writes and opens `.bettershotproj` packages. They hold the
+original picture without redactions, and the save panel must say so. Everything in a
+package can come from a stranger: `AnnotationProjectPackage` follows no link and limits
+sizes, and `AnnotationDocument.validated()` refuses newer versions and values that no
+editor writes. Objects from the clipboard go through the same check.
 
 ### UI, shortcuts, and automation
 
