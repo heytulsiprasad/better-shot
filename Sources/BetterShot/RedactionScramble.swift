@@ -2,9 +2,10 @@ import CoreGraphics
 import CryptoKit
 import Foundation
 
-/// Changes the blocks of a pixelated area at random, so that nobody can calculate the original back
+/// Changes the blocks of a pixelated area at random, so that the original can't be calculated back
 /// from them. Plain pixelation keeps the average of every block, which is enough to test guesses of
-/// the covered text against.
+/// the covered text against. Random blocks make such a test unreliable, and only a solid color leaves
+/// nothing to test.
 nonisolated enum RedactionScramble {
     /// How many blocks cover an area. It depends on the picture's own pixels only, so that a zoomed
     /// canvas, a low-resolution preview, and the export all use the same blocks.

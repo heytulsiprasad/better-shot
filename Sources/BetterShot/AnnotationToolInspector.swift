@@ -202,7 +202,8 @@ struct AnnotationToolInspector: View {
         } label: {
             Image(systemName: "ellipsis.circle")
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
         .foregroundStyle(.secondary)
@@ -231,7 +232,7 @@ struct AnnotationToolInspector: View {
             model.setRandomBlocks($0, for: .blur)
         }
         caption(isSecure
-            ? "Random blocks under the blur: nobody can calculate the original back."
+            ? "Random blocks under the blur: the original can't be calculated back. Only Black out keeps nothing of it."
             : "Somebody could calculate a smooth blur back. Use Secure for secrets.")
     }
 
@@ -239,7 +240,7 @@ struct AnnotationToolInspector: View {
     private func pixelateControls(isRandom: Bool) -> some View {
         switchRow("Random blocks", \.isPixelateRandom) { model.setRandomBlocks($0, for: .pixelate) }
         caption(isRandom
-            ? "The blocks are changed at random: nobody can calculate the original back."
+            ? "The blocks are changed at random: the original can't be calculated back. Only Black out keeps nothing of it."
             : "Somebody could guess the text under plain blocks. Use random blocks for secrets.")
     }
 
