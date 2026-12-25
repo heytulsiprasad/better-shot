@@ -52,11 +52,35 @@ enum ScrollShiftCheck {
             }
         }
         precondition(shift(from: photos(areLoaded: false), to: photos(areLoaded: true)) == 0, "The page rests while photos load")
-        print("PASS sideways shifts and pinned columns under a scroll bar, a lit cell, equal columns, a thin row, a film, a banner, and late photos")
+
+        // One half goes on, and the other one, its mirror image, goes back.
+        func halves(at place: Int) -> CGImage { frame { x, y in y < 160 ? cell(x + place, y) : cell(479 - x + place, y - 160) } }
+        precondition(shift(from: halves(at: 0), to: halves(at: 60)) == nil, "Neither half may win")
+
+        // Where a page has much blank space, a headline can leave before the next one comes in. Then only the way tells the place.
+        func headlines(at place: Int) -> CGImage {
+            frame { x, y in
+                (200..<224).contains((x + place) % 600) && y < 200 && noise((x + place) / 3, y / 4) % 3 == 0 ? 40 : 250
+            }
+        }
+        for way in [90, -90] {
+            precondition(shift(from: headlines(at: 100), to: headlines(at: 100 + way)) == way, "One headline is enough")
+        }
+        precondition(shift(from: headlines(at: 0), to: headlines(at: 290)) == nil, "A page that lost its headline does not rest")
+        precondition(shift(from: headlines(at: 0), to: headlines(at: 290), way: 290) == 290)
+        precondition(shift(from: headlines(at: 290), to: headlines(at: 400), way: 110) == 110, "The next one comes in")
+        // At the end of such a page the hand goes on, and only a small thing turns.
+        func wheel(_ time: Int) -> CGImage {
+            frame { x, y in (220..<260).contains(x) && (140..<180).contains(y) ? noise(x / 4, y / 4, time) % 256 : 250 }
+        }
+        for way in [0, 30, 300] {
+            precondition(shift(from: wheel(1), to: wheel(2), way: way) ?? 0 == 0, "What turns in its place is no way")
+        }
+        print("PASS sideways shifts and pinned columns under a scroll bar, a lit cell, equal columns, a thin row, a film, a banner, late photos, and blank space")
     }
 
-    static func shift(from previous: CGImage, to current: CGImage) -> Int? {
-        ScrollFrameAnalyzer.rowShift(current: current, previous: previous)
+    static func shift(from previous: CGImage, to current: CGImage, way: Int = 0) -> Int? {
+        ScrollFrameAnalyzer.rowShift(current: current, previous: previous, way: way)
     }
 
     /// Equal columns with a pinned one in front, and a scroll bar whose knob starts below the pinned column.

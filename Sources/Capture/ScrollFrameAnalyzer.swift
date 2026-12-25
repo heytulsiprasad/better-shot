@@ -132,6 +132,29 @@ nonisolated enum ScrollFrameAnalyzer {
         let oldEdges: [Int]
         let first: Int
         let last: Int
+
+        /// Whether both frames have an edge there when the content moved up by `shift` rows.
+        func sharesEdge(_ row: Int, at shift: Int) -> Bool {
+            newEdges[row + 1] > newEdges[row] && oldEdges[row + shift + 1] > oldEdges[row + shift]
+        }
+
+        /// Whether every edge of the old frame is still in its place.
+        func keepsEdges(_ rows: ClosedRange<Int>) -> Bool {
+            rows.dropFirst().allSatisfy { oldEdges[$0 + 1] == oldEdges[$0] || sharesEdge($0, at: 0) }
+        }
+    }
+
+    private struct Movement {
+        /// Those of about 64 columns that changed. None when only a caret, a lit cell, or a small menu changed between
+        /// things that stay. A few are enough: in a sideways page they can be the only row that moves.
+        var columns: [ChangedColumn] = []
+        /// The rows in which they changed. What stays above and below, such as the pinned columns of a turned sheet, is
+        /// not among them, even when a scroll bar runs through it.
+        var changed = 0...0
+        /// These rows and the blank ones around them, which look the same after they have moved.
+        var around = 0...0
+        /// Whether all other columns are blank there.
+        var isAlone = false
     }
 
     private static func totals(_ values: [Int]) -> [Int] {
@@ -142,28 +165,31 @@ nonisolated enum ScrollFrameAnalyzer {
         totals([0] + zip(column, column.dropFirst()).map { abs($0 - $1) > 8 ? 1 : 0 })
     }
 
-    /// Those of about 64 columns that changed, and the rows in which the content moves. What stays above and
-    /// below, such as the pinned columns of a turned sheet, is not among the rows, even when a scroll bar runs
-    /// through it. No columns when only a caret, a lit cell, or a small menu changed. A few columns are enough:
-    /// in a sideways page they can be the only row that moves.
-    private static func movement(current: CGImage, previous: CGImage,
-                                 rightMarginPx: Int = 0) -> (columns: [ChangedColumn], rows: ClosedRange<Int>)? {
+    private static func movement(current: CGImage, previous: CGImage, rightMarginPx: Int = 0) -> Movement? {
         guard current.width == previous.width, current.height == previous.height,
               let a = frame(for: current), let b = frame(for: previous) else { return nil }
         let samples = Array(stride(from: 0, to: max(1, a.width - rightMarginPx), by: max(1, a.width / 64)))
+        var others: [[Int]] = []
         let columns = samples.compactMap { x -> ChangedColumn? in
             let new = (0..<a.height).map { a.brightness(x: x, y: $0) }
             let old = (0..<b.height).map { b.brightness(x: x, y: $0) }
             let changes = zip(new, old).map { abs($0 - $1) }
-            guard let first = changes.firstIndex(where: { $0 > 8 }), let last = changes.lastIndex(where: { $0 > 8 }) else { return nil }
+            guard let first = changes.firstIndex(where: { $0 > 8 }), let last = changes.lastIndex(where: { $0 > 8 }) else {
+                others.append(edges(new))
+                return nil
+            }
             return ChangedColumn(new: new, old: old, changes: totals(changes), newEdges: edges(new), oldEdges: edges(old),
                                  first: first, last: last)
         }
-        guard !columns.isEmpty else { return ([], 0...0) }
+        guard columns.count > 2 else { return Movement() }
         // At each end, one column in eight may be an exception.
         let first = columns.map(\.first).sorted()[columns.count / 8]
         let last = columns.map(\.last).sorted(by: >)[columns.count / 8]
-        return last - first >= a.height / 4 ? (columns, first...last) : ([], 0...0)
+        let top = columns.map { $0.newEdges.lastEdge(in: 0..<first).map { $0 + 1 } ?? 0 }.sorted(by: >)[columns.count / 8]
+        let end = columns.map { $0.newEdges.firstEdge(in: min(last + 2, a.height)..<a.height) ?? a.height }.sorted()[columns.count / 8]
+        guard end - top > a.height / 4 else { return Movement() }
+        return Movement(columns: columns, changed: first...last, around: top...end - 1,
+                        isAlone: others.allSatisfy { $0.firstEdge(in: top + 1..<end) == nil })
     }
 
     /// Those of `rows` that are in both frames after a shift. With too little of them, something always fits.
@@ -174,11 +200,11 @@ nonisolated enum ScrollFrameAnalyzer {
     }
 
     /// How badly these rows of the columns fit when the content moved up by `shift` rows: 0 when all pixels are the same,
-    /// and 1 when nothing fits. Nil above the limit, and when nothing is to be seen there. All columns count the same,
-    /// because a scroll bar or a cell that lights up spoils only a few of them.
-    private static func mismatch(of columns: ArraySlice<ChangedColumn>, rows: ClosedRange<Int>, at shift: Int, limit: Double) -> Double? {
+    /// and 1 when nothing fits. Nil above the limit, and when fewer edges than needed lie on each other, because blank rows
+    /// always fit. All columns count the same, because a scroll bar or a cell that lights up spoils only a few of them.
+    private static func mismatch(of columns: ArraySlice<ChangedColumn>, rows: ClosedRange<Int>, at shift: Int,
+                                 limit: Double, needed: Int = 1) -> Double? {
         var error = 0.0
-        var isSeen = false
         for column in columns {
             var wrong = 0
             for row in rows { wrong += abs(column.new[row] - column.old[row + shift]) }
@@ -186,9 +212,12 @@ nonisolated enum ScrollFrameAnalyzer {
             let expected = min(column.changes.sum(rows), column.changes.sum(rows, movedBy: shift))
             if wrong > 0 { error += wrong < expected ? Double(wrong) / Double(expected) : 1 }
             if error > limit * Double(columns.count) { return nil }
-            isSeen = isSeen || expected > 0
         }
-        return isSeen ? error / Double(columns.count) : nil
+        var common = 0
+        for column in columns where common < needed {
+            for row in rows where column.sharesEdge(row, at: shift) { common += 1 }
+        }
+        return common >= needed ? error / Double(columns.count) : nil
     }
 
     /// Rows by which this part of the page moved up, when it fits at one place only. The lines of a table fit again one
@@ -200,7 +229,8 @@ nonisolated enum ScrollFrameAnalyzer {
         for distance in 1..<max(2, moving.count) {
             for shift in [distance, -distance] {
                 guard let rows = shared(rows, in: moving, at: shift),
-                      let error = mismatch(of: columns, rows: rows, at: shift, limit: 2 * lowestError) else { continue }
+                      let error = mismatch(of: columns, rows: rows, at: shift, limit: 2 * lowestError,
+                                           needed: max(1, columns.count / 8)) else { continue }
                 fits.append((shift, error))
                 lowestError = min(lowestError, error)
             }
@@ -219,9 +249,37 @@ nonisolated enum ScrollFrameAnalyzer {
     ///
     /// Registration goes wrong where pinned columns hold it in place, where the page has moved too far, and in a sheet,
     /// because it looks the same again one row further on. So this tries every shift on the pixels.
-    static func rowShift(current: CGImage, previous: CGImage, rightMarginPx: Int = 0) -> Int? {
-        guard let (columns, moving) = movement(current: current, previous: previous, rightMarginPx: rightMarginPx) else { return nil }
+    /// `way` is how far somebody has scrolled between the frames, as far as anyone knows.
+    static func rowShift(current: CGImage, previous: CGImage, rightMarginPx: Int = 0, way: Int = 0) -> Int? {
+        guard let movement = movement(current: current, previous: previous, rightMarginPx: rightMarginPx) else { return nil }
+        let (columns, around) = (movement.columns, movement.around)
         guard !columns.isEmpty else { return 0 }
+
+        func fits(_ shift: Int, needed: Int) -> Bool {
+            let rows = max(around.lowerBound, around.lowerBound - shift)...min(around.upperBound, around.upperBound - shift)
+            return mismatch(of: columns[...], rows: rows, at: shift, limit: 0.02, needed: needed) != nil
+        }
+        // Mostly the page is where the way says. Blank rows fit there too. After more than half a view, so does something
+        // small in the middle that stays and only changes, but then both frames show it.
+        let inside = around.lowerBound + 1..<around.upperBound + 1
+        let isOneBlank = columns.allSatisfy { $0.oldEdges.firstEdge(in: inside) == nil }
+            || columns.allSatisfy { $0.newEdges.firstEdge(in: inside) == nil }
+        let mayBeBlank = movement.isAlone && (isOneBlank || abs(way) <= around.count / 2)
+        if way != 0, abs(way) < around.count, fits(way, needed: mayBeBlank ? 0 : max(1, columns.count / 8)) { return way }
+
+        if movement.changed.count > current.height / 4, let shift = findShift(of: columns, in: movement.changed) { return shift }
+        if around.count > movement.changed.count, let shift = findShift(of: columns, in: around) { return shift }
+
+        // On a page with much blank space, all that was there can leave before more comes in. Then every shift is right that
+        // no pixel contradicts. The way of a mouse wheel is only a guess.
+        if way > 0, movement.isAlone, let shift = (way..<max(way, around.count / 2)).first(where: { fits($0, needed: 0) }) {
+            return shift
+        }
+        // Whatever was there is still there, unless it passed by unseen.
+        return abs(way) <= around.count && columns.allSatisfy { $0.keepsEdges(around) } ? 0 : nil
+    }
+
+    private static func findShift(of columns: [ChangedColumn], in moving: ClosedRange<Int>) -> Int? {
         let height = max(1, moving.count / 6)
         let bands = stride(from: moving.lowerBound, through: moving.upperBound + 1 - height, by: height).map { $0...$0 + height - 1 }
         if let shift = onlyShift(of: columns[...], rows: moving, in: moving), isLikely(shift) { return shift }
@@ -238,8 +296,9 @@ nonisolated enum ScrollFrameAnalyzer {
             }
         }
         // A menu or a banner that stays pinned says nothing about the rest of the page.
-        let most = votes.filter { $0.key != 0 }.max { ($0.value, -abs($0.key)) < ($1.value, -abs($1.key)) }
-        if let most, most.value >= 3, isLikely(most.key) { return most.key }
+        // Two rows of equal cards can give a tie.
+        let most = votes.filter { $0.key != 0 }.sorted { $0.value > $1.value }
+        if let first = most.first, first.value >= 3, most.dropFirst().first?.value != first.value, isLikely(first.key) { return first.key }
         return votes[0, default: 0] >= 3 && isResting() ? 0 : nil
 
         /// Whether more of the page fits there than contradicts. What stays pinned, and what it hides, does neither.
@@ -273,8 +332,8 @@ nonisolated enum ScrollFrameAnalyzer {
 
     /// Rows at the top that stay while the rest moves.
     static func pinnedRows(current: CGImage, previous: CGImage) -> Int? {
-        guard let (columns, moving) = movement(current: current, previous: previous), !columns.isEmpty else { return nil }
-        return moving.lowerBound
+        guard let movement = movement(current: current, previous: previous), !movement.columns.isEmpty else { return nil }
+        return movement.changed.lowerBound
     }
 
     /// How many rows at the top of the frame are unchanged — a pinned header
@@ -311,4 +370,8 @@ private extension [Int] {
     nonisolated func sum(_ rows: ClosedRange<Int>, movedBy shift: Int = 0) -> Int {
         self[rows.upperBound + 1 + shift] - self[rows.lowerBound + shift]
     }
+
+    /// The first and the last row with an edge, in a list of totals.
+    nonisolated func firstEdge(in rows: Range<Int>) -> Int? { rows.first { self[$0 + 1] > self[$0] } }
+    nonisolated func lastEdge(in rows: Range<Int>) -> Int? { rows.last { self[$0 + 1] > self[$0] } }
 }

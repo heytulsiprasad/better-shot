@@ -46,9 +46,9 @@ final class ScrollCaptureController {
     private let backingScale: CGFloat
     private let captureQueue = DispatchQueue(label: "bettershot.scrollcapture", qos: .userInitiated)
 
-    private var shotA: CGImage? { didSet { handWay = 0 } }
-    /// How far a hand has scrolled since `shotA`.
-    private var handWay: CGFloat = 0
+    private var shotA: CGImage?
+    /// How far a hand, or Auto Scroll, has gone to the right and down since `shotA`.
+    private var way = CGSize.zero
     private var headerHeight = 0
     private var headerDetectionDone = false
     private var rightMarginPx = 0
@@ -236,6 +236,8 @@ final class ScrollCaptureController {
             shotA = upright
             return .unmatched
         }
+        // The hand can go on while this looks for the place.
+        let way = self.way
         if isHandSideways, let step = await findDirection(from: last, to: upright, final: final) {
             return step
         }
@@ -244,14 +246,15 @@ final class ScrollCaptureController {
         if !rightMarginDetected { detectRightMargin(current: frame, previous: previous) }
 
         let excludedRight = rightMarginPx
+        let rows = Int(((isTurned ? way.width : way.height) * backingScale).rounded())
         let offset = await onCaptureQueue {
-            ScrollFrameAnalyzer.rowShift(current: frame, previous: previous, rightMarginPx: excludedRight)
+            ScrollFrameAnalyzer.rowShift(current: frame, previous: previous, rightMarginPx: excludedRight, way: rows)
         }
         guard isActive, !isCancelled, !Task.isCancelled else { return .unmatched }
         guard let offset else { return .lost }
         guard offset >= 0 else { return .unmatched }
         guard offset > 0 || final else {
-            shotA = frame
+            compareNext(with: frame, after: way)
             return .unchanged
         }
         guard final || offset >= frame.height / 10 else { return .tooSmall }
@@ -260,19 +263,24 @@ final class ScrollCaptureController {
             detectHeader(current: frame, previous: previous, shiftPx: offset)
         }
         guard let existing = stitchedImage else { return .unmatched }
-        let header = headerDetectionDone ? headerHeight : 0
+        let header = headerHeight
         let merged = await onCaptureQueue {
             Self.mergedImage(existing: existing, currentFrame: frame, offsetPx: offset, headerHeight: header)
         }
         guard isActive, !isCancelled, !Task.isCancelled, let merged else { return .unmatched }
 
         stitchedImage = merged
-        shotA = frame
+        compareNext(with: frame, after: way)
         stripCount += 1
         await emitPreview()
         onStripAdded?(stripCount)
         if maxScrollHeight > 0 && merged.height >= maxScrollHeight { stopSession() }
         return .appended
+    }
+
+    private func compareNext(with frame: CGImage, after done: CGSize) {
+        shotA = frame
+        way = CGSize(width: way.width - done.width, height: way.height - done.height)
     }
 
     /// Pixels the content moved to the left and up between two frames; nil where no shift explains the change.
@@ -386,6 +394,7 @@ final class ScrollCaptureController {
             }
             if step == .appended || isFirst {
                 failures = 0
+                if step == .appended { share = min(1, 2 * share) }
                 // A short way to the side gives no strip yet, but it gives the direction.
                 goesSideways = step == .tooSmall && isHandSideways
                 isFirst = false
@@ -394,7 +403,7 @@ final class ScrollCaptureController {
                 if step == .lost {
                     // A banner that stays can hide so much that the page needs smaller steps.
                     scroll(by: -way, sideways: sideways, at: point)
-                    share /= 2
+                    share = max(0.25, share / 2)
                 }
                 if failures >= maxMatchNotFound {
                     stopSession()
@@ -407,6 +416,7 @@ final class ScrollCaptureController {
 
     private func scroll(by step: Int32, sideways: Bool, at point: CGPoint) {
         guard step != 0 else { return }
+        if sideways { way.width += CGFloat(step) } else { way.height += CGFloat(step) }
         let event = Self.scrollEvent(step: step, sideways: sideways)
         event?.location = point
         event?.post(tap: .cghidEventTap)
@@ -446,14 +456,14 @@ final class ScrollCaptureController {
     }
 
     func handScrolled(by delta: CGSize) {
-        handWay += abs(delta.width) + abs(delta.height)
+        way = CGSize(width: way.width - delta.width, height: way.height - delta.height)
         scrolled.width += abs(delta.width)
         scrolled.height += abs(delta.height)
     }
 
     private func onManualScrollEvent(_ event: NSEvent) {
         guard isActive, !isStopping, !autoScrollActive, captureRect.contains(NSEvent.mouseLocation) else { return }
-        let unit: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 16  // A mouse wheel counts lines.
+        let unit: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 40  // A mouse wheel counts lines. Browsers go so far for one.
         handScrolled(by: CGSize(width: event.scrollingDeltaX * unit, height: event.scrollingDeltaY * unit))
 
         settlementTimer?.invalidate()
@@ -488,7 +498,8 @@ final class ScrollCaptureController {
 
     /// The parts join again as soon as they overlap. After a short way, it is a film that has changed the page.
     private func message(for step: Step) -> String? {
-        step == .lost && handWay > min(captureRect.width, captureRect.height) / 3 ? "Moved too far. Scroll back a little." : nil
+        step == .lost && abs(way.width) + abs(way.height) > min(captureRect.width, captureRect.height) / 3
+            ? "Moved too far. Scroll back a little." : nil
     }
 
     private func detectRightMargin(current: CGImage, previous: CGImage) {
@@ -504,13 +515,11 @@ final class ScrollCaptureController {
               let frozenRows = isTurned ? ScrollFrameAnalyzer.pinnedRows(current: current, previous: previous)
                 : ScrollFrameAnalyzer.frozenTopRows(current: current, previous: previous, rightMarginPx: rightMarginPx),
               frozenRows < current.height else { return }
-        if frozenRows >= 10 && frozenRows < current.height * 6 / 10 {
-            headerHeight = frozenRows
-            frozenTopHeight = CGFloat(headerHeight) / backingScale
-            headerDetectionDone = true
-        } else if frozenRows < 10 {
-            headerDetectionDone = true
-        }
+        headerHeight = frozenRows < 10 ? 0 : frozenRows
+        // Where a page starts with much blank space, this is more than the header, and the next strip tells it better.
+        guard frozenRows < current.height * 6 / 10 else { return }
+        frozenTopHeight = CGFloat(headerHeight) / backingScale
+        headerDetectionDone = true
     }
 
     private func emitPreview() async {

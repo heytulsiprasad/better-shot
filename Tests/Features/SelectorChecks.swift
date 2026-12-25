@@ -551,6 +551,35 @@ private func checkScrollDirections(page: CGImage) async throws {
         expect(controller.stitchedImage.map(rgba) == rgba(view(page.cropping(to: CGRect(x: 0, y: 0, width: 1140, height: 400))!)),
             "A banner must appear once, at the end, sideways \(sideways), got \(controller.stitchedPixelSize)")
     }
+    // Where a page is mostly blank, a headline can leave before the next one comes in. Then only the way of the hand tells the place.
+    let blank = CGContext(data: nil, width: 2300, height: 400, bitsPerComponent: 8, bytesPerRow: 0,
+        space: page.colorSpace!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    blank.setFillColor(CGColor(gray: 1, alpha: 1))
+    blank.fill(CGRect(x: 0, y: 0, width: 2300, height: 400))
+    for x in [300, 1050, 1800] {
+        blank.draw(page.cropping(to: CGRect(x: x, y: 0, width: 60, height: 400))!, in: CGRect(x: x, y: 0, width: 60, height: 400))
+    }
+    let headlines = blank.makeImage()!
+    for sideways in [true, false] {
+        func turn(_ image: CGImage) -> CGImage { sideways ? image : ScrollCaptureController.turned(image)! }
+        let controller = ScrollCaptureController(captureRect: CGRect(origin: CGPoint(x: -9000, y: -9000),
+            size: sideways ? viewport.size : CGSize(width: 400, height: 640)), screen: NSScreen.main!)
+        var place = 0
+        controller.frameSource = { turn(headlines.cropping(to: CGRect(x: place, y: 0, width: 640, height: 400))!) }
+        await controller.startSession()
+        let step = -150 / NSScreen.main!.backingScaleFactor
+        for next in stride(from: 150, through: 1650, by: 150) {
+            place = next
+            controller.handScrolled(by: sideways ? CGSize(width: step, height: 0) : CGSize(width: 0, height: step))
+            await controller.settledCapture()
+        }
+        await withCheckedContinuation { continuation in
+            controller.onSessionDone = { _ in continuation.resume() }
+            controller.stopSession()
+        }
+        expect(controller.stitchedImage.map(rgba) == rgba(turn(headlines.cropping(to: CGRect(x: 0, y: 0, width: 2290, height: 400))!)),
+            "Every headline must appear once, sideways \(sideways), got \(controller.stitchedPixelSize)")
+    }
     // The first two frames share nothing. Joined anyway, the table would lack its columns in the middle. Its lines fit all the same.
     for sideways in [true, false] {
         let size = sideways ? viewport.size : CGSize(width: 400, height: 640), hand = sideways ? CGSize(width: -700, height: 0) : CGSize(width: 0, height: -700)
