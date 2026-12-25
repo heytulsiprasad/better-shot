@@ -40,8 +40,10 @@ final class AppUpdater {
     /// A local build has no team to compare an update with, and a development build would turn into the released app, with its library.
     private static let canUpdate = teamID(of: Bundle.main.bundleURL) != nil && Bundle.main.bundleIdentifier == "com.bettershot.app"
 
+    static let checksAtLaunchKey = "bs_checksForUpdates"
+
     func checkForUpdatesQuietly() async {
-        guard Self.canUpdate, UserDefaults.standard.object(forKey: AppPreferences.checksForUpdatesKey) as? Bool ?? true else { return }
+        guard Self.canUpdate, UserDefaults.standard.object(forKey: Self.checksAtLaunchKey) as? Bool ?? true else { return }
         let urlString = "https://api.github.com/repos/\(owner)/\(repo)/releases/latest"
         guard let url = URL(string: urlString) else { return }
 

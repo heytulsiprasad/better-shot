@@ -1381,7 +1381,7 @@ struct ShortcutRecorderView: NSViewRepresentable {
 // MARK: - About
 
 struct AboutTab: View {
-    @AppStorage(AppPreferences.checksForUpdatesKey) private var checksForUpdates = true
+    @AppStorage(AppUpdater.checksAtLaunchKey) private var checksForUpdates = true
     private let updater = AppUpdater.shared
     private static let original = URL(string: "https://github.com/KartikLabhshetwar/better-shot")!
 
