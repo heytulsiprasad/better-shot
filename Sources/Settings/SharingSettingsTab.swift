@@ -206,7 +206,7 @@ struct SharingSettingsTab: View {
 
     private var privateBucketField: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingRow("Private Bucket", caption: "Optional, for links that stop working. Create a second bucket without public access, and let the same API token write to it.") {
+            SettingRow("Private Bucket", caption: "Optional, for links that stop working. Create a second bucket without public access, and let the same API token write to it. BetterShot cannot check that it is private.") {
                 TextField("Private Bucket", text: $privateBucket, prompt: Text("my-private-bucket"))
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)

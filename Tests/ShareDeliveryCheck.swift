@@ -47,8 +47,8 @@ enum ShareDeliveryCheck {
     }
 
     @MainActor
-    static func credentials(privateBucket: String = "private-shots") -> R2Credentials {
-        R2Credentials(accountID: "acct", bucket: "public-shots", publicBaseURL: "https://share.example.com/", useDirectLinks: false,
+    static func credentials(bucket: String = "public-shots", privateBucket: String = "private-shots") -> R2Credentials {
+        R2Credentials(accountID: "acct", bucket: bucket, publicBaseURL: "https://share.example.com/", useDirectLinks: false,
                       accessKeyID: "test-only-key", secretAccessKey: "test-only-secret", enabled: true, jurisdiction: .standard,
                       privateBucket: privateBucket)
     }
@@ -61,6 +61,11 @@ enum ShareDeliveryCheck {
                      "public-shots ", "public-shots?x", "public%2Dshots", "ab", "-private", "private-", "priv\u{00E4}t",
                      String(repeating: "a", count: 64)] {
             precondition(credentials(privateBucket: name).endDateBlocker != nil, "\"\(name)\" must not pass as a private bucket")
+        }
+        // Some people name a folder with the public bucket. All of that bucket is public then.
+        for bucket in ["my-shots/public", "/my-shots", "my-shots/", "My-Shots/a/b"] {
+            precondition(credentials(bucket: bucket, privateBucket: "my-shots").endDateBlocker?.contains("must not be the public one") == true, bucket)
+            precondition(credentials(bucket: bucket, privateBucket: "my-shots-private").endDateBlocker == nil, bucket)
         }
         precondition(credentials().forPrivateBucket.bucket == "private-shots" && credentials().bucket == "public-shots")
         precondition(R2Credentials(accountID: "acct", bucket: "b", publicBaseURL: "", useDirectLinks: false, accessKeyID: "",
