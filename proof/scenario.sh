@@ -38,7 +38,7 @@ infront() { ui front | cut -d' ' -f1; }
 have() { [ "$(cards)" = "$1" ]; }                                             # so many cards
 is() { local answer; answer="$(eval "$1")"; GOT="It is \"$answer\", not \"$2\"."; [ "$answer" = "$2" ]; }                # a command and its answer
 not() { ! "$@"; }
-typing() { local size; size=$(typed); ui type "x"; check "$1" is typed $((size + 1)); }          # what, then a letter that must reach the app in front
+typing() { local size; ui key 124; size=$(typed); ui type "x"; check "$1" is typed $((size + 1)); }   # what, then a letter that must reach the app in front, after its selection
 
 capture() {
   local before try start; before=$(cards); start=$(now); ui key 20 cmd,shift
@@ -191,7 +191,11 @@ dialog() {                                                                    # 
   local before; ui move $(place 1); sleep 0.4
   menu $(place 1) || { WRONG=$((WRONG + 1)); return; }
   before=$(others); ui click $(item "$2" "$3"); LIMIT=15
-  check "$1 opens" appeared "$before"; local seen=$?; LIMIT=4; sleep 1.5; photo "$4"
+  check "$1 opens" appeared "$before"; local seen=$?; LIMIT=4; sleep 1.5
+  if [ "$1" = Print ]; then                                                   # the first time, macOS asks before it looks for printers
+    sleep 2; ui ax press UserNotificationCenter Allow > /dev/null && { note "macOS asked about the local network"; sleep 1; }
+  fi
+  photo "$4"
   [ $seen = 0 ] || sample "$APP_PID" 1 -file "$OUT/$4.txt" > /dev/null 2>&1
   ui key 53; sleep 1; [ $seen = 0 ] && typing "the app in front has the keyboard again after $1"
 }
