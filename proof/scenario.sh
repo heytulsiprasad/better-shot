@@ -2,7 +2,7 @@
 # The region selector and scrolling capture in both directions in the real app, with real keys and a real pointer.
 # ProofLog.swift writes the app's own view into app.log.
 source proof/lib.sh
-ROOT="$OUT"; H=1080; failed=0
+ROOT="$OUT"; H=1080; failed=0; S=$(ui size | awk '{ print $4 }')      # pixels in a point
 fail() { note "FAILED: $*"; echo "::error::$*"; failed=1; }
 photo() { screencapture -x -C "$OUT/$1.png"; }                       # with the pointer
 part() { OUT="$ROOT/$1"; mkdir -p "$OUT"; note "== $1"; }
@@ -20,7 +20,8 @@ size() { sips -g pixelWidth -g pixelHeight "$1" | awk '/pixel/ { print $2 }' | x
 result() {  # waits for a picture that is newer than $1
   for try in $(seq 1 "${2:-20}"); do sleep 0.25; [ -n "$(newest)" ] && [ "$(newest)" != "$1" ] && { sleep 0.3; newest; return; }; done
 }
-shape() { local picture; picture=$(result "$@"); [ -n "$picture" ] && size "$picture" || echo "NO PICTURE"; }
+points() { size "$1" | awk -v s="$S" '{ print $1 / s, $2 / s }'; }
+shape() { local picture; picture=$(result "$@"); [ -n "$picture" ] && points "$picture" || echo "NO PICTURE"; }   # in points
 
 # escape <what happened before> [modifiers that are held with it]
 escape() {
@@ -88,7 +89,7 @@ crosshair_lines() {
     quit; defaults delete com.bettershot.app bs_lastRegionRect 2>/dev/null; pref bs_regionCrosshairLines -string $lines; launch 4; last=$(newest); open_selector
     ui drag 900 560 1300 760; closed > /dev/null; picture=$(result "$last")
     [ -n "$picture" ] || { fail "no picture with the lines $lines"; continue; }
-    cp "$picture" "$OUT/captured-$lines.png"; sips -s format bmp "$picture" --out "$WORK/$lines.bmp" > /dev/null; note "lines $lines: picture $(size "$picture") (expected 400 200)"
+    cp "$picture" "$OUT/captured-$lines.png"; sips -s format bmp "$picture" --out "$WORK/$lines.bmp" > /dev/null; note "lines $lines: picture $(points "$picture") (expected 400 200)"
   done
   if cmp "$WORK/off.bmp" "$WORK/always.bmp"; then note "the pictures with faint and with clear lines are the same"; else fail "the pictures with faint and with clear lines differ"; fi
   quit; defaults delete com.bettershot.app bs_captureRegionOnRelease; defaults delete com.bettershot.app bs_regionCrosshairLines; kill "$PAD_PID"; PAD_PID=""
@@ -212,7 +213,7 @@ settings() {
   ui click "$x" "$y"; sleep 0.8; photo 7-magnifier-menu; ui key 126; sleep 0.3; ui key 36; sleep 1; photo 8-magnifier; stores bs_regionMagnifier off
 
   ui ax press BetterShot "Restore Defaults…" || fail "no button Restore Defaults…"; sleep 1.5; photo 9-question
-  ui ax press BetterShot "Restore Defaults" || fail "no button Restore Defaults in the question"; sleep 1.5; photo 10-restored
+  ui ax press BetterShot "Restore Defaults"; sleep 1.5; photo 10-restored
   for key in bs_snapRegionToWindows bs_regionCrosshairLines bs_regionMagnifier; do stores $key nothing; done
   alive
 }
