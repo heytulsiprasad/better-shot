@@ -164,8 +164,8 @@ final class RecordingBarPresenter {
             mode = .recording
             position(panel, displayID: displayID)
         }
+        // Without the keyboard: what somebody types now belongs in the recording.
         panel.orderFrontRegardless()
-        panel.makeKey()
     }
 
     func hide() {
@@ -279,6 +279,7 @@ final class RecordingBarPresenter {
         panel.hasShadow = false
         panel.hidesOnDeactivate = false
         panel.isFloatingPanel = true
+        panel.becomesKeyOnlyIfNeeded = true
         panel.isReleasedWhenClosed = false
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -339,6 +340,11 @@ private final class RecordingBarPanel: NSPanel {
 private final class RecordingBarHostingView: NSHostingView<RecordingBarView> {
     override var isOpaque: Bool {
         false
+    }
+
+    /// Pause and Stop leave the keyboard with the app that is recorded.
+    override var needsPanelToBecomeKey: Bool {
+        RecordingBarPresenter.shared.mode == .picker
     }
 
     /// The panel is much larger than the bar - fixed size, so a morph never

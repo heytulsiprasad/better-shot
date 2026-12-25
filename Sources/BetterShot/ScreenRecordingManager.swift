@@ -1243,9 +1243,9 @@ nonisolated final class ScreenRecordingWriter: @unchecked Sendable {
         isPictureWaiting = !videoInput.isReadyForMoreMediaData
         guard !isPictureWaiting else { return }
 
-        // The last picture of a pause can arrive after it, and two pictures never share one time.
-        let next = latestAdjustedTime.map { $0 + CMTime(value: 1, timescale: 600) } ?? .zero
-        let adjustedPTS = max(adjustedTime(time), next)
+        // The last picture of a pause can arrive after it, and two pictures never share one time. The first one opens the
+        // film, also when the encoder has refused it for a while.
+        let adjustedPTS = latestAdjustedTime.map { max(adjustedTime(time), $0 + CMTime(value: 1, timescale: 600)) } ?? .zero
         if pixelBufferAdaptor.append(lastPicture, withPresentationTime: adjustedPTS) {
             latestAdjustedTime = adjustedPTS
         } else {
@@ -1256,8 +1256,8 @@ nonisolated final class ScreenRecordingWriter: @unchecked Sendable {
     /// A part of the movie is complete only when the picture after it comes. So a still screen gives its picture again
     /// each second. Without it, a crash or a full disk takes everything since the last change, with all the sound.
     private func repeatLastPicture(at time: CMTime) {
-        guard pausedAt == nil, let latestAdjustedTime else { return }
-        let isOld = adjustedTime(time) - latestAdjustedTime > CMTime(value: 1, timescale: 1)
+        guard pausedAt == nil else { return }
+        let isOld = latestAdjustedTime.map { adjustedTime(time) - $0 > CMTime(value: 1, timescale: 1) } ?? false
         if isPictureWaiting || isOld { appendLastPicture(at: time) }
     }
 

@@ -42,6 +42,7 @@ The features of CleanShot X that BetterShot did not have. This version belongs t
 - A recording lasts until you stop it, also when nothing on the screen changes. Before, it ended at the last change, and a recording of a still screen was lost together with its sound. A pause leaves no trace in the film.
 - When the disk gets full, what was recorded until then stays, also the sound of a still screen and the film of the camera.
 - The film of the camera goes on after a pause. Before, a pause could end it, and the recording had no camera.
+- What you type during a recording goes to the app that you record. Before, the bar with Pause and Stop took the keyboard until you clicked in that app.
 - A click on a preview card leaves the keyboard with the app in front. While another card was up, everything you typed next went nowhere.
 - A new preview card shows your capture. Its buttons come with the pointer. While VoiceOver is on, the card and its buttons stay.
 - Save, Copy, and Share on a preview card keep the crop and the replaced soundtrack of an edited recording. The file could show and say what you had cut away.
