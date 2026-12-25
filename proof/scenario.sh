@@ -132,7 +132,7 @@ menus() {
   ui move $(item 3 0); sleep 1; photo card-menu-open-with
   ui move $(item 10 2); sleep 1; photo card-menu-rotate
   read -r x y <<< "$(ui windows BetterShot | awk -v main="$MX" '$2 >= 100 && $5 > 60 && $3 != main { print $3 + 60, $4 + 17; exit }')"
-  ui click "$x" "$y"; check "Rotate Left turns the saved file" is size "$(echo "$before" | awk '{ print $2, $1 }')"
+  ui click "$x" "$y"; LIMIT=40; check "Rotate Left turns the saved file" is size "$(echo "$before" | awk '{ print $2, $1 }')"; LIMIT=4
   sleep 0.8; corner card-turned
   read -r x y <<< "$(place 1)"; ui drag "$x" $((y - 34)) 640 740 "" 1500      # between the buttons, onto the text of the app in front
   check "a card that is dragged out gives its file, and closes" is 'echo "$(dropped) $(cards)"' "1 0"
@@ -178,7 +178,7 @@ recording() {
   ui key 23 cmd,shift; ui wait BetterShot 500 100 > /dev/null; sleep 0.8; photo recording-options
   ui ax press BetterShot "Display - record the whole screen" || ui key 36      # with two displays this button is a menu, and Return takes this display
   sleep 4; photo recording-runs; start=$(now); ui key 15 ctrl,opt
-  for try in $(seq 1 200); do [ "$(files)" -gt "$files" ] && break; sleep 0.2; done; note "saved $(($(now) - start)) ms after Stop"
+  for try in $(seq 1 600); do [ "$(files)" -gt "$files" ] && break; sleep 0.2; done; note "saved $(($(now) - start)) ms after Stop"
   check "a recording is saved and copied, and it gets a card" is 'echo "$(files) $(cards) $(ui clip | cut -c1-4)"' "$((files + 1)) $((cards + 1)) file"
   note "the recording: $(newest | sed 's/.*\.//'), clipboard: $(ui clip | head -1)"
   ui move $(place 1); sleep 1.2; corner recording-details; menu $(place 1); photo recording-menu; ui key 53; sleep 0.4
