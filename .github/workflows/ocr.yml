@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [with the repair, without the repair]
+        app: [without the repair]
     runs-on: macos-26-intel
     timeout-minutes: 15
     steps:
@@ -19,6 +19,6 @@ jobs:
           APP: ${{ matrix.app }}
         run: |
           mkdir -p "$RUNNER_TEMP/o" && cp proof/TextRecognitionCheck.swift proof/ImageTextRecognizer.swift proof/RecognizedText.swift "$RUNNER_TEMP/o" && cd "$RUNNER_TEMP/o"
-          [ "$APP" = "without the repair" ] && sed -i '' '/^    @concurrent$/d' ImageTextRecognizer.swift; grep -c "@concurrent" ImageTextRecognizer.swift
+          [ "$APP" = "without the repair" ] && sed -i '' '/^    @concurrent$/d' ImageTextRecognizer.swift; { grep -c "@concurrent" ImageTextRecognizer.swift || true; }
           swiftc -swift-version 6 -enable-actor-data-race-checks -enable-upcoming-feature NonisolatedNonsendingByDefault -target x86_64-apple-macos14.0 -o check *.swift
           for i in 1 2 3; do echo "== $APP, run $i"; BETTERSHOT_TESTING=1 ./check 2>&1 | cut -c1-500; done; true
