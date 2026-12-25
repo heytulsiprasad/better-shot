@@ -23,7 +23,12 @@ struct AnnotationDocument: Codable, Equatable {
     var version: Int
     /// File name of the untouched base image stored in the same directory.
     var baseImageFileName: String
-    var shapes: [AnnoShape]
+    /// The shapes as every version can read them: kinds that the first ones know, in the pixels of the
+    /// base image. Those versions see no other key, so no redaction may be missing or misplaced here.
+    private(set) var earlierShapes: [AnnoShape]
+    /// The editor's own list, only when it says more than `earlierShapes`. An earlier version that saves
+    /// the document drops it, so it is never out of date.
+    private(set) var objects: [AnnoShape]?
     var bindings: [ArrowBinding]
     var background: StoredBackground
     /// The files of the pictures among the shapes, each one once, by hash.
@@ -31,17 +36,33 @@ struct AnnotationDocument: Codable, Equatable {
     /// The size the base image is shown at after it was resized. The base itself keeps every pixel.
     var imageSize: CGSize?
 
+    var shapes: [AnnoShape] { objects ?? earlierShapes }
+
+    private enum CodingKeys: String, CodingKey {
+        case version, baseImageFileName, objects, bindings, background, pictures, imageSize
+        case earlierShapes = "shapes"
+    }
+
+    /// - Parameter imageSize: the size that a resized image is shown at, and `originalSize` its real one.
     init(
         shapes: [AnnoShape],
         bindings: [ArrowBinding] = [],
         background: AnnotationBackgroundSettings,
         imageSize: CGSize? = nil,
+        originalSize: CGSize? = nil,
         baseImageFileName: String = "",
         version: Int = AnnotationDocument.currentVersion
     ) {
         self.version = version
         self.baseImageFileName = baseImageFileName
-        self.shapes = shapes
+        var earlier = shapes
+        if let imageSize, let originalSize {
+            earlier = AnnotationEditorModel.moved(
+                shapes, from: imageSize, to: CGRect(origin: .zero, size: originalSize)
+            )
+        }
+        earlierShapes = earlier.forEarlierVersions
+        objects = earlierShapes == shapes ? nil : shapes
         self.bindings = bindings
         self.background = StoredBackground(background)
         self.imageSize = imageSize
@@ -59,9 +80,14 @@ struct AnnotationDocument: Codable, Equatable {
         imageSize = try container.decodeIfPresent(CGSize.self, forKey: .imageSize)
         // A v1 document's annotations can't be expressed in the shape model, so only its
         // background survives.
-        shapes = version >= 2
-            ? (try container.decodeIfPresent([AnnoShape].self, forKey: .shapes) ?? []).withPictures(from: pictures) : []
+        earlierShapes = version >= 2 ? (try container.decodeIfPresent([AnnoShape].self, forKey: .earlierShapes) ?? []) : []
         bindings = version >= 2 ? (try container.decodeIfPresent([ArrowBinding].self, forKey: .bindings) ?? []) : []
+        if version >= 2, container.contains(.objects) {
+            // A later version can write kinds that are unknown here. Then this is an earlier version too.
+            objects = (try? container.decode([AnnoShape].self, forKey: .objects))?.withPictures(from: pictures)
+        }
+        // What an earlier version reads lies on the base image itself, at the size that has.
+        if objects == nil, !earlierShapes.isEmpty { imageSize = nil }
     }
 
     var backgroundSettings: AnnotationBackgroundSettings {

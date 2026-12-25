@@ -11,6 +11,13 @@ nonisolated enum AnnotationImageComposer {
         let rect: CGRect
     }
 
+    /// A new picture for the editor, and where the present one lies on it.
+    struct Canvas {
+        let url: URL
+        let size: CGSize
+        let picture: CGRect
+    }
+
     enum Failure: LocalizedError {
         case tooLarge, fileTooLarge, unreadable, notWritten
 
@@ -72,6 +79,14 @@ nonisolated enum AnnotationImageComposer {
             throw Failure.notWritten
         }
         return url
+    }
+
+    /// Puts the picture at `url` into `rect` on a canvas of `size`, and perhaps another one beside it.
+    static func canvas(
+        with url: URL, in rect: CGRect, beside added: Layer? = nil, on size: CGSize, fill: CGColor? = nil
+    ) throws -> Canvas {
+        let layers = [Layer(image: try image(at: url), rect: rect)] + (added.map { [$0] } ?? [])
+        return Canvas(url: try compose(layers, on: size, fill: fill, keepingResolutionOf: url), size: size, picture: rect)
     }
 
     /// The picture at another size. It states no resolution, because its pixels were chosen as they are.

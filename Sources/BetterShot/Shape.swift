@@ -139,6 +139,9 @@ struct RedactionProps: Codable, Equatable {
     var kind: RedactionKind = .blur
     var w: Double = 100
     var h: Double = 100
+    /// How much larger the picture below is than when this was drawn; nil means 1. Radius and blocks grow
+    /// with it, or they would show again what they hid.
+    var scale: Double?
     /// 0...1; drives blur radius and pixel block size.
     var density: Double = 0.55
 }
@@ -315,6 +318,25 @@ struct AnnoShape: Codable, Equatable, Identifiable {
 }
 
 extension [AnnoShape] {
+    /// These shapes in the words of the versions before pictures. Those give up a whole document for one
+    /// kind that they don't know, and then show its picture without any redaction.
+    var forEarlierVersions: [AnnoShape] {
+        compactMap { shape -> AnnoShape? in
+            switch shape.kind {
+            case .geo, .draw, .arrow, .text, .highlight, .numbered:
+                return shape
+            case var .redaction(props):
+                // They pass over the scale, so what needs one gets all the strength they have.
+                if let scale = props.scale, scale > 1.01 { props.density = 1 }
+                var shape = shape
+                shape.kind = .redaction(props)
+                return shape
+            case .image:
+                return nil
+            }
+        }
+    }
+
     /// The files of the pictures among these shapes, once each, by hash.
     var pictureFiles: [String: Data]? {
         let pictures = compactMap(\.imageProps?.picture)
