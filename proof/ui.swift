@@ -7,6 +7,10 @@
 //   ui move x y | click x y [mods] | double x y | right x y | middle x y
 //   ui drag x1 y1 x2 y2 [mods] [ms to wait before letting go]
 //   ui scroll dx dy [mods] [events]           pixel scrolling, negative dy scrolls down
+//   ui swipe dx dy [events] [ms to rest]      two fingers on a trackpad, positive dx to the right and dy down, then they lift
+//   ui clip                                   what the clipboard holds: "image", "file mov", or the text
+//   ui front                                  the app in front, and the app that gets the keys
+//   ui wallpaper <picture>                    the desktop picture of every screen
 //   ui windows [owner]                        on-screen windows: number level x y w h owner | title
 //   ui wait <owner> <min w> <min h> [ms] [max w]  waits for a window of that size, prints the milliseconds; fails after 10 s
 //   ui gone <owner> <min w> <min h> [ms]      waits until no window of that size is left
@@ -174,6 +178,26 @@ case "scroll":
         post(CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: Int32(args[3])!, wheel2: Int32(args[2])!, wheel3: 0),
              flags(4), wait: 20_000)
     }
+case "swipe":
+    let steps = args.count > 4 ? Int(args[4])! : 12
+    func fingers(_ phase: Int64, _ dx: CGFloat, _ dy: CGFloat) {
+        // These events count as scrolling in the old direction, whose deltas run against the fingers.
+        let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: Int32(-dy), wheel2: Int32(-dx), wheel3: 0)
+        event?.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        event?.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+        post(event, wait: 16_000)
+    }
+    fingers(1, 0, 0)
+    for _ in 0..<steps { fingers(2, number(2) / CGFloat(steps), number(3) / CGFloat(steps)) }
+    usleep(useconds_t((args.count > 5 ? Int(args[5])! : 150) * 1_000))
+    fingers(4, 0, 0)
+case "clip":
+    let board = NSPasteboard.general
+    let file = board.string(forType: .fileURL).flatMap(URL.init(string:))
+    print(board.availableType(from: [.png, .tiff]) != nil ? "image" : file.map { "file \($0.pathExtension)" } ?? board.string(forType: .string) ?? "nothing")
+case "wallpaper":
+    for screen in NSScreen.screens { try NSWorkspace.shared.setDesktopImageURL(URL(fileURLWithPath: args[2]), for: screen, options: [:]) }
+    usleep(500_000)
 case "windows":
     for (window, bounds) in windows(args.count > 2 ? args[2] : nil) {
         print(window[kCGWindowNumber as String] ?? 0, window[kCGWindowLayer as String] ?? 0, Int(bounds.minX), Int(bounds.minY), Int(bounds.width), Int(bounds.height),
