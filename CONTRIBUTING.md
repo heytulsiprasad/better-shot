@@ -212,10 +212,11 @@ nothing jumps. A pointer moved by a program reports no mouse movement, so
 window while its ratio menu is open, because menus open below the selector's level.
 `RegionLoupe` reads the frozen frame, or one ScreenCaptureKit picture per display
 that `RegionPictures` takes after the selector is up and without its windows; the
-selector must never wait for it. Window frames for snapping are read once, when the
-selector opens. The preferences are in `AppPreferences+Selector.swift`, and
-`Tests/Features/SelectorChecks.swift` drives the production selector and both scroll
-directions with made-up events and pages.
+selector must never wait for it. The view draws the crosshair lines itself, below the
+area, so they follow the pointer without an animation. Window frames for snapping are
+read once, when the selector opens. The preferences are in
+`AppPreferences+Selector.swift`, and `Tests/Features/SelectorChecks.swift` drives the
+production selector and both scroll directions with made-up events and pages.
 `AppPreferences.freezeScreenDuringRegionCapture`, exposed as Freeze the screen
 while selecting, snapshots every display with `FrozenScreenCapture` before the
 selector appears. `RegionSelectionOverlay` shows each frame behind its selection

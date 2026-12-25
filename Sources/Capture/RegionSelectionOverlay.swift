@@ -244,6 +244,7 @@ final class SelectionView: NSView {
     /// This display without the selector, for the magnifier.
     var picture: CGImage? { didSet { needsDisplay = true } }
     private let magnifier = AppPreferences.regionMagnifier
+    private let crosshairLines = AppPreferences.regionCrosshairLines
     private var trackingArea: NSTrackingArea?
     let screen: NSScreen
     private let crosshairCursor: NSCursor
@@ -316,19 +317,35 @@ final class SelectionView: NSView {
         NSColor.black.withAlphaComponent(0.3).setFill()
         bounds.fill()
 
+        // Below the area, which stays as clear as the picture that it becomes.
+        if shows(crosshairLines), selection == nil || isDragging { drawCrosshairLines() }
         if let drag, drag.handle == nil {
             drawSelection(drag.rect)
         } else if let selection {
             drawAdjustableSelection(selection)
-        } else if let mouse = mouseLocation {
+        } else if let mouse = mouseLocation, !shows(crosshairLines) {
             drawGuideLines(at: mouse)
         }
         drawLoupe()
     }
 
+    private func shows(_ aid: RegionPointerAid) -> Bool {
+        aid == .always || aid == .command && modifiers.contains(.command)
+    }
+
+    /// A light and a dark hairline side by side can be seen on every color. The edge of a new area comes between them.
+    private func drawCrosshairLines() {
+        guard let pointer else { return }
+        let hairline = 1 / screen.backingScaleFactor
+        for (color, side) in [(NSColor.white, 0), (.black, -hairline)] {
+            color.withAlphaComponent(0.8).setFill()
+            CGRect(x: pointer.x.rounded() + side, y: bounds.minY, width: hairline, height: bounds.height).fill()
+            CGRect(x: bounds.minX, y: pointer.y.rounded() + side, width: bounds.width, height: hairline).fill()
+        }
+    }
+
     private func drawLoupe() {
-        guard magnifier == .always || magnifier == .command && modifiers.contains(.command),
-              let picture, let pointer, !isOverSizeBar(pointer),
+        guard shows(magnifier), let picture, let pointer, !isOverSizeBar(pointer),
               let loupe = RegionLoupe(picture: picture, at: pointer, in: bounds) else { return }
         // The gap keeps it clear of the crosshair.
         loupe.draw(in: RegionGeometry.frame(of: RegionLoupe.size, beside: pointer, gap: 20, within: bounds))

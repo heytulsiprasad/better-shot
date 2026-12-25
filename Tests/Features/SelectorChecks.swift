@@ -16,11 +16,12 @@ func checkSelector(image: CGImage, source: URL, directory: URL) async throws {
     checkSelectorKeys()
     checkSelectorSizeBar()
     checkSelectorMagnifier()
+    checkSelectorCrosshairLines()
     try checkSidewaysPreview(page: page)
     checkScrollEvents()
     try await checkScrollDirections(page: page)
     precondition(failures == 0, "\(failures) checks of the selector or scrolling capture failed")
-    print("PASS region selector keys, size fields, ratio, snapping, and magnifier")
+    print("PASS region selector keys, size fields, ratio, snapping, magnifier, and crosshair lines")
     print("PASS sideways and downward scrolling capture, scroll events, and preview placement")
 }
 
@@ -263,7 +264,7 @@ private func checkSelectorMagnifier() {
         space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
     red.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
     red.fill(CGRect(x: 0, y: 0, width: 900, height: 600))
-    func showsLoupe(_ setting: RegionMagnifier, _ flags: NSEvent.ModifierFlags) -> Bool {
+    func showsLoupe(_ setting: RegionPointerAid, _ flags: NSEvent.ModifierFlags) -> Bool {
         UserDefaults.standard.set(setting.rawValue, forKey: AppPreferences.regionMagnifierKey)
         let rig = SelectorRig()
         rig.view.picture = red.makeImage()
@@ -283,6 +284,51 @@ private func checkSelectorMagnifier() {
 }
 
 @MainActor
+private func checkSelectorCrosshairLines() {
+    /// Looks at the four ends of the lines, close to the edges of the display.
+    func hasLines(_ rig: SelectorRig, through x: CGFloat, _ y: CGFloat) -> Bool {
+        let bitmap = NSBitmapImageRep(cgImage: rendered(rig.view))
+        let density = CGFloat(bitmap.pixelsWide) / rig.view.bounds.width
+        let column = Int(x * density), row = Int((rig.view.bounds.height - y) * density)
+        let (right, bottom) = (bitmap.pixelsWide - 3, bitmap.pixelsHigh - 3)
+        func isDrawn(_ x: Int, _ y: Int, _ isLight: Bool) -> Bool {
+            let color = bitmap.colorAt(x: x, y: y)!
+            return color.alphaComponent > 0.7 && (isLight ? color.redComponent > 0.6 : color.redComponent < 0.2)
+        }
+        return [(column, 2), (column, bottom), (2, row - 1), (right, row - 1)].allSatisfy { isDrawn($0.0, $0.1, true) }
+            && [(column - 1, 2), (column - 1, bottom), (2, row), (right, row)].allSatisfy { isDrawn($0.0, $0.1, false) }
+    }
+    func rig(_ setting: RegionPointerAid?, selection: CGRect? = nil) -> SelectorRig {
+        AppPreferences.resetRegionSelector()
+        if let setting { UserDefaults.standard.set(setting.rawValue, forKey: AppPreferences.regionCrosshairLinesKey) }
+        let rig = SelectorRig(selection: selection)
+        rig.mouse(.mouseMoved, 300, 350)
+        return rig
+    }
+    var lined = rig(nil)
+    lined.key(55, .command, type: .flagsChanged)
+    expect(!hasLines(lined, through: 300, 350), "By default the lines must stay faint")
+    lined = rig(.command)
+    expect(!hasLines(lined, through: 300, 350), "Clear lines must wait for Command")
+    lined.key(55, .command, type: .flagsChanged)
+    expect(hasLines(lined, through: 300, 350), "Clear lines must come with Command")
+
+    lined = rig(.always)
+    expect(hasLines(lined, through: 300, 350), "The lines must go through the pointer over the whole display")
+    lined.key(Key.right, .shift)
+    expect(hasLines(lined, through: 310, 350), "The lines must follow the arrow keys")
+    lined.mouse(.leftMouseDown, 100, 500)
+    lined.mouse(.leftMouseDragged, 400, 200)
+    expect(hasLines(lined, through: 400, 200), "The lines must follow a drag")
+    lined.mouse(.leftMouseUp, 400, 200)
+    expect(!hasLines(lined, through: 400, 200), "The lines must go when an area is up")
+    lined.mouse(.leftMouseDown, 400, 200)
+    lined.mouse(.leftMouseDragged, 450, 150)
+    expect(hasLines(lined, through: 450, 150), "The lines must come back while the area is resized")
+    AppPreferences.resetRegionSelector()
+}
+
+@MainActor
 private func snapshotSelector(over page: CGImage) throws {
     let backdrop = page.cropping(to: CGRect(x: 0, y: 0, width: 900, height: 600))!
     let frame = CGRect(origin: .zero, size: SelectorRig.size)
@@ -297,7 +343,7 @@ private func snapshotSelector(over page: CGImage) throws {
         try save([(backdrop, frame), (rendered(rig.view), frame)], size: frame.size, as: "selector-size-bar-ratio-\(name)")
 
         AppPreferences.regionRatio = nil
-        UserDefaults.standard.set(RegionMagnifier.always.rawValue, forKey: AppPreferences.regionMagnifierKey)
+        UserDefaults.standard.set(RegionPointerAid.always.rawValue, forKey: AppPreferences.regionMagnifierKey)
         let magnified = SelectorRig(scheme: scheme)
         magnified.view.picture = backdrop
         magnified.mouse(.leftMouseDown, 150, 480)
@@ -309,6 +355,20 @@ private func snapshotSelector(over page: CGImage) throws {
 
         try snapshot(CaptureSettingsTab(), scheme: scheme, width: 580, to: snapshotURL("selector-settings-\(name)"), height: 1500)
     }
+
+    // A light and a dark half. The lines look the same in both appearances.
+    let halves = CGContext(data: nil, width: 900, height: 600, bitsPerComponent: 8, bytesPerRow: 0,
+        space: page.colorSpace!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    halves.draw(backdrop, in: frame)
+    halves.setBlendMode(.difference)
+    halves.setFillColor(CGColor(gray: 1, alpha: 1))
+    halves.fill(CGRect(x: 450, y: 0, width: 450, height: 600))
+    UserDefaults.standard.set(RegionPointerAid.always.rawValue, forKey: AppPreferences.regionCrosshairLinesKey)
+    let lined = SelectorRig()
+    lined.mouse(.leftMouseDown, 230, 470)
+    lined.mouse(.leftMouseDragged, 640, 210)
+    try save([(halves.makeImage()!, frame), (rendered(lined.view), frame)], size: frame.size, as: "selector-crosshair-lines")
+    AppPreferences.resetRegionSelector()
 }
 
 // MARK: - Scrolling
@@ -561,7 +621,7 @@ func checkLiveSelector() async throws {
     defer { program.terminate() }
     NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
     AppPreferences.regionRatio = nil
-    UserDefaults.standard.set(RegionMagnifier.always.rawValue, forKey: AppPreferences.regionMagnifierKey)
+    UserDefaults.standard.set(RegionPointerAid.always.rawValue, forKey: AppPreferences.regionMagnifierKey)
     UserDefaults.standard.set(true, forKey: AppPreferences.snapRegionToWindowsKey)
     view = await live.open(frozenFrames: try await FrozenScreenCapture.capture())
     expect(view.picture != nil, "The magnifier must see the frozen screen at once")
