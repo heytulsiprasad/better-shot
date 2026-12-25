@@ -44,6 +44,7 @@ The features of CleanShot X that BetterShot did not have. This version belongs t
 - A click on a preview card leaves the keyboard with the app in front. While another card was up, everything you typed next went nowhere.
 - A new preview card shows your capture. Its buttons come with the pointer, and stay while VoiceOver is on.
 - Save, Copy, and Share on a preview card keep the crop and the replaced soundtrack of an edited recording. The file could show and say what you had cut away.
+- The messages at the top of the screen show their last word on Retina displays too.
 - With a mouse connected, the side panel of the image editor shows its whole width. A scroll bar cut off its right edge.
 - An arrow that is attached to an object ends in the same place in the saved picture as in the editor.
 - A `bettershot://` link or a file from Finder no longer opens an empty image editor beside the window it asks for.
