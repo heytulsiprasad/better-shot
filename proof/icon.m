@@ -36,7 +36,8 @@ __attribute__((constructor)) static void answerIconRequests(void) {
 }
 
 // Who gets the keyboard, when, and through which calls.
-static void say(NSString *what, id window) {
+static void say(NSString *what, __unsafe_unretained id window) {
+    @autoreleasepool {
     NSDateFormatter *clock = [NSDateFormatter new]; clock.dateFormat = @"HH:mm:ss.SSS";
     NSString *name = [window isKindOfClass:[NSWindow class]] ? [NSString stringWithFormat:@"%@ “%@” %@", [window class], [window title], [window identifier]] : @"";
     NSArray *stack = [NSThread callStackSymbols]; NSMutableString *calls = [NSMutableString new];
@@ -47,12 +48,13 @@ static void say(NSString *what, id window) {
     NSWindow *key = NSApp.keyWindow;
     fprintf(stderr, "KEYS %s %s %s | active %d, key %s, front %s%s\n", [clock stringFromDate:NSDate.date].UTF8String, what.UTF8String, name.UTF8String, NSApp.isActive,
             key ? [NSString stringWithFormat:@"%@ %@", [key class], key.title].UTF8String : "none", NSWorkspace.sharedWorkspace.frontmostApplication.localizedName.UTF8String, calls.UTF8String);
+    }
 }
 static void watch(NSString *name) {
     SEL selector = NSSelectorFromString(name); Method method = class_getInstanceMethod([NSWindow class], selector);
     if (!method) { fprintf(stderr, "KEYS no %s\n", name.UTF8String); return; }
-    void (*old)(id, SEL, id) = (void *)method_getImplementation(method);
-    method_setImplementation(method, imp_implementationWithBlock(^(id window, id sender) { say(name, window); old(window, selector, sender); }));
+    void (*old)(id, SEL, void *) = (void *)method_getImplementation(method);
+    method_setImplementation(method, imp_implementationWithBlock(^(__unsafe_unretained id window, void *sender) { say(name, window); old(window, selector, sender); }));
 }
 __attribute__((constructor)) static void watchTheKeyboard(void) {
     for (NSString *name in @[@"becomeKeyWindow", @"resignKeyWindow", @"makeKeyWindow", @"orderOut:"]) watch(name);

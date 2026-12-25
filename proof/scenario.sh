@@ -233,3 +233,4 @@ typing "a letter later"
 echo "KEYS ======== dialogs, then a recording" >> "$OUT/app.log"; note "dialogs, then a recording"; dialogs before; recording
 alive
 note "$WRONG steps went wrong, $((SECONDS - BEGIN)) seconds"
+grep -A 26 "^KEYS" "$OUT/app.log" | cut -c1-150 | awk '/^KEYS ====/ { on = 1 } on' | tail -1800
