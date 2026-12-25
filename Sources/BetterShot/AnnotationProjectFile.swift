@@ -52,19 +52,32 @@ enum AnnotationProjectFile {
         document.background.customWallpaperPath = nil
         var wallpaper: URL?
         if case .customWallpaper(let path) = document.background.style {
-            wallpaper = URL(fileURLWithPath: path)
+            // The canvas shows nothing for one that is gone, and neither does the project then.
+            if FileManager.default.fileExists(atPath: path) { wallpaper = URL(fileURLWithPath: path) }
             document.background.style = .customWallpaper(path: "")
         }
         let json = try JSONEncoder().encode(Contents(document: document))
         try await Task.detached(priority: .userInitiated) { [wallpaper] in
+            let picture = try AnnoPicture(data: Data(contentsOf: original))
+            try picture.check()
             try AnnotationProjectPackage(
                 json: json,
-                original: Data(contentsOf: original),
+                original: picture.data,
                 originalExtension: original.pathExtension,
                 pictures: pictures,
                 wallpaper: wallpaper.map { try AnnoPicture(contentsOf: $0).data }
             ).write(to: url)
         }.value
+    }
+
+    private static let workingFolders = FileManager.default.temporaryDirectory
+        .appendingPathComponent("BetterShot-Project", isDirectory: true)
+
+    /// The folder that `unpack` made for this picture, or nil for every other picture.
+    static func workingFolder(of picture: URL) -> URL? {
+        let folder = picture.deletingLastPathComponent()
+        let parent = folder.deletingLastPathComponent().standardizedFileURL.path
+        return parent == workingFolders.standardizedFileURL.path ? folder : nil
     }
 
     /// Lays a project out as the edit of a capture that is not in the history yet, and returns the
@@ -91,8 +104,7 @@ enum AnnotationProjectFile {
             }
         }
 
-        let folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent("BetterShot-Project/\(UUID().uuidString)", isDirectory: true)
+        let folder = workingFolders.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         do {
             let picture = folder
