@@ -339,6 +339,10 @@ struct MediaGalleryContent: View {
                     .help("Sort media")
                 }
                 ToolbarItem {
+                    Button("Open Video…", systemImage: "video.badge.plus", action: RecordingImport.chooseMovie)
+                        .help("Open a video file in the recording editor")
+                }
+                ToolbarItem {
                     Button("Refresh", systemImage: "arrow.clockwise", action: refresh)
                         .help("Refresh media")
                 }
