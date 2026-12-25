@@ -1,42 +1,32 @@
-name: Live proof
-# Runs the real app on a throwaway Mac and keeps the pictures and films. These branches are never merged.
+name: Kit test
+# Tries the helpers of the live kit without the app. This branch is never merged.
 on:
   push:
-    branches: ["proof/live-*"]
+    branches: ["proof/kit-test"]
 concurrency:
-  group: live-${{ github.ref }}
+  group: kit-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
 jobs:
-  live:
-    name: Live scenario
+  kit:
     runs-on: macos-26-intel
-    timeout-minutes: 45
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      # The app is built again only when its sources change, so a corrected scenario starts at once.
-      - id: app
-        uses: actions/cache@v4
-        with:
-          path: dd/Build/Products/Debug/BetterShot.app
-          key: app-${{ hashFiles('Sources/**', 'Resources/**', 'project.yml', 'version.json') }}
-      - name: Install XcodeGen
-        if: steps.app.outputs.cache-hit != 'true'
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.45.4/xcodegen.zip
-          echo "090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
-          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP" && echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
-      - name: Build
-        if: steps.app.outputs.cache-hit != 'true'
-        run: |
-          make generate
-          xcodebuild -quiet -project BetterShot.xcodeproj -scheme BetterShot -configuration Debug -derivedDataPath dd \
-            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= COMPILER_INDEX_STORE_ENABLE=NO build
-      - run: bash proof/scenario.sh
+      - run: |
+          . proof/lib.sh
+          echo one > "$WORK/One.txt"; echo two > "$WORK/Two.txt"
+          pad 200 120 700 420 "$WORK/One.txt" "$WORK/Two.txt"
+          ui windows Pad; ui type "hello pad"; sleep 1; note "typed: $(cat "$WORK/pad.txt")"
+          ui key 0 cmd; ui key 8 cmd; sleep 0.5; note "copied: $(pbpaste)"
+          ui click 1500 900; sleep 1; note "after a click on the desktop: $(ui front)"
+          ui click 500 250; sleep 1; note "after a click on the pad: $(ui front)"
+          time ui ax tree Pad 6 > "$OUT/tree.txt"; wc -l "$OUT/tree.txt"; head -30 "$OUT/tree.txt"
+          ui drag 260 490 500 200 "" 600; sleep 1; note "after dropping a file on the text: $(cat "$WORK/pad.txt")"
+          shot pad
+          open -a TextEdit "$WORK/One.txt"; sleep 6; ui windows TextEdit; note "TextEdit: $(ui front)"; shot textedit
+          open "$WORK"; sleep 5; ui windows Finder; note "Finder: $(ui front)"; shot finder
       - uses: actions/upload-artifact@v4
         if: always()
-        with:
-          name: live
-          path: evidence
-          retention-days: 5
+        with: { name: kit, path: evidence, retention-days: 3 }
