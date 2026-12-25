@@ -306,19 +306,31 @@ settings for reuse. MP4 has no alpha channel, so uncovered areas render black.
 
 A picture among the annotations is a shape with its own file (`AnnoPicture`). Shapes
 encode its hash, and `AnnotationDocument.pictures` keeps every file once. A redaction
-covers the screenshot and the pictures below it, never vector shapes. A new stored
-property of a shape or document must be optional or read with `decodeIfPresent`:
-`checkOldDocument` in `Tests/Features/CanvasChecks.swift` opens a document that an
-earlier version wrote.
+covers the screenshot and the pictures below it, never vector shapes, and the spotlight
+dims both. `RedactionProps.scale` keeps a redaction as strong as it was when the picture
+below it gets larger. A new stored property of a shape or document must be optional or
+read with `decodeIfPresent`: `checkOldDocument` in `Tests/Features/CanvasChecks.swift`
+opens a document that an earlier version wrote.
+
+An edit must also open in 0.5.9, which gives up a whole document for one kind of shape
+that it doesn't know, and then shows the picture without its redactions. So `shapes` in
+the JSON has only what that version can read, in the pixels of the saved base image.
+`[AnnoShape].forEarlierVersions` makes that list: a new kind of shape, or a new value of
+an enum in one, needs its translation there. Only when that loses something, `objects`
+holds the editor's own list. `checkEarlierVersions` reads a document as 0.5.9 does.
 
 Expanding, combining, resizing, and Auto Balance (`AnnotationEditorCanvasSize.swift`)
 write a new base image with `AnnotationImageComposer` and install it with
-`AnnotationEditorModel.replaceImage`, as one undo step. A resized image keeps the
-picture with all its pixels in `resizeSourceURL`. That picture is saved as the base,
-and the document's `imageSize` brings the size back.
+`AnnotationEditorModel.replaceImage`, as one undo step. A long capture takes seconds, so
+`makeImage` does that off the main actor. `imageChange` is the task that is under way:
+until it ends, nothing else may change, save, or copy the image, and objects drawn
+meanwhile move with it. A resized image keeps the picture with all its pixels in
+`resizeSourceURL`. That picture is saved as the base, and the document's `imageSize`
+brings the size back.
 
 `AnnotationProjectFile` writes and opens `.bettershotproj` packages. They hold the
-original picture without redactions, and the save panel must say so. Everything in a
+original picture without redactions, and the save panel must say so. An opened project
+lies in a temporary folder that goes with its editor. Everything in a
 package can come from a stranger: `AnnotationProjectPackage` follows no link and limits
 sizes, and `AnnotationDocument.validated()` refuses newer versions and values that no
 editor writes. Objects from the clipboard go through the same check.
