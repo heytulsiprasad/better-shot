@@ -49,7 +49,7 @@ struct CaptureRecord: Identifiable, Codable, Equatable {
 
     /// Its original, for a history that keeps its files in `library`.
     nonisolated func url(in library: URL) -> URL {
-        sourcePath.map { URL(fileURLWithPath: $0) } ?? library.appendingPathComponent(filename)
+        sourcePath.map { URL(fileURLWithPath: $0, isDirectory: false) } ?? library.appendingPathComponent(filename, isDirectory: false)
     }
 
     /// What the capture is called in the library, Copy, Save, and Share.

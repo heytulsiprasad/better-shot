@@ -109,17 +109,15 @@ final class ScreenshotHistoryStore {
 
     /// The root of everything BetterShot stores. A build with its own bundle id, such as a
     /// development copy, gets its own folder, so it can never touch the installed app's library.
-    nonisolated static var applicationSupportDirectory: URL {
+    nonisolated static let applicationSupportDirectory: URL = {
         if ProcessInfo.processInfo.environment["BETTERSHOT_TESTING"] == "1" { return testingDirectory }
         let baseURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         let bundleID = Bundle.main.bundleIdentifier ?? "com.bettershot.app"
         return baseURL.appendingPathComponent(bundleID == "com.bettershot.app" ? "BetterShot" : "BetterShot-\(bundleID)", isDirectory: true)
-    }
+    }()
 
-    static var historyDirectory: URL {
-        applicationSupportDirectory.appendingPathComponent("History", isDirectory: true)
-    }
+    nonisolated static let historyDirectory = applicationSupportDirectory.appendingPathComponent("History", isDirectory: true)
 
     private static var metadataURL: URL {
         applicationSupportDirectory.appendingPathComponent("editorHistory.json")
@@ -131,18 +129,18 @@ final class ScreenshotHistoryStore {
 
     /// Location of the editable annotation sidecar document for a display image,
     /// e.g. `BetterShot_2026.png` -> `BetterShot_2026.png.bettershot`.
-    static func editDocumentURL(for displayURL: URL) -> URL {
+    nonisolated static func editDocumentURL(for displayURL: URL) -> URL {
         displayURL.appendingPathExtension("bettershot")
     }
 
     /// Location of the untouched base image for a display image,
     /// e.g. `BetterShot_2026.png` -> `BetterShot_2026.base.png`.
-    static func baseImageURL(for displayURL: URL) -> URL {
+    nonisolated static func baseImageURL(for displayURL: URL) -> URL {
         let ext = displayURL.pathExtension
         let stem = displayURL.deletingPathExtension().lastPathComponent
         let directory = displayURL.deletingLastPathComponent()
         let fileName = ext.isEmpty ? "\(stem).base" : "\(stem).base.\(ext)"
-        return directory.appendingPathComponent(fileName)
+        return directory.appendingPathComponent(fileName, isDirectory: false)
     }
 
     /// Loads the editable annotation document for a screenshot, if one exists.

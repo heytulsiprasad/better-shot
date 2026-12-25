@@ -28,7 +28,8 @@ extension MediaGalleryItem {
         guard !urls.contains(where: StudioProjectRegistry.shared.isOpen) else {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "This recording is open in the editor. Close it there first, then try again."])
         }
-        for url in urls where FileManager.default.fileExists(atPath: url.path) {
+        // The original goes last. Without it the entry would be gone after a restart, and with it the way to the other files.
+        for url in urls.reversed() where FileManager.default.fileExists(atPath: url.path) {
             try trash(url)
         }
         try edits.forgetLocalItems(ids: Set([historyID].compactMap { $0 }))
@@ -39,12 +40,12 @@ extension MediaGalleryItem {
         RecordingProjectStore.shared.reload()
     }
 
-    static func deletionTargets(_ urls: [URL]) -> [URL] {
-        let unique = Dictionary(urls.map { ($0.standardizedFileURL.path, $0.standardizedFileURL) },
-            uniquingKeysWith: { first, _ in first }).values.sorted { $0.path.count < $1.path.count }
-        return unique.reduce(into: [URL]()) { targets, url in
-            if !targets.contains(where: { url.path.hasPrefix($0.path + "/") }) { targets.append(url) }
-        }
+    /// Each file once, in the order of `urls`, and nothing that already goes with its folder.
+    nonisolated static func deletionTargets(_ urls: [URL]) -> [URL] {
+        var paths: Set<String> = []
+        let unique = urls.map(\.standardizedFileURL).filter { paths.insert($0.path).inserted }
+        let folders = unique.filter(\.hasDirectoryPath).map { $0.path + "/" }
+        return unique.filter { url in !folders.contains(where: url.path.hasPrefix) }
     }
 
     func deleteCloud() async throws {

@@ -1482,7 +1482,7 @@ private func checkEarlierLibrarySurvives(source: URL, directory: URL) async thro
     let fm = FileManager.default
     let library = directory.appendingPathComponent("earlier-library")
     let exports = directory.appendingPathComponent("earlier-exports")
-    for folder in [library, exports, CaptureOrchestrator.baseStorageDir] {
+    for folder in [library, exports, library.appendingPathComponent("bases")] {
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
     }
     let manifest = library.appendingPathComponent("history.json")
@@ -1492,7 +1492,7 @@ private func checkEarlierLibrarySurvives(source: URL, directory: URL) async thro
     for index in 0..<count {
         let export = exports.appendingPathComponent("BetterShot \(index).png")
         let original = library.appendingPathComponent("bettershot_\(index).png")
-        for url in [original, export, CaptureOrchestrator.baseImageURL(for: export)] {
+        for url in [original, export, CaptureOrchestrator.baseImageURL(for: export, in: library)] {
             fm.createFile(atPath: url.path, contents: Data("x".utf8))
             files.append(url)
         }

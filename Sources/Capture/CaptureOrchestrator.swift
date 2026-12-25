@@ -341,14 +341,10 @@ final class CaptureOrchestrator {
         return nil
     }
 
-    /// Legacy home of duplicated raw copies. Nothing writes here any more; kept so old captures still resolve.
-    static var baseStorageDir: URL {
-        ScreenshotHistoryStore.applicationSupportDirectory.appendingPathComponent("bases", isDirectory: true)
-    }
-
-    static func baseImageURL(for url: URL) -> URL {
+    /// Where early builds duplicated the raw image of a saved file. Nothing writes here any more; kept so old captures still resolve.
+    nonisolated static func baseImageURL(for url: URL, in library: URL = ScreenshotHistoryStore.applicationSupportDirectory) -> URL {
         let name = url.deletingPathExtension().lastPathComponent
-        return baseStorageDir.appendingPathComponent("\(name).base.png")
+        return library.appendingPathComponent("bases/\(name).base.png", isDirectory: false)
     }
 
     /// Maps a saved/beautified image back to the untouched capture the editor should load.
