@@ -49,6 +49,8 @@ struct AnnotationEditorInspector: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
+                AnnotationToolInspector(model: model, onEditorAction: onEditorAction)
+
                 InspectorDisclosureSection(
                     title: "Background",
                     isExpanded: expansionBinding(for: .background),
@@ -289,6 +291,15 @@ struct AnnotationSmartRedactionControls: View {
                 ) {
                     onEditorAction()
                     model.smartRedact(using: .blur)
+                }
+
+                SmartRedactionButton(
+                    title: "Black Out",
+                    systemImage: "text.redaction",
+                    isRunning: model.isSmartRedacting
+                ) {
+                    onEditorAction()
+                    model.smartRedact(using: .blackout)
                 }
             }
 

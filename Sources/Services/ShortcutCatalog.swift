@@ -131,6 +131,10 @@ extension ShortcutService {
         case imageSendToBack = 159
         case unlockPins = 53
         case togglePins = 54
+        // At the end, so that a key which the user gave to another tool before still goes there.
+        case imageHighlighter = 114
+        case imageBlackout = 115
+        case imageRenumberCounters = 138
 
         var title: String {
             switch self {
@@ -232,6 +236,9 @@ extension ShortcutService {
             case .imageSendToBack: "Send to Back"
             case .unlockPins: "Unlock Pins"
             case .togglePins: "Hide / Show All Pins"
+            case .imageHighlighter: "Highlighter Tool"
+            case .imageBlackout: "Black Out Tool"
+            case .imageRenumberCounters: "Renumber Counters"
             }
         }
 
@@ -248,6 +255,8 @@ extension ShortcutService {
             case .toggleDesktopIcons: .general
             case .imageDuplicate, .imageCopyObjects, .imageCut, .imagePaste, .imageAddPicture, .imageResize, .imageBalance, .imageSaveProject, .imagePrint, .imagePin, .imageBringToFront, .imageSendToBack: .imageEditing
             case .unlockPins, .togglePins: .general
+            case .imageHighlighter, .imageBlackout: .imageTools
+            case .imageRenumberCounters: .imageEditing
             }
         }
 
@@ -279,6 +288,7 @@ extension ShortcutService {
             case .imageText: Shortcut(keyCode: UInt32(kVK_ANSI_T), modifiers: UInt32(0), enabled: true)
             case .imagePixelate: Shortcut(keyCode: UInt32(kVK_ANSI_P), modifiers: UInt32(0), enabled: true)
             case .imageBlur: Shortcut(keyCode: UInt32(kVK_ANSI_B), modifiers: UInt32(0), enabled: true)
+            case .imageHighlighter: Shortcut(keyCode: UInt32(kVK_ANSI_M), modifiers: UInt32(0), enabled: true)
             case .imageSave: Shortcut(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(cmdKey), enabled: true)
             case .imageCopy: Shortcut(keyCode: UInt32(kVK_ANSI_C), modifiers: UInt32(cmdKey | shiftKey), enabled: true)
             case .imageUndo: Shortcut(keyCode: UInt32(kVK_ANSI_Z), modifiers: UInt32(cmdKey), enabled: true)
@@ -323,6 +333,8 @@ extension ShortcutService {
             case .imageHighlight: .highlight
             case .imagePixelate: .pixelate
             case .imageBlur: .blur
+            case .imageHighlighter: .highlighter
+            case .imageBlackout: .blackout
             default: nil
             }
         }

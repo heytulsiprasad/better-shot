@@ -48,7 +48,8 @@ subtitles and teleprompter speech tracking need macOS 26.
 
 - **Screenshots:** region, window, fullscreen, and scrolling capture, plus OCR and a color picker.
   Save as PNG, JPEG, HEIC, AVIF, or WebP.
-- **Image editor:** arrows, shapes, text, numbered markers, highlights, blur, and pixelate.
+- **Image editor:** arrows, shapes, text, numbered markers, highlights, and a highlighter pen that
+  follows lines of text. Hide parts with blur, pixelate, or black out.
   Crop, rotate, flip, and frame captures with backgrounds, padding, corners, and shadow.
   Add pictures as objects or beside a capture, expand, resize, and balance the canvas, and
   save the edit as a project to go on with it later.

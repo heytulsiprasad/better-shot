@@ -349,6 +349,20 @@ the canvas and export; `AnnotationImageTransform` handles full-resolution rotati
 and reflection while retaining editable annotations and undo history. A
 low-resolution preview must never become an export source.
 
+`AnnotationToolOptions` keeps what the tools remember besides color, width, and
+type, and `AnnotationToolInspector` shows it for the active tool or the selection.
+A saved edit cannot be decoded when a key is missing, so new shape properties stay
+optional and nil keeps the old look. `checkAnnotationTools` in
+`Tests/Features/AnnotationToolChecks.swift` opens an edit of the version before
+them, and compares the canvas with the export for every style.
+`HighlighterTextRecognizer` finds the lines of text once per picture, and
+`HighlighterSnap` puts a stroke on them. A highlighter stroke multiplies with the
+screenshot, so the canvas draws the screenshot under it first. Secure Blur and
+Random blocks store a seed with the object. `RedactionScramble` changes the blocks
+from that seed before anything else happens to them, so every zoom, preview, and
+export looks the same. Measure blocks and blurs in page units, never in the pixels
+of a preview. Draw a solid color when such a redaction fails.
+
 Recording capture starts at `RecordingCaptureEntry` and `ScreenRecordingManager`.
 Packages retain `screen.mov`, optional `camera.mov`, input/capture/edit metadata,
 and a flattened deliverable. Source movies remain unchanged. Input capture is

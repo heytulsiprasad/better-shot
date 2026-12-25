@@ -36,6 +36,8 @@ struct RenderElement {
     /// Dash pattern and phase for the stroke, empty for a solid line.
     var dashes: [CGFloat] = []
     var dashPhase: CGFloat = 0
+    /// The size of the letters that throw a soft shadow, 0 for none.
+    var softShadow: Double = 0
 
     var cgPath: CGPath? {
         switch content {
@@ -83,22 +85,69 @@ enum AnnoShapeRenderer {
     // MARK: - Text
 
     private static func textElements(_ props: TextProps) -> [RenderElement] {
-        guard !props.text.isEmpty else { return [] }
-        return [RenderElement(
-            content: .glyphs(TextMeasure.glyphPath(props)),
-            fill: props.swatch.nsColor,
+        let style = props.style ?? .plain
+        // A box already shows while its first letter is typed; without one there is nothing to draw.
+        guard !props.text.isEmpty || style.hasBox else { return [] }
+        let glyphs = TextMeasure.glyphPath(props)
+        var elements: [RenderElement] = []
+        switch style {
+        case .plain, .shadow, .typewriter:
+            break
+        case .outline:
+            // Stroked on both sides of the letters' edge; the fill then covers the inner half.
+            elements.append(RenderElement(
+                content: .glyphs(glyphs),
+                stroke: props.swatch.contrastNSColor,
+                strokeWidth: props.fontSize * 0.2
+            ))
+        case .box:
+            elements.append(RenderElement(
+                content: .path(boxPath(props, cornerRadius: 0.08)),
+                fill: props.swatch.nsColor
+            ))
+        case .roundedBox:
+            elements.append(RenderElement(
+                content: .path(boxPath(props, cornerRadius: 0.4)),
+                fill: props.swatch.nsColor
+            ))
+        case .outlinedBox:
+            elements.append(RenderElement(
+                content: .path(boxPath(props, cornerRadius: 0.2, border: 0.08)),
+                fill: props.swatch.contrastNSColor,
+                stroke: props.swatch.nsColor,
+                strokeWidth: props.fontSize * 0.08
+            ))
+        }
+        elements.append(RenderElement(
+            content: .glyphs(glyphs),
+            fill: props.textColor,
             stroke: nil,
             // Non-zero, not even-odd. OpenType contours are wound so that counters (the hole in an
             // "o") come out hollow under non-zero anyway, and even-odd additionally punches a hole
             // wherever two glyphs overlap - which at bold weights is most of a sentence.
-            usesEvenOddFill: false
-        )]
+            usesEvenOddFill: false,
+            softShadow: style == .shadow ? props.fontSize : 0
+        ))
+        return elements
+    }
+
+    /// The box behind a text, with its radius and border as parts of the font size. The border lies
+    /// inside of the box.
+    private static func boxPath(_ props: TextProps, cornerRadius: Double, border: Double = 0) -> CGPath {
+        let inset = props.fontSize * border / 2
+        let rect = CGRect(origin: .zero, size: TextMeasure.measure(props)).insetBy(dx: inset, dy: inset)
+        let radius = Swift.min(props.fontSize * cornerRadius, rect.width / 2, rect.height / 2)
+        return CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
     }
 
     // MARK: - Draw
 
     private static func drawElements(_ props: DrawProps) -> [RenderElement] {
         guard !props.points.isEmpty else { return [] }
+
+        if props.marker == true {
+            return [RenderElement(content: .path(markerPath(props)), fill: props.swatch.nsColor)]
+        }
 
         let options = FreehandSettings.forDrawShape(
             isPen: props.isPen,
@@ -116,6 +165,43 @@ enum AnnoShapeRenderer {
             // overlaps solid instead of punching holes in the stroke.
             usesEvenOddFill: false
         )]
+    }
+
+    /// The area of a highlighter stroke. An `outset` makes it larger on every side.
+    static func markerPath(_ props: DrawProps, outset: Double = 0) -> CGPath {
+        guard let band = markerBand(props, outset: outset) else {
+            return SvgInk.render(props.points, markerInk(props, outset: outset)).path
+        }
+        let path = CGMutablePath()
+        path.addLines(between: band.map(\.cgPoint))
+        path.closeSubpath()
+        return path
+    }
+
+    /// The same area as a polygon, for hit tests and the selection frame.
+    static func markerOutline(_ props: DrawProps) -> [Vec] {
+        markerBand(props, outset: 0) ?? StrokeOutline.getStroke(props.points, markerInk(props, outset: 0))
+    }
+
+    /// A straight highlighter stroke has flat ends, so it covers a line of text as a rectangle.
+    private static func markerBand(_ props: DrawProps, outset: Double) -> [Vec]? {
+        guard props.points.count == 2 else { return nil }
+        let along = Vec.sub(props.points[1], props.points[0]).uni
+        let start = Vec.sub(props.points[0], Vec.mul(along, outset))
+        let end = Vec.add(props.points[1], Vec.mul(along, outset))
+        let side = Vec.mul(along.per, props.strokeWidth / 2 + outset)
+        return [Vec.add(start, side), Vec.add(end, side), Vec.sub(end, side), Vec.sub(start, side)]
+    }
+
+    /// A marker is equally wide everywhere, whatever the speed or the pressure.
+    private static func markerInk(_ props: DrawProps, outset: Double) -> StrokeOptions {
+        FreehandSettings.forDrawShape(
+            isPen: props.isPen,
+            isComplete: props.isComplete,
+            strokeWidth: props.strokeWidth + outset * 2,
+            forceComplete: false,
+            forceSolid: true
+        )
     }
 
     // MARK: - Geo
@@ -187,6 +273,25 @@ enum AnnoShapeRenderer {
         guard let props = shape.arrowProps,
               let info = document.arrowInfo(shape.id),
               info.isValid else { return [] }
+
+        if props.tapered == true {
+            // The geometry of an arrow is the middle of its body, bent and bound as it is drawn.
+            let outline = TaperedArrow.outline(
+                along: document.geometry(shape).vertices.map(\.cgPoint),
+                strokeWidth: props.strokeWidth
+            )
+            guard !outline.isEmpty else { return [] }
+            let path = CGMutablePath()
+            path.addLines(between: outline)
+            path.closeSubpath()
+            return [RenderElement(
+                content: .path(path),
+                fill: props.swatch.nsColor,
+                // A thin line in the same color rounds the corners.
+                stroke: props.swatch.nsColor,
+                strokeWidth: props.strokeWidth * 0.3
+            )]
+        }
 
         var elements: [RenderElement] = []
         elements.append(strokeElement(
