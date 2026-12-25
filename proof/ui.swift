@@ -177,6 +177,9 @@ case "scroll":
         post(CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: Int32(args[3])!, wheel2: Int32(args[2])!, wheel3: 0),
              flags(4), wait: 20_000)
     }
+case "wallpaper":
+    for screen in NSScreen.screens { try NSWorkspace.shared.setDesktopImageURL(URL(fileURLWithPath: args[2]), for: screen, options: [:]) }
+    usleep(500_000)
 case "windows":
     for (window, bounds) in windows(args.count > 2 ? args[2] : nil) {
         print(window[kCGWindowNumber as String] ?? 0, window[kCGWindowLayer as String] ?? 0, Int(bounds.minX), Int(bounds.minY), Int(bounds.width), Int(bounds.height),
