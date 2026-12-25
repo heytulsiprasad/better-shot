@@ -132,9 +132,11 @@ a PR unless explicitly requested.
 - An area that is up for adjustment has one size bar beside it: width and height in
   pixels, a remembered ratio, and a confirm button. Return in a field applies the
   value, and Escape only leaves the field. Capture on release has no bar and
-  ignores the ratio. Magnifier (Off, While ⌘ is held, Always; ⌘ by default) and Snap
-  to windows (off by default, ⌘ pauses it) are in Settings > Capture > Region. The
-  selector never opens later because of the magnifier, and never appears in it.
+  ignores the ratio. Magnifier (Off, While ⌘ is held, Always; ⌘ by default),
+  Crosshair lines (Faint, Clear while ⌘ is held, Clear; Faint by default), and Snap
+  to windows (off by default, ⌘ pauses it) are in Settings > Capture > Region. Faint
+  lines show only while no area is up, clear ones during a drag as well. The selector
+  never opens later because of the magnifier, and never appears in it.
 - Scrolling capture takes its direction, down or to the right, from the first clear
   movement and keeps it. Pinned columns, Auto Scroll, and the live preview follow.
 - Preserve capture-window exclusion, correct display/coordinate conversion,

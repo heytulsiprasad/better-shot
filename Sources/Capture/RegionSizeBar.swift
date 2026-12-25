@@ -13,6 +13,7 @@ final class RegionSizeBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
     let widthField = RegionSizeBar.field(label: "Width in Pixels")
     let heightField = RegionSizeBar.field(label: "Height in Pixels")
     let ratioButton = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let confirmButton = NSButton(image: NSImage(), target: nil, action: nil)
     private let hintLabel = NSTextField(labelWithString: "")
     private var size = (width: 0, height: 0)
     private var ratio: RegionRatio?
@@ -34,11 +35,10 @@ final class RegionSizeBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
         ratioButton.setAccessibilityLabel("Ratio")
         ratioButton.widthAnchor.constraint(equalToConstant: 84).isActive = true
 
-        let confirmButton = NSButton(image: NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)!,
-                                     target: self, action: #selector(confirm))
+        confirmButton.target = self
+        confirmButton.action = #selector(confirm)
         confirmButton.controlSize = .small
         confirmButton.bezelColor = .controlAccentColor
-        confirmButton.contentTintColor = .white
         confirmButton.toolTip = "Use this area (Return)"
         confirmButton.setAccessibilityLabel("Use This Area")
 
@@ -74,6 +74,22 @@ final class RegionSizeBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else { return }
+        for change in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(colorCheckmark), name: change, object: window)
+        }
+        colorCheckmark()
+    }
+
+    /// In a window without the keyboard, the button is grey instead of blue, and white would be lost on it.
+    /// A tint does not reach the image of a button with a bezel color.
+    @objc private func colorCheckmark() {
+        confirmButton.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)!
+            .withSymbolConfiguration(.init(paletteColors: [window?.isKeyWindow == true ? .white : .labelColor]))
+    }
 
     private static func field(label: String) -> NSTextField {
         let field = NSTextField(string: "")
