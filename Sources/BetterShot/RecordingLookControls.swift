@@ -109,25 +109,34 @@ struct RecordingAudioLevelControls: View {
 
     /// The only track of a recording needs no name and no mute: its volume goes down to 0 %.
     private func row(_ title: String, volume: Binding<Double>, isMuted: Binding<Bool>) -> some View {
-        HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
+            if hasBoth {
+                HStack(spacing: 0) {
+                    InspectorGroupLabel(title)
+                    Spacer(minLength: 0)
+                    Button { isMuted.wrappedValue.toggle() } label: {
+                        Image(systemName: isMuted.wrappedValue ? "speaker.slash.fill" : "speaker.wave.2")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(isMuted.wrappedValue ? EditorChrome.accent : .secondary)
+                            .frame(width: 24, height: 18)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(isMuted.wrappedValue ? "Unmute \(title.lowercased())" : "Mute \(title.lowercased())")
+                    .accessibilityLabel("Mute \(title.lowercased())")
+                    .accessibilityAddTraits(isMuted.wrappedValue ? .isSelected : [])
+                }
+            }
             InspectorSlider(
-                hasBoth ? title : "Volume",
+                "Volume",
                 value: Binding(get: { CGFloat(volume.wrappedValue) }, set: { volume.wrappedValue = Double($0) }),
                 range: CGFloat(RecordingAudioLevels.volumeRange.lowerBound)...CGFloat(RecordingAudioLevels.volumeRange.upperBound),
                 format: .percent(),
                 onEditingChanged: onVolumeEditingChanged
             )
             .disabled(isMuted.wrappedValue)
-            if hasBoth {
-                Button { isMuted.wrappedValue.toggle() } label: {
-                    Image(systemName: isMuted.wrappedValue ? "speaker.slash.fill" : "speaker.wave.2")
-                        .frame(width: 18)
-                }
-                .buttonStyle(EditorButtonStyle(selected: isMuted.wrappedValue, horizontalPadding: 4))
-                .help(isMuted.wrappedValue ? "Unmute \(title.lowercased())" : "Mute \(title.lowercased())")
-                .accessibilityLabel("Mute \(title.lowercased())")
-                .accessibilityAddTraits(isMuted.wrappedValue ? .isSelected : [])
-            }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
     }
 }
