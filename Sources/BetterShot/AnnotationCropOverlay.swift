@@ -52,18 +52,13 @@ struct AnnotationCropOverlay: View {
             }
         }
         .mask {
-            Path { path in
-                let crop = model.cropRect.standardized
-                let frame = CGRect(
-                    x: imageFrame.minX + crop.minX * imageFrame.width,
-                    y: imageFrame.minY + crop.minY * imageFrame.height,
-                    width: crop.width * imageFrame.width,
-                    height: crop.height * imageFrame.height
-                )
-                path.addRect(frame)
-                path.addRect(frame.intersection(imageFrame))
-            }
-            .fill(style: FillStyle(eoFill: true))
+            let crop = model.cropRect.standardized
+            Path(CGRect(
+                x: imageFrame.minX + crop.minX * imageFrame.width,
+                y: imageFrame.minY + crop.minY * imageFrame.height,
+                width: crop.width * imageFrame.width,
+                height: crop.height * imageFrame.height
+            )).subtracting(Path(imageFrame))
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -149,13 +144,11 @@ struct CropAdjustmentOverlay: View {
 
     // MARK: Layers
 
+    /// One shape. Two that share an edge leave a line there, which shows as soon as the frame is larger than the picture.
     private var dimmedExterior: some View {
-        Path { path in
-            path.addRect(imageFrame)
-            path.addRect(cropViewRect.intersection(imageFrame))
-        }
-        .fill(Color.black.opacity(0.55), style: FillStyle(eoFill: true))
-        .allowsHitTesting(false)
+        Path(imageFrame).subtracting(Path(cropViewRect))
+            .fill(Color.black.opacity(0.55))
+            .allowsHitTesting(false)
     }
 
     private var border: some View {
