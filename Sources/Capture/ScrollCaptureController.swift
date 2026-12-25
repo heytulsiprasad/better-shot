@@ -214,10 +214,6 @@ final class ScrollCaptureController {
         shotA = turnedPrevious
         stitchedImage = turnedCanvas
         isTurned = true
-        headerHeight = 0
-        headerDetectionDone = false
-        rightMarginPx = 0
-        rightMarginDetected = false
         return nil
     }
 
@@ -236,9 +232,11 @@ final class ScrollCaptureController {
 
         let excludedTop = headerDetectionDone ? headerHeight : 0
         let excludedRight = rightMarginPx
+        let sideways = isTurned
         let offset = await onCaptureQueue {
-            Self.visionScrollOffset(previous: previous, current: frame,
-                                    excludedTop: excludedTop, excludedRight: excludedRight)
+            sideways ? ScrollFrameAnalyzer.rowShift(current: frame, previous: previous)
+                : Self.visionScrollOffset(previous: previous, current: frame,
+                                          excludedTop: excludedTop, excludedRight: excludedRight)
         }
         guard isActive, !isCancelled, !Task.isCancelled, let offset, offset >= 0 else { return .unmatched }
         guard offset > 0 || final else {
@@ -273,27 +271,22 @@ final class ScrollCaptureController {
         let top = min(max(0, excludedTop), current.height / 5)
         let crop = CGRect(x: 0, y: top, width: current.width - max(0, excludedRight), height: current.height - top)
         guard crop.width > 20, crop.height > 20,
-              let old = previous.cropping(to: crop), let new = current.cropping(to: crop),
-              let move = alignment(previous: old, current: new),
-              let shift = ScrollFrameAnalyzer.validatedVerticalShift(move.ty, frameHeight: old.height) else { return nil }
+              let old = previous.cropping(to: crop), let new = current.cropping(to: crop) else { return nil }
+        let request = VNTranslationalImageRegistrationRequest(targetedCGImage: old)
+        guard (try? VNImageRequestHandler(cgImage: new, options: [:]).perform([request])) != nil,
+              let result = request.results?.first as? VNImageTranslationAlignmentObservation,
+              let shift = ScrollFrameAnalyzer.validatedVerticalShift(result.alignmentTransform.ty,
+                                                                     frameHeight: old.height) else { return nil }
         return Int(shift.rounded())
     }
 
-    /// Pixels the content moved to the left between two frames; nil when it moved up or down, or when
-    /// the pixels do not confirm the registration.
+    /// Pixels the content moved to the left between two frames; nil when it did not move sideways, or when
+    /// moving up or down explains the change as well.
     nonisolated static func sidewaysShift(previous: CGImage, current: CGImage) -> Int? {
-        guard previous.width == current.width, previous.height == current.height,
-              let move = alignment(previous: previous, current: current),
-              abs(move.tx) > abs(move.ty), abs(move.tx) < CGFloat(current.width) else { return nil }
-        let shift = Int(-move.tx.rounded())
-        guard shift != 0, ScrollFrameAnalyzer.isShifted(current: current, previous: previous, left: shift) else { return nil }
+        guard let turnedPrevious = turned(previous), let turnedCurrent = turned(current),
+              let shift = ScrollFrameAnalyzer.rowShift(current: turnedCurrent, previous: turnedPrevious), shift != 0,
+              (ScrollFrameAnalyzer.rowShift(current: current, previous: previous) ?? 0) == 0 else { return nil }
         return shift
-    }
-
-    nonisolated private static func alignment(previous: CGImage, current: CGImage) -> CGAffineTransform? {
-        let request = VNTranslationalImageRegistrationRequest(targetedCGImage: previous)
-        guard (try? VNImageRequestHandler(cgImage: current, options: [:]).perform([request])) != nil else { return nil }
-        return (request.results?.first as? VNImageTranslationAlignmentObservation)?.alignmentTransform
     }
 
     /// Swaps rows and columns: right becomes down, pinned columns become the header, and a scroll bar
@@ -355,7 +348,7 @@ final class ScrollCaptureController {
         let point = CGPoint(x: captureRectCG.midX, y: captureRectCG.midY)
         CGWarpMouseCursorPosition(point)
         NSRunningApplication(processIdentifier: targetAppPID)?.activate(options: [])
-        let length = isTurned ? captureRect.width : captureRect.height
+        let length = isTurned ? captureRect.width - frozenTopHeight : captureRect.height
         let step = Int32(max(1, length * CGFloat(autoScrollSpeed) / 8))
         autoScrollTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 300_000_000)
@@ -474,8 +467,8 @@ final class ScrollCaptureController {
 
     private func detectHeader(current: CGImage, previous: CGImage, shiftPx: Int) {
         guard shiftPx > 5,
-              let frozenRows = ScrollFrameAnalyzer.frozenTopRows(
-                current: current, previous: previous, rightMarginPx: rightMarginPx),
+              let frozenRows = isTurned ? ScrollFrameAnalyzer.pinnedRows(current: current, previous: previous)
+                : ScrollFrameAnalyzer.frozenTopRows(current: current, previous: previous, rightMarginPx: rightMarginPx),
               frozenRows < current.height else { return }
         if frozenRows >= 10 && frozenRows < current.height * 6 / 10 {
             headerHeight = frozenRows
