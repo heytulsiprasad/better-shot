@@ -15,13 +15,14 @@ check() {                                                           # what, then
   WRONG=$((WRONG + 1)); note "WRONG  $what. Now: $(files) files, the newest is $(basename "$(newest)") with $(size "$(newest)"), $(ui front)"; photo "wrong-$WRONG"; return 1
 }
 is() { [ "$(eval "$1")" = "$2" ]; }                                 # a command and its answer
+limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }                 # seconds, command
 hotkey() { pref "bs_hotkey_$1" -data "$(printf '{"keyCode":%d,"modifiers":%d,"enabled":true}' "$2" "$3" | xxd -p | tr -d '\n')"; }
 setting() { defaults read com.bettershot.app "$1" 2>/dev/null; }
 files() { ls "$SAVES" | wc -l | tr -d ' '; }
 newest() { ls -t "$SAVES"/* 2>/dev/null | head -1; }
 size() { sips -g pixelWidth -g pixelHeight "$1" 2>/dev/null | awk '/pixel/ { print $2 }' | xargs; }
 # The middle of the first element with that role and name. The menu bar has an Edit too.
-role() { ui ax tree BetterShot 26 | grep "$1 .*\"$2\"" | head -1 | sed 's/.*\] //; s/[,x]/ /g' | awk '{ print int($1 + $3 / 2), int($2 + $4 / 2) }'; }
+role() { ui ax tree BetterShot 26 | grep -E "($1) .*\"$2\"" | "${3:-head}" -1 | sed 's/.*\] //; s/[,x]/ /g' | awk '{ print int($1 + $3 / 2), int($2 + $4 / 2) }'; }
 press() { local at; at=$(role "$1" "$2"); [ -n "$at" ] || { note "not found: $1 $2"; return 1; }; ui click $at; sleep "${3:-0.5}"; }
 
 # --- Settings
@@ -49,7 +50,7 @@ deck() { ui key 8 ctrl,opt; sleep 0.5; }                            # closes the
 full() { local before; before=$(files); ui key 20 cmd,shift; saved "$1" "$before"; }
 window() {                                                          # name, shift
   local before; before=$(files); deck
-  ui key 13 ctrl,opt; sleep 2; ui move $((PX + 40)) $((PY + 20)); ui move $PX $PY; sleep 0.5; photo "$1-picker"
+  ui key 13 ctrl,opt; sleep 2; ui move $((PX + 40)) $((PY + 20)); ui move $PX $PY; sleep 0.5; [ -n "$PICKER" ] && photo "$PICKER"
   if [ -n "$2" ]; then ui hold "$2" 1500 & sleep 0.4; ui click $PX $PY "$2"; wait $!; else ui click $PX $PY; fi
   saved "$1" "$before"
 }
@@ -57,13 +58,17 @@ window() {                                                          # name, shif
 fresh
 hotkey 14 1 6144; hotkey 3 13 6144; hotkey 52 8 6144; hotkey 65 2 6144   # ⌃⌥S Settings, ⌃⌥W Capture Window, ⌃⌥C Close, ⌃⌥D Desktop Icons
 pref ApplePersistenceIgnoreState -bool true; pref bs_overlayDismissDelay -float 16
+# The icon service of GitHub's Intel Macs stops at every icon, and the Finder with it. Without the service there are plain icons.
+agent="gui/$UID/com.apple.iconservices.iconservicesagent"
+limit 20 launchctl bootout "$agent"; limit 20 launchctl disable "$agent"
 rm -f "$HOME"/Desktop/*
 for name in Invoice Receipt Budget Holiday; do cp Resources/Onboarding/screenshot-demo.png "$HOME/Desktop/$name.png"; done
-sleep 4
-if ui answers Finder && ui ax center Finder Invoice.png > /dev/null; then note "the Finder shows the desktop icons"; else
+killall Finder; swiftc -O proof/icons.swift -o "$WORK/Icons"; sleep 3
+if limit 6 "$WORK/ui" ax tree Finder 8 > "$OUT/finder.txt" && grep -q Invoice "$OUT/finder.txt"; then note "the Finder shows the desktop icons"; else
   note "the Finder of this Mac shows no desktop icons, so a window at their level stands in for them"
-  swiftc -O proof/icons.swift -o "$WORK/Icons" && { "$WORK/Icons" Invoice Receipt Budget Holiday > /dev/null 2>&1 & ICONS=$!; sleep 1.5; }
+  "$WORK/Icons" Invoice Receipt Budget Holiday > /dev/null 2>&1 & ICONS=$!; sleep 1.5
 fi
+photo 00-desktop
 launch 4; BEGIN=$SECONDS
 pad 520 250 760 440
 ui type "Quarterly plan: ship the new export options, then write the guide."
@@ -77,13 +82,13 @@ check "a window capture is as large as its window" is 'size "$FILE"' "760 440"
 note "Settings, Capture"
 settings 164 "Keep the window’s shadow"; page 03-settings-capture
 press AXPopUpButton Background; photo 03-settings-background-menu; press AXMenuItem "Desktop wallpaper"
-for name in "Include the pointer" "Leave out the menu bar" "Hide desktop icons while capturing"; do press "AXCheckBox\|AXSwitch" "$name"; done
+for name in "Include the pointer" "Leave out the menu bar" "Hide desktop icons while capturing"; do press "AXCheckBox|AXSwitch" "$name"; done
 page 03-settings-capture-on
 check "the clicks are saved" is 'for key in bs_windowBackground bs_includesPointer trimFullscreenMenuBar bs_hidesDesktopIconsWhileCapturing; do setting $key; done | xargs' "wallpaper 1 1 1"
 close
 
 note "a window on the desktop wallpaper"
-window 04-window-on-wallpaper; sleep 0.6; photo 04-card
+PICKER=04-picker window 04-window-on-wallpaper; sleep 0.6; photo 04-card
 ui move $((W - 110)) $((H - 100)); sleep 0.8; photo 04-card-hover
 press AXButton Edit 0; note "editor after $(ui wait BetterShot 900 600) ms"; sleep 2.5; photo 05-editor
 ui ax press BetterShot Background; sleep 1; photo 05-editor-background
@@ -96,10 +101,11 @@ note "the pointer, the menu bar, and the desktop icons"
 deck; ui move 960 900; sleep 0.4; full 07-after
 check "the menu bar is gone" is 'size "$FILE"' "$W $((H - BAR))"
 part 07-screen-after 0 0 "$W" "$H"
-deck; ui key 2 ctrl,opt; sleep 1.2; photo 08-icons-hidden; ui key 2 ctrl,opt; sleep 1; photo 08-icons-back
+deck; ui key 2 ctrl,opt; sleep 1.2; photo 08-icons-hidden
+ui click $(role AXMenuBarItem BetterShot tail); sleep 1; photo 08-tray; ui ax press BetterShot "Show Desktop Icons"; sleep 1; photo 08-icons-back
 
 note "Settings, General"
-settings 132 "Ask for a name"; press "AXCheckBox\|AXSwitch" "Ask for a name"; page 09-settings-name
+settings 132 "Ask for a name"; press "AXCheckBox|AXSwitch" "Ask for a name"; page 09-settings-name
 settings 132 "Save as"; page 09-settings-format; press AXRadioButton WebP; page 09-settings-webp
 check "the clicks are saved" is 'setting bs_asksForName; setting bs_exportFormat' $'1\nwebp'
 close
