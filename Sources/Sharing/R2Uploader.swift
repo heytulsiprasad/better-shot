@@ -187,7 +187,8 @@ final class R2Uploader {
     private(set) var failedItems: [UUID: String] = [:]
 
     private var activeTasks: [UUID: Task<URL, Error>] = [:]
-    private let session = URLSession(configuration: .default)
+    /// Carries the uploads. A check puts one here that answers by itself.
+    @ObservationIgnored var session = URLSession(configuration: .default)
 
     private init() {}
 

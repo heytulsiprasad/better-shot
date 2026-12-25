@@ -123,12 +123,15 @@ long as it is in your bucket. The editors offer two limits when you click **Shar
 
 - **Link stops working after** 1 hour, 1 day, 3 days, or 7 days. These files go to a second
   bucket without public access: create one, let the same API token write to it, and enter it as
-  **Private Bucket** in **Settings > Sharing**. The link opens the file itself. It shows your R2
-  account ID and access key ID, never the secret key. The file stays in the bucket until you
-  delete the cloud share in the Media Gallery.
+  **Private Bucket** in **Settings > Sharing**. BetterShot cannot check that this bucket is private.
+  The link opens the file itself. It shows your R2 account ID and access key ID, never the secret
+  key. The file stays in the bucket until you delete the cloud share in the Media Gallery.
 - **Protect with a password.** BetterShot encrypts the capture on your Mac and uploads a web page
   that asks for the password and decrypts it in the browser. The file name, type, and title are
   encrypted too. The limit is 100 MB. BetterShot does not keep the password.
+
+An earlier link to the same capture goes on working without these limits, so BetterShot asks whether
+to remove it first.
 
 Outside of sharing, BetterShot only goes online to check GitHub for updates.
 
@@ -160,9 +163,10 @@ open 'bettershot://capture/region?x=100&y=200&width=800&height=600&delay=2&actio
 
 Any web page can open such a link. Every parameter and the routes with * therefore do nothing
 until you turn on **Settings > General > Automation**. An upload that a link asks for always shows
-the picture first and waits for your answer.
+the picture first and waits for your answer. With sharing off, a link uploads nothing.
 
 - An area is `x`, `y`, `width`, and `height` in points, from the lower left corner of the main display.
+  All of it must lie on one display.
 - `display` counts from 1, and `delay` is 0 to 60 seconds.
 - `cursor` and `linebreaks` are `true` or `false`.
 - `action` replaces your After Capture choices: `copy`, `save`, `annotate`, `upload`, and `pin`,

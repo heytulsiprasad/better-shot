@@ -285,9 +285,13 @@ that ends is a presigned URL (`R2SigV4.presignedURL`, seven days at most). Its f
 private bucket, because the public address would keep serving it. `ProtectedPage` encrypts the
 file, its name, type, and title on this Mac with PBKDF2-HMAC-SHA256 and AES-256-GCM, and writes
 one HTML page whose policy allows its own script and no connection. Never upload, log, or store
-the password. `Tests/ProtectedPageCheck.swift` decrypts the page with its own script in Node,
+the password. The gallery lists one link for each capture, so `UploadQuestion.mayReplace` asks
+before a share with a password or an end date takes the place of a link that still works without
+them. Cancel ends the whole share, also while the file is still being encrypted.
+`Tests/ProtectedPageCheck.swift` decrypts the page with its own script in Node,
 `checkProtectedPage` opens it in WebKit, and `Tests/ShareDeliveryCheck.swift` checks each kind
-of upload without a network.
+of upload without a network. `checkUploads` answers the questions through `UploadQuestion.ask` and
+puts a stub in `R2Uploader.session`.
 
 ### Editing, rendering, and persistence
 
@@ -356,12 +360,16 @@ and printable keypad keys still pass through the recording modifier guard.
 `bettershot://` routes, which always work. Any web page can open a link, so
 [CaptureURLCommand.swift](Sources/App/CaptureURLCommand.swift) checks every value of the
 others, and `LinkCommands` runs them only after the user has allowed it, through the same
-`CaptureRequest` as every capture. An upload from a link always asks. The app delegate
-dispatches both. Preserve malformed-URL rejection and the guard against starting a second
-recording session.
+`CaptureRequest` as every capture. An upload from a link always asks, and none starts while
+sharing is off, because the Retry button of a failed one asks nothing. An area or a display that
+the link cannot get is refused, never replaced by another. The app delegate dispatches both.
+Preserve malformed-URL rejection and the guard against starting a second recording session.
 
 `OpenedFile` opens what Finder, links, Services, and the clipboard hand over: an image in the
-image editor, a movie as a copy in the studio. The original never changes. `NSServices` in
+image editor, a movie as a copy in the studio. The original never changes, no edit of it owns it,
+and nothing opens when the copy fails or the file is not what its name says. A recording package
+outside the library belongs to somebody else. `checkOpenedFiles` and `checkPictureFromElsewhere`
+compare the files before and after. `NSServices` in
 `Resources/Info.plist` names the methods of `ServicesProvider`, and BetterShot stays an
 `Alternate` handler for its document types, so it never becomes the default app.
 
