@@ -75,15 +75,18 @@ steps() {                                                                     # 
   case "$try" in not*) try="stays open";; *) try="closes it";; esac; row "$which" "Escape in the area selector while ⌘⇧ are still down" "$try"
   for try in 1 2 3 4; do ui windows BetterShot | awk '$5 >= 1900 && $6 >= 1000 { f = 1 } END { exit !f }' || break; ui key 53; sleep 1; done
 
-  open -a "$APP" "bettershot://settings"; sleep 6; windows=$(ui windows BetterShot | awk '$2 == 0 && $5 >= 400 && $6 >= 300' | wc -l | tr -d ' '); shot "$which-link"
-  row "$which" "The link bettershot://settings" "opens $windows window(s)"; ui windows BetterShot > "$OUT/$which-link.txt"
+  open -a "$APP" "bettershot://settings"; ui wait BetterShot 400 300 30000 > /dev/null; sleep 6; ui windows BetterShot > "$OUT/$which-link.txt"; shot "$which-link"
+  windows=$(awk '$2 == 0 && $5 >= 400 && $6 >= 300' "$OUT/$which-link.txt" | sed 's/.*| //' | sort | paste -sd, - | sed 's/,/, /g')
+  row "$which" "The link bettershot://settings" "opens: ${windows:-nothing}"
   quit
 
   # Nothing moves on this part of the screen.
-  launch 4; ui key 0 ctrl,opt; ui wait BetterShot 1900 1000 6000 > /dev/null; sleep 0.8; ui drag 500 300 1000 640; sleep 0.5; ui key 36; sleep 8; ui key 15 ctrl,opt; sleep 6; shot "$which-still-screen"
-  last=$(find "$LIBRARY/Recordings" -name screen.mov 2>/dev/null | head -1); picture="is lost"
-  [ -n "$last" ] && picture="is a film of $(avmediainfo "$last" | awk '/^Duration/ { print $2; exit }') s"
-  row "$which" "A still part of the screen, recorded for about 7 s" "$picture"; quit
+  launch 4; ui key 0 ctrl,opt; ui wait BetterShot 1900 1000 6000 > /dev/null; sleep 0.8; ui drag 500 300 1000 640; sleep 0.5; ui key 36; try=""
+  for try in $(seq 1 300); do ui ax tree BetterShot | grep -q 'Stop and save recording, [0-9:]*[1-9] ' && break; [ $try = 300 ] && note "NOT RECORDING"; sleep 0.2; done      # not while it is preparing
+  sleep 6; shot "$which-still-screen-runs"; ui key 15 ctrl,opt; sleep 8; shot "$which-still-screen"
+  last=$(find "$LIBRARY/Recordings" -name screen.mov 2>/dev/null | head -1); picture=""
+  [ -n "$last" ] && picture=$(avmediainfo "$last" | awk '/^Duration/ { print $2; exit }')
+  row "$which" "A still part of the screen, recorded for about 7 s" "$([ -n "$picture" ] && echo "is a film of $picture s" || echo "is lost")"; quit
 
   scrolled "$which" tall-table; row "$which" "Scrolling capture of a table of 61 rows, 2,684 points high" "$([ -n "$HIGH" ] && echo "$HIGH points high" || echo "no picture")"
   scrolled "$which" article; row "$which" "Scrolling capture under a header that the page shines through" "$([ -n "$HIGH" ] && echo "shows the header $(headers "$OUT/$which-article.png") time(s)" || echo "no picture")"
