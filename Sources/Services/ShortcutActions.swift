@@ -84,8 +84,9 @@ extension ShortcutService {
             panel.allowsMultipleSelection = true
             panel.message = "Choose images to annotate in BetterShot."
             NSApp.activate(ignoringOtherApps: true)
-            if panel.runModal() == .OK {
-                panel.urls.forEach { PreviewPanelPresenter.shared.openEditor(for: $0) }
+            // `runModal` would stop every upload and conversion until the panel closes.
+            if await panel.begin() == .OK {
+                for url in panel.urls { await OpenedFile.open(url) }
             }
         case .ocrFile:
             await FileTextRecognition.chooseFiles(on: screen)
