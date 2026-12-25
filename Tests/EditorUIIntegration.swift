@@ -430,7 +430,7 @@ func checkEditorUI(imageURL: URL, movieURL: URL) async throws {
     for scheme in [ColorScheme.light, .dark] {
         let name = scheme == .light ? "light" : "dark"
         try snapshot(PreferencesView(selection: .general), scheme: scheme, width: 780,
-            to: output.appendingPathComponent("general-background-\(name).png"), height: 2600)
+            to: output.appendingPathComponent("general-background-\(name).png"), height: 3000)
         do {
             let key = AfterCaptureAction.save.storageKey(for: .screenshot)
             let stored = UserDefaults.standard.object(forKey: key)
@@ -438,7 +438,7 @@ func checkEditorUI(imageURL: URL, movieURL: URL) async throws {
             for enabled in [false, true] {
                 UserDefaults.standard.set(enabled, forKey: key)
                 try snapshot(GeneralSettingsTab(), scheme: scheme, width: 580,
-                    to: output.appendingPathComponent("general-saving-\(enabled)-\(name).png"), height: 2600)
+                    to: output.appendingPathComponent("general-saving-\(enabled)-\(name).png"), height: 3000)
             }
         }
         try snapshot(PreferencesView(selection: .sharing), scheme: scheme, width: 780,
@@ -472,7 +472,7 @@ func checkEditorUI(imageURL: URL, movieURL: URL) async throws {
                          to: output.appendingPathComponent("shortcuts-\(group.rawValue)-\(name).png"), height: 1400)
         }
         try snapshot(GeneralSettingsTab(), scheme: scheme, width: 580,
-                     to: output.appendingPathComponent("general-settings-\(name).png"), height: 1800)
+                     to: output.appendingPathComponent("general-settings-\(name).png"), height: 3000)
         try snapshot(CaptureSettingsTab(), scheme: scheme, width: 580,
                      to: output.appendingPathComponent("capture-settings-\(name).png"), height: 720)
         try snapshot(MenuBarContentView(dismissPopover: {}), scheme: scheme, width: 296,

@@ -629,7 +629,7 @@ private func checkOutputSettings(directory: URL) async throws {
     for scheme in [ColorScheme.light, .dark] {
         let name = scheme == .light ? "light" : "dark"
         try snapshot(CaptureSettingsTab(), scheme: scheme, width: 580, to: snapshotURL("output-capture-settings-\(name)"), height: 1500)
-        try snapshot(GeneralSettingsTab(), scheme: scheme, width: 580, to: snapshotURL("output-general-settings-\(name)"), height: 2400)
+        try snapshot(GeneralSettingsTab(), scheme: scheme, width: 580, to: snapshotURL("output-general-settings-\(name)"), height: 3000)
         try snapshot(CaptureNameView(prompt: .shared).padding(24), scheme: scheme, width: 428,
                      to: snapshotURL("output-name-panel-\(name)"), height: 170)
     }
