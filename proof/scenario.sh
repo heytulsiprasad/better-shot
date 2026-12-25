@@ -150,3 +150,4 @@ ui windows > "$OUT/windows.txt"; ui ax tree BetterShot 8 > "$OUT/tree.txt"
 alive
 [ -n "${ICONS:-}" ] && kill "$ICONS" 2> /dev/null
 note "$WRONG steps went wrong, $((SECONDS - BEGIN)) seconds"
+[ "$WRONG" = 0 ]
