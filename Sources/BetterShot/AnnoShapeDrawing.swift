@@ -13,8 +13,8 @@ import Foundation
 /// Three passes, in this order:
 ///  1. Redactions, which transform screenshot pixels and so must sit under everything.
 ///  2. The spotlight: one dimming layer over the image with a hole punched per highlight shape.
-///  3. Every other shape, in z-order. A redaction also covers the pictures below it, which are drawn
-///     in this pass and so carry their covered parts with them.
+///  3. Every other shape, in z-order. Pictures are part of what a redaction covers and the spotlight
+///     dims, but they are drawn in this pass, so each one gets its share of both here.
 enum AnnoShapeDrawing {
     /// Everything a draw needs to know about where the page sits and what it is drawn over.
     struct Target {
@@ -57,15 +57,19 @@ enum AnnoShapeDrawing {
             drawRedaction(shape, document: document, in: context, target: target)
         }
 
-        drawSpotlight(shapes.filter { $0.isHighlight }, in: context, target: target)
+        let highlights = shapes.filter { $0.isHighlight }
+        drawSpotlight(highlights, in: context, target: target)
 
         for (index, shape) in shapes.enumerated() where !shape.isRedaction && !shape.isHighlight {
             if shape.imageProps != nil, let bounds = document.pageBounds(shape.id) {
                 let covering = shapes[index...].filter { above in
                     above.isRedaction && document.pageBounds(above.id)?.collides(bounds) == true
                 }
-                if !covering.isEmpty {
-                    drawPicture(shape, bounds: bounds, under: covering, document: document, in: context, target: target)
+                if !covering.isEmpty || !highlights.isEmpty {
+                    drawPicture(
+                        shape, bounds: bounds, under: covering, highlights: highlights,
+                        document: document, in: context, target: target
+                    )
                     continue
                 }
             }
@@ -141,25 +145,27 @@ enum AnnoShapeDrawing {
         context.restoreGState()
     }
 
-    /// A picture with redactions above it. They work on the picture's own pixels in a layer of its own,
-    /// so nothing sharp is left under the covered parts and other shapes don't bleed into them.
+    /// A picture with redactions above it, or in a page with a spotlight. Both work on the picture's own
+    /// pixels in a layer of its own. So nothing sharp is left under the covered parts, other shapes don't
+    /// bleed into them, and what shows through the picture is not dimmed twice.
     private static func drawPicture(
         _ shape: AnnoShape,
         bounds: Box,
         under redactions: [AnnoShape],
+        highlights: [AnnoShape],
         document: AnnoDocument,
         in context: CGContext,
         target: Target
     ) {
         var layer = target
         layer.replacesPixels = true
+        layer.sampleLimit = bounds.cgRect
         // What each redaction found. The ones above it find that redaction too: a weak one must not show
         // again what a strong one hides.
         var samples: [AnnoShapeID: CGImage] = [:]
 
         context.saveGState()
         context.beginTransparencyLayer(in: bounds.cgRect.applying(target.transform), auxiliaryInfo: nil)
-        layer.sampleLimit = bounds.cgRect
         drawShape(shape, document: document, in: context, target: target)
         for (index, redaction) in redactions.enumerated() {
             let below = redactions[..<index].filter { other in
@@ -176,9 +182,12 @@ enum AnnoShapeDrawing {
             }
             drawRedaction(redaction, document: document, in: context, target: part)
         }
+        drawSpotlight(highlights, in: context, target: target, blendMode: .sourceAtop)
         context.endTransparencyLayer()
         context.restoreGState()
     }
+
+    private static let maximumSamplePixels: CGFloat = 67_108_864
 
     /// One picture's pixels under a context rect, upright and at the page's own resolution, which is
     /// what a redaction finds when it samples the screenshot. `covered` are the redactions that lie
@@ -187,13 +196,13 @@ enum AnnoShapeDrawing {
         of shape: AnnoShape,
         under rect: CGRect,
         covered: [(redaction: AnnoShape, sample: CGImage?)],
-    private static let maximumSamplePixels: CGFloat = 67_108_864
-
         document: AnnoDocument,
         target: Target
     ) -> CGImage? {
         var unitsPerPixel = hypot(target.transform.a, target.transform.b)
         guard unitsPerPixel > 0, rect.width > 0, rect.height > 0 else { return nil }
+        // A picture can be enlarged beyond any bitmap. A redaction made from fewer pixels is only coarser.
+        unitsPerPixel = Swift.max(unitsPerPixel, (rect.width * rect.height / maximumSamplePixels).squareRoot())
         let width = Swift.max(1, (rect.width / unitsPerPixel).rounded())
         let height = Swift.max(1, (rect.height / unitsPerPixel).rounded())
         guard let bitmap = CGContext(
@@ -201,8 +210,6 @@ enum AnnoShapeDrawing {
             width: Int(width),
             height: Int(height),
             bitsPerComponent: 8,
-        // A picture can be enlarged beyond any bitmap. A redaction made from fewer pixels is only coarser.
-        unitsPerPixel = Swift.max(unitsPerPixel, (rect.width * rect.height / maximumSamplePixels).squareRoot())
             bytesPerRow: 0,
             space: CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
@@ -271,7 +278,9 @@ enum AnnoShapeDrawing {
 
     // MARK: - Spotlight
 
-    private static func drawSpotlight(_ shapes: [AnnoShape], in context: CGContext, target: Target) {
+    private static func drawSpotlight(
+        _ shapes: [AnnoShape], in context: CGContext, target: Target, blendMode: CGBlendMode = .normal
+    ) {
         guard !shapes.isEmpty else { return }
 
         context.saveGState()
@@ -282,6 +291,7 @@ enum AnnoShapeDrawing {
             context.clip(to: target.pageRect.applying(target.transform))
         }
 
+        context.setBlendMode(blendMode)
         context.beginTransparencyLayer(auxiliaryInfo: nil)
         context.setBlendMode(.normal)
         context.setFillColor(
@@ -328,6 +338,7 @@ enum AnnoShapeDrawing {
         guard contextBounds.width >= 1, contextBounds.height >= 1 else { return }
 
         guard let sampled = sample(contextBounds) else { return }
+        let scale = CGFloat(props.scale ?? 1)
         let processed: CGImage? = switch props.kind {
         case .blur: blurred(sampled, density: props.density, scale: scale)
         case .pixelate: pixelated(sampled, density: props.density, scale: scale)
@@ -347,7 +358,6 @@ enum AnnoShapeDrawing {
             context.translateBy(x: 0, y: -contextBounds.midY)
         }
         context.draw(processed, in: contextBounds)
-        let scale = CGFloat(props.scale ?? 1)
         context.restoreGState()
     }
 
