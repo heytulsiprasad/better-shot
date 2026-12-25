@@ -1,0 +1,13 @@
+name: Who has the keyboard
+on:
+  push:
+    branches: [proof/keys]
+permissions:
+  contents: read
+jobs:
+  keys:
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash proof/keys.sh
