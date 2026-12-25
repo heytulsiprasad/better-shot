@@ -46,7 +46,7 @@ keyboard() {
   last=$(newest); open_selector; ui key 124 cmd,shift; ui key 125 cmd; sleep 0.3; photo area-after-command-arrows; ui key 36; gone=$(closed)
   note "⌘⇧right, ⌘down, Return: closed after $gone ms, picture $(shape "$last") (expected 310 201)"
   last=$(newest); open_selector; ui key 48; ui type 400; sleep 0.3; photo typed; ui key 36; sleep 0.3; ui key 36; gone=$(closed)
-  note "Tab, 400, Return, Return: closed after $gone ms, picture $(shape "$last") (expected 400 201)"
+  note "Tab, 400, Return, Return: closed after $gone ms, picture $(shape "$last") (expected 400 pixels, $(awk -v s="$S" 'BEGIN { print 400 / s }') 201)"
   local up="NO WINDOW SELECTOR"; open_selector; ui key 49; gone=$(closed)
   for try in $(seq 1 15); do pgrep -f 'screencapture -i.* -w' > /dev/null && { up="the window selector of macOS is up"; break; }; sleep 0.2; done
   note "Space: closed after $gone ms, $up"; sleep 0.5; ui key 53; sleep 0.7
