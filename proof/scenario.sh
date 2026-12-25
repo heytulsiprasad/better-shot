@@ -15,7 +15,7 @@ corner() { part "$1" $((W - 480)) $((H - 400)) 480 400; }                     # 
 now() { perl -MTime::HiRes=time -e 'printf "%d", time * 1000'; }
 state() { echo "$(cards) cards, $(files) files, clipboard: $(ui clip | head -1 | cut -c1-40), $(ui front)"; }
 check() {                                                                     # what, then a test that gets a few seconds to come true
-  local what="$1" end=$((SECONDS + 4)); shift; GOT=""
+  local what="$1" end=$((SECONDS + ${LIMIT:-4})); shift; GOT=""
   while "$@" && { note "ok     $what"; return 0; }; [ $SECONDS -lt $end ]; do sleep 0.1; done
   WRONG=$((WRONG + 1)); note "WRONG  $what. $GOT Now: $(state)"; photo "wrong-$WRONG"; return 1
 }
@@ -46,7 +46,8 @@ capture() {
   note "NO CARD. Now: $(state)"
 }
 # Card keys wait until the pointer moved, and it must not end where it began.
-nudge() { local x y; read -r x y <<< "$(place "${1:-1}")"; ui move $((x + 14)) $((y + 8)); ui move $((x + RANDOM % 15 - 7)) $((y + RANDOM % 11 - 5)); sleep 0.3; }
+SIDE=1
+nudge() { local x y; SIDE=$((-SIDE)); read -r x y <<< "$(place "${1:-1}")"; ui move $((x + 14)) $((y + 8)); ui move $((x + 6 * SIDE)) $((y + 4 * SIDE)); sleep 0.3; }
 # A right click, then the frame of the menu. `item` gives the middle of a row: how many rows and lines are above it.
 menu() {
   local try; ui right "$@"; MX=""
@@ -174,13 +175,18 @@ recording() {
   ui move $(place 1); sleep 1.2; corner recording-details; menu $(place 1); photo recording-menu; ui key 53; sleep 0.4
 }
 
-# Dialogs of macOS. They may ask for services which GitHub's Macs do not have, so they come last.
-dialogs() {
-  capture; nudge; menu $(place 1) && ui click $(item 2 0); note "Save As after $(ui wait BetterShot 500 200) ms"; sleep 1; photo save-as; ui key 53; sleep 1
-  typing "the app in front has the keyboard again after Save As"
-  menu $(place 1) && ui click $(item 9 1); sleep 4; photo print; ui key 53; sleep 1; typing "and after Print"
-  menu $(place 1) && ui click $(item 8 1); sleep 2.5; photo share; ui key 53; sleep 1; typing "and after Share without a choice"
+# Dialogs of macOS, which other processes may draw. A step that never saw its dialog proves nothing, so it counts as wrong.
+others() { ui windows | awk '$5 >= 120 && $6 >= 60 { print $1 }' | sort; }    # the windows of every app, by number
+appeared() { [ -n "$(comm -13 <(echo "$1") <(others))" ]; }                   # a window that was not among those
+dialog() {                                                                    # name, rows and lines above its entry in the menu, picture
+  local before; ui move $(place 1); sleep 0.4
+  menu $(place 1) || { WRONG=$((WRONG + 1)); return; }
+  before=$(others); ui click $(item "$2" "$3"); LIMIT=15
+  check "$1 opens" appeared "$before"; local seen=$?; LIMIT=4; sleep 1.5; photo "$4"
+  [ $seen = 0 ] || sample "$APP_PID" 1 -file "$OUT/$4.txt" > /dev/null 2>&1
+  ui key 53; sleep 1; [ $seen = 0 ] && typing "the app in front has the keyboard again after $1"
 }
+dialogs() { capture; dialog "Save As" 2 0 "$1-save-as"; dialog Print 9 1 "$1-print"; dialog Share 8 1 "$1-share"; }
 
 fresh
 hotkey 14 1 6144; hotkey 53 32 6144; hotkey 54 4 6144; hotkey 41 15 6144   # ⌃⌥S Settings, ⌃⌥U Unlock Pins, ⌃⌥H Hide / Show All Pins, ⌃⌥R Stop
@@ -194,9 +200,9 @@ option_and_trash
 swipes
 menus
 pins
+dialogs before
 recording
-note "$((SECONDS - BEGIN)) seconds until here"
-dialogs
+dialogs after
 ui windows BetterShot > "$OUT/windows.txt"
 alive
 note "$WRONG steps went wrong, $((SECONDS - BEGIN)) seconds"
