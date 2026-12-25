@@ -6,8 +6,9 @@ ROOT="$OUT"; H=1080
 photo() { screencapture -x -C "$OUT/$1.png"; }                       # with the pointer
 part() { OUT="$ROOT/$1"; mkdir -p "$OUT"; note "== $1"; }
 restart() { quit; launch 3; }
+selector() { ui windows BetterShot | awk '$5 >= 1900 && $6 >= 1000'; }  # nothing while it is closed
 open_selector() {  # ⌘⇧4. OPENED is the time until its window was there.
-  [ -z "$(ui windows BetterShot | awk '$5 >= 1900 && $6 >= 1000')" ] || { note "    a selector was still open"; restart; }
+  [ -z "$(selector)" ] || { note "    a selector was still open"; restart; }
   ui key 21 cmd,shift; OPENED=$(ui wait BetterShot 1900 1000 4000); sleep 0.7
   [ "$(ui modifiers)" = none ] || note "    MODIFIERS ARE STILL DOWN: $(ui modifiers)"
 }
@@ -29,7 +30,7 @@ escape() {
 
 keyboard() {
   part keyboard; fresh; launch 4
-  escape "first use"; escape "second use"; escape "with Command held" cmd; escape "with Command and Shift held" cmd,shift
+  escape "first use"; escape "second use"; escape "with Command and Shift held" cmd,shift
   ui key 20 cmd,shift; ui wait BetterShot 100 100 8000 600 > /dev/null; sleep 1; escape "with a card on screen"
   ui key 4 cmd,shift; ui wait BetterShot 1900 200 3000 > /dev/null; sleep 0.7; escape "over the open history bar"
   case "$(ui gone BetterShot 1900 200 1000)" in not*) note "    the history bar is still open"; ui key 53; ui gone BetterShot 1900 200 2000 > /dev/null;; esac
@@ -47,6 +48,17 @@ keyboard() {
   local up="NO WINDOW SELECTOR"; open_selector; ui key 49; gone=$(closed)
   for try in $(seq 1 15); do pgrep -f 'screencapture -i.* -w' > /dev/null && { up="the window selector of macOS is up"; break; }; sleep 0.2; done
   note "Space: closed after $gone ms, $up"; sleep 0.5; ui key 53; sleep 0.7
+  last=$(newest); open_selector; ui drag 900 500 1000 560 opt; photo option; ui key 36; gone=$(closed)
+  note "drag of 100 x 60 with ⌥: closed after $gone ms, picture $(shape "$last") (expected 200 120)"
+
+  # macOS 26 keeps ⌘Escape for its Game Overlay. What is left of the keyboard after that?
+  quit; defaults delete com.bettershot.app bs_lastRegionRect; launch 4; local try
+  open_selector; ui key 53 cmd; note "⌘Escape: closed after $(closed 1500) ms; $(ui front)"; photo command-escape
+  ui windows | awk '$2 != 0' > "$OUT/windows-after-command-escape.txt"
+  for try in 1 2 3 4 5 6; do [ -z "$(selector)" ] && break; ui key 53; sleep 1.5; done
+  if [ -z "$(selector)" ]; then note "    it closed after $((try - 1)) Escapes without ⌘"
+  else ui click 1000 500; note "    it stayed open for 6 Escapes without ⌘, and a click closed it after $(closed) ms"; fi
+  escape "after Command-Escape"
   alive
 }
 
@@ -71,14 +83,8 @@ over_another_app() {
   ui drag 304 204 1196 696; sleep 0.3; photo snapped; ui key 36; closed > /dev/null; note "snapped to the window: picture $(shape "$last") (expected 900 500)"
   quit; pref bs_snapRegionToWindows -bool false; pref bs_captureRegionOnRelease -bool true; area 1500 100 200 150; launch 4; last=$(newest); open_selector
   ui drag 500 400 800 600; closed > /dev/null; note "capture on release: picture $(shape "$last") (expected 300 200)"
-  quit; pref bs_captureRegionOnRelease -bool false; launch 4
-
-  # The recording area uses the same selector.
-  for key in 53 36; do
-    ui key 23 cmd,shift; sleep 1.5; ui ax press BetterShot "Area - drag to select the region to record"; note "recording area opened after $(ui wait BetterShot 1900 1000 4000) ms"
-    sleep 0.7; photo recording-area-$key; ui key $key; note "recording area: key $key closed it after $(closed) ms"; sleep 1; photo recording-area-$key-after; ui key 53; sleep 0.7
-  done
-  alive; kill "$PAD_PID"
+  quit; pref bs_captureRegionOnRelease -bool false
+  kill "$PAD_PID"; PAD_PID=""
 }
 
 pages() {
@@ -102,17 +108,34 @@ for name, page in (("wide-table", table(18, 60, "left")), ("tall-table", table(1
 PY
 }
 
-# scroll <page> <left> <top, or "page" for the upper edge of the page> <width> <height> <dx> <dy>: ⌘⇧S, Return, five scrolls by hand, then Auto Scroll to the end.
+# show <page>: opens it in Safari, waits until its content is there, and reads where the window is.
+show() {
+  local try; open -a Safari "$WORK/$1.html"
+  for try in $(seq 1 90); do
+    sleep 1; [ $try -lt 30 ] && ! ui windows Safari | grep -q "| $1" && continue
+    read -r _ _ SX SY SW SH _ <<< "$(ui windows Safari | awk '$2 == 0 && $5 > 600' | head -1)"
+    screencapture -x -R "$((SX + 320)),$((SY + 200)),600,500" "$WORK/look.png"
+    [ "$(wc -c < "$WORK/look.png")" -gt 12000 ] && { sleep 1; note "$1 is there after $try s: Safari at $SX,$SY with $SW x $SH"; return; }
+  done
+  note "THE PAGE $1 DID NOT APPEAR"; shot "$1-missing"
+}
+page_top() {  # the upper edge of the page in Safari's window
+  local try top; for try in 1 2 3 4 5; do read -r _ top _ <<< "$(ui ax place Safari AXWebArea)"; [ -n "$top" ] && break; sleep 2; done
+  [ -n "$top" ] || note "THE PLACE OF THE PAGE IS UNKNOWN" >&2; echo "${top:-93}"
+}
+reached() { ui ax tree BetterShot 10 | grep -o 'Scroll Capture, [0-9,]* by [0-9,]* points' | head -1; }
+
+# scroll <name> <left> <top> <width> <height> <dx> <dy>: ⌘⇧S, Return, five scrolls by hand, then Auto Scroll to the end with a pause on the way.
 scroll() {
   local name=$1 left=$2 top=$3 width=$4 height=$5 last picture
-  open -a Safari "$WORK/$name.html"; sleep 4
-  [ "$top" = page ] && { read -r _ top _ <<< "$(ui ax place Safari AXWebArea)"; note "$name: the page starts at $top"; top="${top:-93}"; }
   quit; area "$left" $((H - top - height)) "$width" "$height"; launch 4
   last=$(newest); ui key 1 cmd,shift; ui wait BetterShot 1900 1000 4000 > /dev/null; sleep 0.7
   ui move $((left + width / 2)) $((top + height / 2)); photo "$name-1-selector"; ui key 36; closed > /dev/null; sleep 1.5; shot "$name-2-start"
   ui scroll "$6" "$7" "" 5; sleep 2; shot "$name-3-by-hand"
-  note "$name: area $left,$top with $width x $height; after 300 points by hand: $(ui ax tree BetterShot 10 | grep -o 'Scroll Capture, [0-9,]* by [0-9,]* points' | head -1)"
-  ui ax press BetterShot "Start Automatic Scrolling" || note "NO BUTTON FOR AUTO SCROLL"
+  note "$name: area $left,$top with $width x $height; after 300 points by hand: $(reached)"
+  ui ax press BetterShot "Start Automatic Scrolling" || note "NO BUTTON FOR AUTO SCROLL"; sleep 1.5
+  ui ax press BetterShot "Pause Automatic Scrolling"; sleep 1.5; note "$name: paused at $(reached)"; sleep 1; note "$name: a moment later $(reached)"
+  ui ax press BetterShot "Start Automatic Scrolling"
   picture=$(result "$last" 300); shot "$name-4-end"
   [ -n "$picture" ] && cp "$picture" "$OUT/$name-result.png"; note "$name: picture ${picture:+$(size "$picture")}"
   [ -z "$picture" ] && { ui ax tree BetterShot 8 > "$OUT/$name-tree.txt"; ui key 53; }
@@ -120,17 +143,44 @@ scroll() {
 }
 
 scrolling() {
-  part scrolling; pages; local x y w h
-  open -a Safari "$WORK/article.html"; ui wait Safari 600 400 30000 > /dev/null; sleep 5
-  read -r _ _ x y w h _ <<< "$(ui windows Safari | awk '$2 == 0 && $5 > 600' | head -1)"; note "Safari is at $x,$y with $w x $h"
-  ui key 3 ctrl,cmd; sleep 3.5; escape "over a full screen app"; open_selector; photo full-screen; ui key 53; closed > /dev/null; ui key 3 ctrl,cmd; sleep 3
-  fresh; pref bs_hotkey_26 -data "$(printf '{"keyCode":1,"modifiers":768,"enabled":true}' | xxd -p | tr -d '\n')"   # ⌘⇧S
-  scroll wide-table $((x + 60)) $((y + h - 441)) 900 440 -60 0
-  scroll tall-table $((x + w - 800)) page 800 600 0 -60
-  scroll article $((x + w - 1100)) page 1100 600 0 -60
-  pkill -x Safari
+  part scrolling; pages; fresh
+  pref bs_hotkey_26 -data "$(printf '{"keyCode":1,"modifiers":768,"enabled":true}' | xxd -p | tr -d '\n')"   # ⌘⇧S
+  show wide-table; scroll wide-table $((SX + 60)) $((SY + SH - 441)) 900 440 -60 0
+  show tall-table; scroll tall-table $((SX + SW - 800)) "$(page_top)" 800 600 0 -60
+  show article; scroll article $((SX + SW - 1100)) "$(page_top)" 1100 600 0 -60
 }
 
-keyboard; magnifier; over_another_app; scrolling
+full_screen() {
+  part full-screen; show article; quit; launch 4
+  open -a Safari; sleep 1; ui key 3 ctrl,cmd; note "Safari is in full screen after $(ui wait Safari 1900 1000 20000) ms"; sleep 4; shot safari
+  escape "over a full screen app"; open_selector; photo selector; ui key 53; closed > /dev/null
+  ui move 960 600; ui scroll 0 -60 "" 5; sleep 1; shot safari-scrolled   # without BetterShot, for comparison
+  ui scroll 0 60 "" 5; sleep 1; scroll article 400 "$(page_top)" 1100 600 0 -60
+  open -a Safari; sleep 1; ui key 3 ctrl,cmd; sleep 3; pkill -x Safari
+}
+
+settings() {
+  part settings; local row x y; quit; launch 4
+  open -a "$APP" "bettershot://settings"; note "settings after $(ui wait BetterShot 500 400 8000) ms"; sleep 2; photo 1-open
+  ui click $(ui ax center BetterShot "Capture"); sleep 1.5; photo 2-capture
+  row=$(ui ax center BetterShot "Magnifier"); ui move $row; ui scroll 0 -40 "" 5; sleep 1.5
+  ui ax tree BetterShot 24 > "$OUT/tree.txt"; row=$(ui ax center BetterShot "Snap to windows" | awk '{ print $2 }')
+  read -r x y <<< "$(awk -v row="$row" '$1 == "AXCheckBox" { split($(NF-1), p, ","); split($NF, s, "x"); m = p[2] + s[2] / 2; if (m - row < 30 && row - m < 30) print int(p[1] + s[1] / 2), int(m) }' "$OUT/tree.txt" | head -1)"
+  note "Snap to windows is in the row at $row, its switch at $x,$y"; [ -n "$x" ] && ui click "$x" "$y"; sleep 1; photo 3-snap
+  note "after the click: bs_snapRegionToWindows = $(defaults read com.bettershot.app bs_snapRegionToWindows 2>&1 | tail -1)"
+  alive
+}
+
+recording_area() {
+  part recording-area; quit; pad 300 200 900 500; area 500 480 300 200; launch 4
+  # The recording area uses the same selector.
+  for key in 53 36; do
+    ui key 23 cmd,shift; sleep 1.5; ui ax press BetterShot "Area - drag to select the region to record"; note "recording area opened after $(ui wait BetterShot 1900 1000 4000) ms"
+    sleep 0.7; photo recording-area-$key; ui key $key; note "recording area: key $key closed it after $(closed) ms"; sleep 1; photo recording-area-$key-after; ui key 53; sleep 0.7
+  done
+  alive; kill "$PAD_PID"; PAD_PID=""
+}
+
+keyboard; magnifier; over_another_app; scrolling; full_screen; settings; recording_area
 quit
 grep -h "proof\]" "$ROOT"/keyboard/app.log | head -60
