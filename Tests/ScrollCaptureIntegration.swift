@@ -108,10 +108,12 @@ struct ScrollCaptureIntegration {
             if !checkedPause && controller.stripCount >= 3 {
                 checkedPause = true
                 controller.toggleAutoScroll()
+                // The step that was under way still comes in.
+                try await Task.sleep(for: .milliseconds(1_000))
                 let pausedCount = controller.stripCount
                 try await Task.sleep(for: .milliseconds(400))
                 guard !controller.autoScrollActive, controller.stripCount == pausedCount else {
-                    throw failure("Pause must stop the auto-scroll cycle")
+                    throw failure("Pause must stop the auto-scroll cycle; it is \(controller.autoScrollActive ? "active" : "off"), strips \(pausedCount) and then \(controller.stripCount)")
                 }
                 try await scrollByHand(past: pausedCount)
                 guard controller.stripCount > pausedCount else {
