@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// The highlighter. A stroke that begins on a line of text marks that line from word to word, any
