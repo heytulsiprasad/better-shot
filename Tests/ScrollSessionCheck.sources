@@ -1,0 +1,3 @@
+Sources/Capture/ScrollCaptureController.swift
+Sources/Capture/ScrollFrameAnalyzer.swift
+Tests/Features/WidePage.swift

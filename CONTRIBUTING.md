@@ -152,8 +152,8 @@ shortcut, and `bettershot://capture/scroll` all reach it through
 that same private preview flow or Cancel/Escape without staging a file.
 `ScrollCaptureController` ports MacShot's engine: frames come from
 `CGWindowListCreateImage` (loaded at runtime) for windows below the selection
-outline, so BetterShot's panels never appear in them. Vision registration and
-merging run off the main actor, and manual, automatic, and final captures are
+outline, so BetterShot's panels never appear in them. Comparing and merging
+frames run off the main actor, and manual, automatic, and final captures are
 serialized. The reference frame only advances when a strip is appended or the
 page is unchanged, so scrolling back after a missed join recovers.
 Every join redraws the overlap below the pinned header from the newer frame, and
@@ -163,13 +163,17 @@ downscaled off the main actor.
 There is one stitcher, and it only grows downwards. When the first clear movement
 goes sideways, `ScrollCaptureController.turned` swaps the rows and columns of every
 frame: pinned columns become the header, a scroll bar at the bottom comes to the
-right edge, and Stop turns the image back. Sideways shifts and pinned columns come
-from `ScrollFrameAnalyzer.rowShift` and `pinnedRows`, which try every shift on the
-pixels, and `Tests/ScrollShiftCheck.swift` covers them. Vision serves only captures
-that go down: in a sheet, pinned columns hold it in place, and it takes equal columns
-for one another. A pinned header holds it in place too, so every join leaves the header
-out, also the first one. A change that moving up or down explains as well is no sideways
-move.
+right edge, and Stop turns the image back. A change that moving up or down explains
+as well is no sideways move.
+`ScrollFrameAnalyzer.rowShift` finds the step between two frames, in both directions.
+It tries every shift on the pixels, because image registration such as Vision's goes
+wrong in tables, beside pinned parts, and after long steps. Where several shifts fit,
+the way that the hand or Auto Scroll has gone decides, and without it no shift is
+taken. `headerRows` finds what stays at the top, also a bar that floats over the page or
+that the page shines through. Every join leaves it out, also the first one, and with it
+the soft end of its shadow. `Tests/ScrollShiftCheck.swift` covers both on made-up
+frames, and `Tests/ScrollSessionCheck.swift` runs whole sessions of the controller.
+Both are compiled with optimization, because Debug code takes hundreds of times as long.
 A sideways capture grows to the right, shows its preview as a strip above or below
 the area, and lets Auto Scroll go on that way; before any movement Auto Scroll goes
 down. `frameSource` feeds the checks a synthetic page.
