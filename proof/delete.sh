@@ -33,3 +33,4 @@ for way in key button menu; do try "$way"; done
 wait "$film"; avconvert --source "$work/film.mov" --output "$out/film.mp4" --preset Preset1280x720 --replace > /dev/null
 log show --last 3m --style compact --predicate 'process == "BetterShot" AND messageType >= 16' 2>/dev/null | tail -80 > "$out/faults.txt"
 kill "$pid"; exit 0
+# icon.m answers every icon request now
