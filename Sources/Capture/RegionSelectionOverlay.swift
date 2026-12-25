@@ -653,6 +653,13 @@ final class SelectionView: NSView {
         }
     }
 
+    /// While ⌘ is held, as for the magnifier, Escape comes here and not to `keyDown`.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.keyCode == 53, window?.firstResponder === self else { return super.performKeyEquivalent(with: event) }
+        onCancel()
+        return true
+    }
+
     override func keyUp(with event: NSEvent) {
         if event.keyCode == 49 { peers().first(where: \.isDragging)?.setSpace(false) }
     }

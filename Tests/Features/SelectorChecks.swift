@@ -84,7 +84,10 @@ private final class SelectorRig {
             windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
             isARepeat: false, keyCode: code)!
         switch type {
-        case .keyDown: view.keyDown(with: event)
+        case .keyDown:
+            // With ⌘, AppKit asks for a key equivalent first, and it never sends Escape to `keyDown`.
+            if flags.contains(.command), view.performKeyEquivalent(with: event) || code == Key.escape { return }
+            view.keyDown(with: event)
         case .keyUp: view.keyUp(with: event)
         default: view.flagsChanged(with: event)
         }
@@ -161,8 +164,11 @@ private func checkSelectorKeys() {
         "Without an area, arrow keys must move the pointer; it is at \(pointer)")
     rig.key(Key.space)
     expect(rig.wantsWindow && !rig.isCancelled, "Space without a drag must switch to window selection")
-    rig.key(Key.escape)
-    expect(rig.isCancelled)
+    for flags in [[], NSEvent.ModifierFlags.command] {
+        rig = SelectorRig()
+        rig.key(Key.escape, flags)
+        expect(rig.isCancelled, "Escape must cancel, also while ⌘ is held for the magnifier")
+    }
 
     rig = SelectorRig()
     rig.view.snapping = RegionSnapping(bounds: rig.view.bounds, windows: [CGRect(x: 200, y: 200, width: 300, height: 200)])
@@ -563,9 +569,9 @@ func checkLiveSelector() async throws {
     await live.mouse(.leftMouseUp, to.x, to.y)
     await live.expectArea(other, "The area must snap to the other window")
     try await live.photograph("selector-live-snapped")
-    await live.press(Key.escape)
+    await live.press(Key.escape, .maskCommand)
     _ = await found { live.outcome }
-    expect(live.isCancelled, "Escape must cancel")
+    expect(live.isCancelled, "Escape must cancel, also with ⌘")
     precondition(failures == 0, "\(failures) checks of the live selector failed")
     print("PASS live region selector: magnifier picture, keys, size bar, ratio menu, frozen screen, and snapping")
 }
