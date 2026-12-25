@@ -151,6 +151,7 @@ case "type":
             post(event, wait: 25_000)
         }
     }
+    usleep(300_000)   // macOS drops what this has not delivered yet when it ends
 case "hold":
     let modifiers: [String: (CGKeyCode, CGEventFlags)] = ["cmd": (55, .maskCommand), "shift": (56, .maskShift), "opt": (58, .maskAlternate), "ctrl": (59, .maskControl)]
     let (code, mask) = modifiers[args[2]] ?? (CGKeyCode(Int(args[2])!), [])
