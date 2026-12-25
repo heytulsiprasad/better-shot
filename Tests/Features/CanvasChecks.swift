@@ -23,24 +23,58 @@ func checkCanvas(image: CGImage, source: URL, directory: URL) async throws {
     checkDragging()
     checkCopies()
     checkPictureObjects(AnnoPicture(data: untouched))
+    checkRedactions(picture: stripes)
     try checkClipboard(capture: capture, picture: stripes)
-    try checkCanvasSizes(capture: capture, picture: stripes)
+    try await checkCanvasSizes(capture: capture, picture: stripes, folder: folder)
+    try await checkEarlierVersions(capture: capture, picture: stripes, folder: folder)
     try await checkProjects(capture: capture, picture: stripes, folder: folder)
     try checkCommandKeys()
 
-    try checkPixels(capture: capture, picture: stripes, folder: folder)
-    try checkBalance(folder: folder)
-    try checkReopening(capture: capture, folder: folder)
+    try await checkPixels(capture: capture, picture: stripes, folder: folder)
+    let bars = folder.appendingPathComponent("Bars.png")
+    try png(width: 200, height: 200) { context in
+        for (index, gray) in ([0, 1, 0.3, 0.8, 0.1, 0.6, 1, 0.2, 0.9, 0.4] as [CGFloat]).enumerated() {
+            context.setFillColor(CGColor(gray: gray, alpha: 1))
+            context.fill(CGRect(x: index * 20, y: 0, width: 20, height: 200))
+        }
+    }.write(to: bars)
+    try await checkRedactionStrength(bars: bars, folder: folder)
+    try checkSpotlight(capture: capture, folder: folder)
+    try await checkBalance(folder: folder)
+    try await checkReopening(capture: capture, folder: folder)
+    try await checkClearedEdits(bars: bars, folder: folder)
+    try await checkSmartRedaction(capture: capture, folder: folder)
+    try await checkLongCapture(folder: folder)
     try await checkFilePromise(capture: capture, folder: folder)
     try await snapshotCanvas(capture: capture, picture: stripes, folder: folder)
     expect(try Data(contentsOf: capture) == untouched, "Nothing may change the capture itself")
-    print("PASS image editor objects, pictures, canvas sizes, projects, old documents, and file promises")
+    print("PASS image editor objects, pictures, redactions, canvas sizes, projects, earlier versions, and file promises")
 }
 
 // MARK: - Logic
 
 private func expect(_ condition: Bool, _ message: String = "", line: UInt = #line) {
     precondition(condition, message, line: line)
+}
+
+/// Waits for the new picture that the last command asked for.
+@MainActor
+private func settle(_ model: AnnotationEditorModel) async {
+    await model.imageChange?.value
+}
+
+/// Where a shape lies and how large it is, to a thousandth of a pixel.
+@MainActor
+private func frame(of shape: AnnoShape) -> [Double] {
+    var size: [Double] = []
+    switch shape.kind {
+    case .geo(let props): size = [props.w, props.h]
+    case .redaction(let props): size = [props.w, props.h]
+    case .image(let props): size = [props.w, props.h]
+    case .arrow(let props): size = [props.start.x, props.start.y, props.end.x, props.end.y, props.bend]
+    default: break
+    }
+    return ([shape.x, shape.y, shape.rotation] + size).map { ($0 * 1000).rounded() / 1000 }
 }
 
 /// An editor without the look that Settings give to new screenshots.
@@ -224,6 +258,55 @@ private func checkPictureObjects(_ picture: AnnoPicture) {
     expect(editor.shapes == shapes && !editor.canUndo, "Adding a picture is one undo step")
 }
 
+/// A redaction has to hide what it hid, whatever happens to the picture below it.
+@MainActor
+private func checkRedactions(picture: AnnoPicture) {
+    let photo = AnnoShape(x: 100, y: 100, kind: .image(ImageProps(w: 300, h: 200, picture: picture)))
+    let redaction = AnnoShape(x: 150, y: 120, kind: .redaction(RedactionProps(w: 100, h: 80)))
+    let editor = engine(with: [photo, redaction])
+    var props: RedactionProps { editor.document.shape(redaction.id)!.redactionProps! }
+
+    editor.selectAll()
+    drag(editor, Vec(400, 300), Vec(700, 500))
+    expect(props.w == 200 && props.scale == 2, "It gets stronger with the picture that grows below it: \(props)")
+    drag(editor, Vec(700, 500), Vec(400, 300))
+    expect(props.w == 100 && props.scale == 2, "It never gets weaker, because the screenshot stays as it is: \(props)")
+    editor.undo()
+    editor.undo()
+    editor.selectedIds = [redaction.id]
+    drag(editor, Vec(250, 200), Vec(350, 280))
+    expect(props.w == 200 && props.scale == nil, "Alone it only covers more: \(props)")
+
+    // An uneven size makes a leaning shape of a turned rectangle. All that was covered stays covered.
+    let old = CGSize(width: 1920, height: 1080)
+    for (width, height) in [(960.0, 1080.0), (1920, 270), (480, 2160)] {
+        for rotation in [0, 0.3, 1.2, 2.5, -0.7, -2] {
+            for isMirrored in [false, true] {
+                var shape = AnnoShape(x: 700, y: 400, rotation: rotation, kind: .redaction(RedactionProps(w: 300, h: 80)))
+                shape.mirrored = isMirrored
+                let new = AnnotationEditorModel.moved(
+                    [shape], from: old, to: CGRect(x: 0, y: 0, width: width, height: height))[0]
+                for corner in [Vec(0, 0), Vec(300, 0), Vec(300, 80), Vec(0, 80)] {
+                    let place = shape.pageTransform.applyToPoint(corner)
+                    let inside = new.pageTransform.applyInverseToPoint(
+                        Vec(place.x * width / 1920, place.y * height / 1080))
+                    let props = new.redactionProps!
+                    expect(inside.x > -0.01 && inside.x < props.w + 0.01 && inside.y > -0.01 && inside.y < props.h + 0.01,
+                           "\(width) x \(height), turned by \(rotation), mirrored \(isMirrored): \(inside) in \(props)")
+                }
+            }
+        }
+    }
+
+    // An arrow points at a detail of a picture, as it does in the screenshot. It holds on to drawings only.
+    let (shapes, _) = connectedShapes()
+    let pointing = engine(with: [shapes[0], AnnoShape(x: 400, y: 300, kind: photo.kind)])
+    pointing.tool = .arrow
+    drag(pointing, Vec(150, 130), Vec(500, 400))
+    let arrow = pointing.shapes.last!
+    expect(arrow.isArrow && pointing.document.bindings(from: arrow.id).map(\.toId) == [shapes[0].id])
+}
+
 @MainActor
 private func checkClipboard(capture: URL, picture: AnnoPicture) throws {
     // Never the general pasteboard: it belongs to whoever sits at the Mac.
@@ -255,6 +338,19 @@ private func checkClipboard(capture: URL, picture: AnnoPicture) throws {
     first.undo()
     expect(first.shapes == before, "Cut is one undo step")
 
+    // An object that was just drawn is selected, but its tool stays on, so nobody can see that. ⌘C means the
+    // finished picture then, and the clipboard keeps what it has until that is ready.
+    let copied = board.data(forType: .annotationObjects)
+    first.updateViewport(imageFrame: CGRect(origin: .zero, size: first.imageSize))
+    first.selectTool(.rectangle)
+    drag(first.engine, Vec(900, 100), Vec(1000, 200))
+    expect(first.selectionCount == 1 && !first.showsSelection)
+    expect(!first.copySelection(to: board) && board.data(forType: .annotationObjects) == copied)
+    first.selectTool(.rectangle)
+    expect(first.showsSelection && first.copySelection(to: board))
+    first.undo()
+    expect(first.shapes == before)
+
     // Equal pictures are kept once, and a picture without its file is left out.
     let document = first.editDocument
     expect(document.pictures == [picture.hash: picture.data] && document.imageSize == nil)
@@ -281,7 +377,7 @@ private func photoCopy(of shape: AnnoShape) -> AnnoShape {
 
 /// The capture has 1920 x 1080 pixels, red on the left and blue on the right. The picture has 300 x 200.
 @MainActor
-private func checkCanvasSizes(capture: URL, picture: AnnoPicture) throws {
+private func checkCanvasSizes(capture: URL, picture: AnnoPicture, folder: URL) async throws {
     let model = openEditor(capture)
     defer { model.releaseEditorResources() }
     let full = CGSize(width: 1920, height: 1080)
@@ -308,8 +404,28 @@ private func checkCanvasSizes(capture: URL, picture: AnnoPicture) throws {
     expect(model.cropGrowingSides == [.left, .bottom])
     expect(!model.canUndo, "A crop that is not applied yet can only be cancelled")
     model.applyCrop()
-    expect(!model.isCropping && model.imageSize == CGSize(width: 2112, height: 1350) && model.errorMessage == nil)
+    expect(model.isChangingImage && model.isCropping && model.hasUnsavedChanges, "The frame stays until the canvas is there")
+    model.undo()
+    model.resizeImage(to: CGSize(width: 100, height: 100))
+    await settle(model)
+    expect(!model.isCropping && model.imageSize == CGSize(width: 2112, height: 1350) && model.errorMessage == nil,
+           "Nothing else changes the image meanwhile")
     expect(box() == [292, 200, 300, 100], "Objects stay on the picture: \(box())")
+    undoOnce()
+
+    // What is drawn while the new canvas is made goes with the picture, and a cancelled crop changes nothing.
+    model.beginCropping()
+    model.updateCrop(handle: .left, toNormalized: CGPoint(x: -0.1, y: 0.5))
+    model.applyCrop()
+    let dropped = model.imageChange
+    model.cancelCrop()
+    await dropped?.value
+    expect(model.imageSize == full && !model.isCropping && !model.isChangingImage && model.shapes == shapes)
+    model.combine(picture, on: .left, keepingSize: true)
+    add([AnnoShape(x: 700, y: 300, kind: .geo(GeoProps(w: 50, h: 50)))], to: model)
+    await settle(model)
+    expect(frame(of: model.shapes[1]) == [1000, 300, 0, 50, 50], "\(frame(of: model.shapes[1]))")
+    model.undo()
     undoOnce()
 
     model.beginCropping()
@@ -332,6 +448,7 @@ private func checkCanvasSizes(capture: URL, picture: AnnoPicture) throws {
         (.bottom, true, CGSize(width: 1920, height: 1280), [100, 200])
     ] {
         model.combine(picture, on: side, keepingSize: keepsSize)
+        await settle(model)
         expect(model.errorMessage == nil && model.imageSize == size, "\(side): \(model.imageSize)")
         expect(box() == corner + [300, 100], "\(side): \(box())")
         undoOnce()
@@ -340,11 +457,14 @@ private func checkCanvasSizes(capture: URL, picture: AnnoPicture) throws {
     // Sizes that follow each other start from the whole picture every time.
     expect(model.resizeOriginalSize == full)
     model.resizeImage(to: CGSize(width: 960, height: 540))
+    await settle(model)
     expect(model.imageSize == CGSize(width: 960, height: 540) && box() == [50, 100, 150, 50], "\(box())")
     expect(model.resizeOriginalSize == full && model.editDocument.imageSize == model.imageSize)
     model.resizeImage(to: CGSize(width: 480, height: 540))
+    await settle(model)
     expect(model.imageSize == CGSize(width: 480, height: 540) && box() == [25, 100, 75, 50], "\(box())")
     model.resizeImage(to: full)
+    await settle(model)
     expect(try Data(contentsOf: model.baseImageURL!) == Data(contentsOf: capture), "100 % is the picture itself")
     expect(model.resizeSourceURL == nil && model.editDocument.imageSize == nil)
     expect(box() == [100, 200, 300, 100] && abs(model.shapes[0].strokeWidth - shapes[0].strokeWidth) < 0.001,
@@ -357,7 +477,100 @@ private func checkCanvasSizes(capture: URL, picture: AnnoPicture) throws {
     expect(model.imageSize == CGSize(width: 960, height: 540) && model.resizeOriginalSize == full)
     undoOnce()
     model.resizeImage(to: full)
-    expect(model.shapes == shapes && model.engine.historySnapshot().undo.count == undone, "The present size changes nothing")
+    expect(!model.isChangingImage && model.shapes == shapes && model.engine.historySnapshot().undo.count == undone,
+           "The present size changes nothing")
+
+    // When the larger canvas can't be made, the frame stays for another try.
+    let copy = folder.appendingPathComponent("Movable.png"), away = folder.appendingPathComponent("Away.png")
+    try FileManager.default.copyItem(at: capture, to: copy)
+    let movable = openEditor(copy)
+    defer { movable.releaseEditorResources() }
+    movable.beginCropping()
+    movable.cropFill = .transparent
+    movable.updateCrop(handle: .right, toNormalized: CGPoint(x: 1.5, y: 0.5))
+    try FileManager.default.moveItem(at: copy, to: away)
+    movable.applyCrop()
+    await settle(movable)
+    expect(movable.errorMessage != nil && movable.isCropping && movable.cropGrowingSides == [.right])
+    expect(movable.imageSize == full && !movable.isChangingImage)
+    try FileManager.default.moveItem(at: away, to: copy)
+    movable.applyCrop()
+    await settle(movable)
+    expect(movable.errorMessage == nil && !movable.isCropping && movable.imageSize == CGSize(width: 2880, height: 1080))
+}
+
+/// Versions before pictures and sizes know two keys, `shapes` and `background`. With one kind of object that
+/// they can't read they give up the whole edit, and show and save the picture without its redactions.
+@MainActor
+private func checkEarlierVersions(capture: URL, picture: AnnoPicture, folder: URL) async throws {
+    let model = openEditor(capture)
+    defer { model.releaseEditorResources() }
+    let full = model.imageSize
+    let (shapes, bindings) = connectedShapes()
+    let turned = AnnoShape(x: 900, y: 500, rotation: 0.6, kind: .redaction(RedactionProps(w: 300, h: 80)))
+    let drawn = shapes + [AnnoShape(x: 400, y: 300, kind: .redaction(RedactionProps(w: 200, h: 100))), turned]
+    func json(_ document: AnnotationDocument) throws -> [String: Any] {
+        try JSONSerialization.jsonObject(with: JSONEncoder().encode(document)) as! [String: Any]
+    }
+    func document(_ json: [String: Any]) throws -> AnnotationDocument {
+        try JSONDecoder().decode(AnnotationDocument.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    add(drawn, bindings: bindings, to: model)
+    let plain = try json(model.editDocument)
+    expect(plain["objects"] == nil && plain["imageSize"] == nil, "What every version can read is written once")
+
+    add([AnnoShape(x: 600, y: 500, kind: .image(ImageProps(w: 300, h: 200, picture: picture)))], to: model)
+    model.resizeImage(to: CGSize(width: 960, height: 270))
+    await settle(model)
+    let edit = model.editDocument
+    let reread = try JSONDecoder().decode(AnnotationDocument.self, from: JSONEncoder().encode(edit))
+    expect(reread == edit && reread.shapes == model.shapes && reread.imageSize == model.imageSize, "Nothing is lost here")
+
+    var written = try json(edit)
+    let kinds = (written["shapes"] as! [[String: Any]]).compactMap { ($0["kind"] as? [String: Any])?.keys.first }
+    expect(kinds == ["geo", "geo", "arrow", "redaction", "redaction"], "\(kinds)")
+    var unknown = written
+    for key in ["objects", "imageSize", "pictures"] { written[key] = nil }
+    let earlier = try document(written).shapes
+    expect(earlier.prefix(4).map { frame(of: $0) } == drawn.prefix(4).map { frame(of: $0) },
+           "They lie on the saved picture, which has all its pixels: \(earlier.map { frame(of: $0) })")
+    expect(earlier[3].redactionProps?.density == drawn[3].redactionProps?.density)
+    let covered = earlier[4].pageTransform, props = earlier[4].redactionProps!
+    for corner in [Vec(0, 0), Vec(300, 0), Vec(300, 80), Vec(0, 80)] {
+        let inside = covered.applyInverseToPoint(turned.pageTransform.applyToPoint(corner))
+        expect(inside.x > -0.01 && inside.x < props.w + 0.01 && inside.y > -0.01 && inside.y < props.h + 0.01, "\(inside)")
+    }
+
+    // They pass over the scale of a redaction, so one that was drawn on the smaller picture gets full strength.
+    add([AnnoShape(x: 10, y: 10, kind: .redaction(RedactionProps(w: 50, h: 20)))], to: model)
+    expect(model.editDocument.earlierShapes.last?.redactionProps?.density == 1)
+    expect(model.editDocument.shapes.last?.redactionProps?.density == RedactionProps().density)
+
+    // A later version can write kinds that this one doesn't know. Then the other list counts here too.
+    var objects = unknown["objects"] as! [[String: Any]]
+    objects[0]["kind"] = ["hologram": ["_0": [String: Any]()]]
+    unknown["objects"] = objects
+    let rest = try document(unknown)
+    expect(rest.shapes == earlier && rest.imageSize == nil, "Its places belong to the picture at its full size")
+    unknown["shapes"] = [[String: Any]]()
+    expect(try document(unknown).imageSize == edit.imageSize, "A size without any place can stay")
+
+    // The same places count when the size can't be made any more.
+    let displayed = folder.appendingPathComponent("Huge.png"), huge = CGSize(width: 38_400, height: 21_600)
+    try FileManager.default.copyItem(at: capture, to: displayed)
+    try FileManager.default.copyItem(at: capture, to: ScreenshotHistoryStore.baseImageURL(for: displayed))
+    try JSONEncoder().encode(AnnotationDocument(
+        shapes: AnnotationEditorModel.moved(drawn, from: full, to: CGRect(origin: .zero, size: huge)), bindings: bindings,
+        background: AnnotationBackgroundSettings(), imageSize: huge, originalSize: full
+    )).write(to: ScreenshotHistoryStore.editDocumentURL(for: displayed))
+    let reopened = AnnotationEditorModel()
+    defer { reopened.releaseEditorResources() }
+    reopened.load(url: displayed)
+    expect(reopened.isChangingImage && reopened.shapes.isEmpty && !reopened.hasUnsavedChanges)
+    await settle(reopened)
+    expect(reopened.imageSize == full && reopened.editDocument.imageSize == nil && !reopened.hasUnsavedChanges)
+    expect(reopened.shapes.map { frame(of: $0) } == drawn.map { frame(of: $0) }, "\(reopened.shapes.map { frame(of: $0) })")
 }
 
 @MainActor
@@ -368,6 +581,7 @@ private func checkProjects(capture: URL, picture: AnnoPicture, folder: URL) asyn
     add(shapes + [AnnoShape(x: 600, y: 500, kind: .image(ImageProps(w: 300, h: 200, picture: picture)))],
         bindings: bindings, to: model)
     model.resizeImage(to: CGSize(width: 960, height: 540))
+    await settle(model)
     model.backgroundSettings.style = .solid(.mint)
     model.backgroundSettings.customWallpaper = AnnotationCustomWallpaper(url: folder.appendingPathComponent("Private.png"))
 
@@ -376,19 +590,46 @@ private func checkProjects(capture: URL, picture: AnnoPicture, folder: URL) asyn
     expect(try Data(contentsOf: project.appendingPathComponent("original.png")) == Data(contentsOf: capture),
            "The project holds the picture with all its pixels")
     let json = try Data(contentsOf: project.appendingPathComponent("project.json"))
-    let text = String(decoding: json, as: UTF8.self)
-    expect(!text.contains("Private.png") && !text.contains(folder.lastPathComponent), "No path of this Mac goes along")
+    let written = String(decoding: json, as: UTF8.self)
+    expect(!written.contains("Private.png") && !written.contains(folder.lastPathComponent), "No path of this Mac goes along")
 
     let opened = try await AnnotationProjectFile.unpack(project)
     expect(opened.lastPathComponent == "Plan.png")
     let reopened = AnnotationEditorModel()
     defer { reopened.releaseEditorResources() }
     reopened.load(url: opened)
+    await settle(reopened)
     expect(reopened.errorMessage == nil && !reopened.hasUnsavedChanges)
     expect(reopened.shapes == model.shapes && reopened.bindings == model.bindings)
     expect(reopened.shapes.last?.imageProps?.picture.data == picture.data)
     expect(reopened.imageSize == model.imageSize && reopened.resizeOriginalSize == CGSize(width: 1920, height: 1080))
     expect(reopened.backgroundSettings.style == .solid(.mint) && reopened.backgroundSettings.customWallpaper == nil)
+
+    // The folder of an opened project has the picture without its redactions, so it goes with the editor.
+    let workingFolder = opened.deletingLastPathComponent()
+    reopened.load(url: opened)
+    await settle(reopened)
+    expect(reopened.errorMessage == nil && reopened.shapes == model.shapes, "The same project can be loaded again")
+    reopened.releaseEditorResources()
+    expect(!FileManager.default.fileExists(atPath: workingFolder.path))
+    expect(AnnotationProjectFile.workingFolder(of: capture) == nil && FileManager.default.fileExists(atPath: capture.path))
+
+    // What can't be opened again is not saved. A wallpaper that is gone is no reason for that.
+    var bare = model.editDocument
+    bare.background.style = .customWallpaper(path: folder.appendingPathComponent("Gone.png").path)
+    let another = folder.appendingPathComponent("Another.bettershotproj")
+    try await AnnotationProjectFile.write(bare, original: capture, to: another)
+    reopened.load(url: try await AnnotationProjectFile.unpack(another))
+    await settle(reopened)
+    expect(reopened.backgroundSettings.style == .none && reopened.shapes == model.shapes)
+    let text = folder.appendingPathComponent("Text.png"), refused = folder.appendingPathComponent("Refused.bettershotproj")
+    try Data("no picture".utf8).write(to: text)
+    do {
+        try await AnnotationProjectFile.write(model.editDocument, original: text, to: refused)
+        expect(false, "A project without a picture must not be saved")
+    } catch {
+        expect(!FileManager.default.fileExists(atPath: refused.path))
+    }
 
     // Everything in a project can be wrong.
     typealias Package = AnnotationProjectPackage
@@ -423,8 +664,8 @@ private func checkProjects(capture: URL, picture: AnnoPicture, folder: URL) asyn
     } }
     expect(far == .damaged)
     let twice = try await refusal { changeDocument(&$0) { document in
-        let shapes = document["shapes"] as! [[String: Any]]
-        document["shapes"] = shapes + shapes
+        let objects = document["objects"] as! [[String: Any]]
+        document["objects"] = objects + objects
     } }
     expect(twice == .damaged, "Two objects with one id")
     let missing = try await refusal { $0["document"] = nil }
@@ -440,6 +681,7 @@ private func checkProjects(capture: URL, picture: AnnoPicture, folder: URL) asyn
             let rest = AnnotationEditorModel()
             defer { rest.releaseEditorResources() }
             rest.load(url: try await AnnotationProjectFile.unpack(project))
+            await settle(rest)
             expect(rest.shapes.count == 3)
         } else {
             do {
@@ -530,33 +772,43 @@ private func export(_ model: AnnotationEditorModel, to url: URL) throws -> Shown
 }
 
 @MainActor
-private func checkPixels(capture: URL, picture: AnnoPicture, folder: URL) throws {
+private func checkPixels(capture: URL, picture: AnnoPicture, folder: URL) async throws {
     let model = openEditor(capture)
     defer { model.releaseEditorResources() }
     let original = try Shown(capture)
     let red = original[10, 10], blue = original[1900, 10]
     let clear = [0, 0, 0, 0], black = [0, 0, 0, 255]
 
-    // The new area takes the colour of the sides that grow when it is even, else it stays transparent.
-    func expanded(_ handle: CropHandle, to point: CGPoint, fill: CropFill) throws -> Shown {
+    // The new area takes the colour of the sides that grow when it is even, else it stays transparent. The
+    // colour is looked for in the background, and Expand can come before it is found.
+    func expanded(
+        _ handle: CropHandle, to point: CGPoint, fill: CropFill, waitsForColor: Bool = false
+    ) async throws -> Shown {
         model.beginCropping()
         model.cropFill = fill
         model.updateCrop(handle: handle, toNormalized: point)
+        for _ in 0..<500 where waitsForColor && model.cropFillColor == nil { try await Task.sleep(for: .milliseconds(10)) }
+        expect((model.cropFillColor != nil) == (waitsForColor || fill == .color(.black)))
         model.applyCrop()
+        await settle(model)
         defer { model.undo() }
         return try export(model, to: folder.appendingPathComponent("expanded.png"))
     }
-    let left = try expanded(.left, to: CGPoint(x: -0.1, y: 0.5), fill: .automatic)
-    expect(left[5, 500] == red && left[191, 500] == red && left[192, 500] == red && left[2111, 500] == blue)
-    let top = try expanded(.top, to: CGPoint(x: 0.5, y: -0.1), fill: .automatic)
+    for waitsForColor in [true, false] {
+        let left = try await expanded(
+            .left, to: CGPoint(x: -0.1, y: 0.5), fill: .automatic, waitsForColor: waitsForColor)
+        expect(left[5, 500] == red && left[191, 500] == red && left[192, 500] == red && left[2111, 500] == blue)
+    }
+    let top = try await expanded(.top, to: CGPoint(x: 0.5, y: -0.1), fill: .automatic)
     expect(top[5, 5] == clear && top[5, 107] == clear && top[5, 108] == red, "Two colours at the side: nothing fits")
-    let empty = try expanded(.right, to: CGPoint(x: 1.1, y: 0.5), fill: .transparent)
+    let empty = try await expanded(.right, to: CGPoint(x: 1.1, y: 0.5), fill: .transparent)
     expect(empty[1919, 5] == blue && empty[1920, 5] == clear)
-    let painted = try expanded(.right, to: CGPoint(x: 1.1, y: 0.5), fill: .color(.black))
+    let painted = try await expanded(.right, to: CGPoint(x: 1.1, y: 0.5), fill: .color(.black))
     expect(painted[1919, 5] == blue && isClose(painted[2000, 5], black, within: 8), "\(painted[2000, 5])")
 
     // Side by side: no pixel of the present picture changes, and what is free stays transparent.
     model.combine(picture, on: .left, keepingSize: true)
+    await settle(model)
     let joined = try export(model, to: folder.appendingPathComponent("joined.png"))
     expect(joined[300, 500] == red && joined[2219, 500] == blue && joined[10, 5] == clear)
     expect(joined[0, 540] == black && joined[2, 540] == [255, 255, 255, 255] && joined[4, 540] == black)
@@ -604,7 +856,8 @@ private func checkPixels(capture: URL, picture: AnnoPicture, folder: URL) throws
     }
 
     // The canvas draws what the export writes.
-    add([photoCopy(of: photo), AnnoShape(x: 900, y: 300, kind: .arrow(ArrowProps(end: Vec(300, 200), bend: 60)))], to: model)
+    add([photoCopy(of: photo), AnnoShape(x: 900, y: 300, kind: .arrow(ArrowProps(end: Vec(300, 200), bend: 60))),
+         AnnoShape(x: 150, y: 250, kind: .highlight(HighlightProps(w: 200, h: 150)))], to: model)
     model.engine.selectedIds = []
     let exported = try export(model, to: folder.appendingPathComponent("parity.png"))
     let size = model.imageSize
@@ -629,7 +882,64 @@ private func checkPixels(capture: URL, picture: AnnoPicture, folder: URL) throws
 }
 
 @MainActor
-private func checkBalance(folder: URL) throws {
+private func rendered(_ shapes: [AnnoShape], on image: URL, to url: URL) throws -> Shown {
+    try AnnotationRenderer.render(sourceURL: image, shapes: shapes, destinationURL: url, contentType: .png)
+    return try Shown(url)
+}
+
+/// `bars` is a picture of 200 x 200 with ten bars of different grays.
+@MainActor
+private func checkRedactionStrength(bars: URL, folder: URL) async throws {
+    // With four times the pixels it hides just as much: the same picture comes out, only larger.
+    for kind in [RedactionKind.blur, .pixelate] {
+        let model = openEditor(bars)
+        defer { model.releaseEditorResources() }
+        add([AnnoShape(x: 0, y: 0, kind: .redaction(RedactionProps(kind: kind, w: 200, h: 200, density: 0.5)))], to: model)
+        let small = try export(model, to: folder.appendingPathComponent("small.png"))
+        model.resizeImage(to: CGSize(width: 800, height: 800))
+        await settle(model)
+        expect(model.imageSize.width == 800 && model.shapes[0].redactionProps?.scale == 4)
+        let large = try export(model, to: folder.appendingPathComponent("large.png"))
+        // The middle of every block. Nine of them lie side by side.
+        for x in (0..<9).map({ ($0 * 2 + 1) * 200 / 18 }) {
+            expect(isClose(large[x * 4 + 2, 402], small[x, 100], within: 16),
+                   "\(kind) at \(x): \(large[x * 4 + 2, 402]) from \(small[x, 100])")
+        }
+    }
+
+    // One that is larger than any bitmap still covers the picture below it.
+    let photo = AnnoShape(x: 20, y: 20, kind: .image(
+        ImageProps(w: 160, h: 160, picture: AnnoPicture(data: try Data(contentsOf: bars)))))
+    let cover = AnnoShape(x: -30_000, y: -30_000, kind: .redaction(
+        RedactionProps(kind: .pixelate, w: 60_000, h: 60_000, density: 1)))
+    let covered = try rendered([photo, cover], on: bars, to: folder.appendingPathComponent("enormous.png"))
+    for x in 24..<176 { expect((60...215).contains(covered[x, 100][0]), "A bar shows at \(x): \(covered[x, 100])") }
+}
+
+/// The spotlight dims the pictures on the canvas together with the screenshot.
+@MainActor
+private func checkSpotlight(capture: URL, folder: URL) throws {
+    let half = AnnoPicture(data: try png(width: 300, height: 200) { context in
+        context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 150, height: 200))
+    })
+    let box = AnnoShape(x: 330, y: 420, kind: .geo(GeoProps(w: 60, h: 40, swatch: .green, fill: .solid)))
+    let photo = AnnoShape(x: 200, y: 300, kind: .image(ImageProps(w: 300, h: 200, picture: half)))
+    let light = AnnoShape(x: 220, y: 320, kind: .highlight(HighlightProps(w: 60, h: 60)))
+    let with = try rendered([box, photo, light], on: capture, to: folder.appendingPathComponent("spotlight.png"))
+    let without = try rendered([box, light], on: capture, to: folder.appendingPathComponent("spotlight-without.png"))
+    let original = try Shown(capture)
+    let gray = Int(255 * (1 - AnnotationHighlightMetrics.overlayOpacity))
+    expect(isClose(with[210, 400], [gray, gray, gray, 255]), "The picture is dimmed: \(with[210, 400])")
+    expect(with[250, 350] == [255, 255, 255, 255], "The light falls on the picture too: \(with[250, 350])")
+    expect(isClose(with[340, 440], [gray, gray, gray, 255]), "The picture lies above the box: \(with[340, 440])")
+    expect(isClose(with[375, 440], without[375, 440]) && isClose(with[450, 350], without[450, 350]),
+           "What shows through the picture is dimmed once: \(with[375, 440]) \(with[450, 350])")
+    expect(!isClose(without[450, 350], original[450, 350]), "The spotlight is on")
+}
+
+@MainActor
+private func checkBalance(folder: URL) async throws {
     let url = folder.appendingPathComponent("Uneven.png")
     try png(width: 400, height: 300) { context in
         context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
@@ -641,29 +951,34 @@ private func checkBalance(folder: URL) throws {
     let model = openEditor(url)
     defer { model.releaseEditorResources() }
     model.autoBalance()
+    await settle(model)
     let balanced = try export(model, to: folder.appendingPathComponent("balanced.png"))
     expect(model.imageSize == CGSize(width: 240, height: 240), "\(model.imageSize)")
     expect(balanced.pixels.margins() == PictureMargins(top: 20, left: 20, bottom: 20, right: 20))
     expect(balanced[5, 5] == [255, 255, 255, 255])
     model.autoBalance()
+    await settle(model)
     expect(model.balanceMessage == "The margins are even already." && model.imageSize == CGSize(width: 240, height: 240))
     model.undo()
     expect(model.imageSize == CGSize(width: 400, height: 300) && !model.canUndo && !model.hasUnsavedChanges)
+    expect(model.balanceMessage == nil, "The message was about the other picture")
     // An object on the margin belongs to the content.
     add([AnnoShape(x: 350, y: 100, kind: .geo(GeoProps(w: 40, h: 40, fill: .solid)))], to: model)
     model.autoBalance()
+    await settle(model)
     expect(model.imageSize.width == 390, "\(model.imageSize)")
 }
 
 /// A resized image is saved with every pixel and opens at the size it had.
 @MainActor
-private func checkReopening(capture: URL, folder: URL) throws {
+private func checkReopening(capture: URL, folder: URL) async throws {
     let displayed = folder.appendingPathComponent("Resized.png")
     try FileManager.default.copyItem(at: capture, to: displayed)
     let model = openEditor(displayed)
     defer { model.releaseEditorResources() }
     add([AnnoShape(x: 100, y: 200, kind: .geo(GeoProps(w: 300, h: 100)))], to: model)
     model.resizeImage(to: CGSize(width: 640, height: 360))
+    await settle(model)
     let rendered = folder.appendingPathComponent("rendered.png")
     let before = try export(model, to: rendered)
     let saved = ScreenshotHistoryStore.shared.commitAnnotations(
@@ -678,10 +993,153 @@ private func checkReopening(capture: URL, folder: URL) throws {
     let reopened = AnnotationEditorModel()
     defer { reopened.releaseEditorResources() }
     reopened.load(url: saved)
+    await settle(reopened)
     expect(reopened.imageSize == CGSize(width: 640, height: 360) && !reopened.hasUnsavedChanges)
     expect(reopened.resizeOriginalSize == CGSize(width: 1920, height: 1080))
     let after = try export(reopened, to: folder.appendingPathComponent("reopened.png"))
     expect(before.pixels.bytes == after.pixels.bytes, "The same picture comes out again")
+}
+
+/// Saving an edit without any object brings back the picture as it was, unless the objects can't be read. Then
+/// nobody took them away, and the picture has to go on hiding what they hid.
+@MainActor
+private func checkClearedEdits(bars: URL, folder: URL) async throws {
+    let store = ScreenshotHistoryStore.shared
+    let output = folder.appendingPathComponent("edit.png")
+    let model = openEditor(bars)
+    defer { model.releaseEditorResources() }
+    add([AnnoShape(x: 40, y: 40, kind: .redaction(RedactionProps(kind: .pixelate, w: 120, h: 120, density: 1)))], to: model)
+    func hidesBars(_ shown: Shown) -> Bool { (44..<156).allSatisfy { (50...210).contains(shown[$0, 100][0]) } }
+    let untouched = try Shown(bars)
+    expect(try hidesBars(export(model, to: output)) && !hidesBars(untouched))
+
+    // An opened project is no file of the history, and its picture has the objects in it.
+    let project = folder.appendingPathComponent("Cleared.bettershotproj")
+    try await AnnotationProjectFile.write(model.editDocument, original: bars, to: project)
+    let opened = try await AnnotationProjectFile.unpack(project)
+    defer { try? FileManager.default.removeItem(at: opened.deletingLastPathComponent()) }
+    expect(try hidesBars(Shown(opened)))
+    let cleared = store.removeAnnotations(displayURL: opened)
+    expect(try cleared != opened && Data(contentsOf: cleared) == Data(contentsOf: bars), "\(cleared.lastPathComponent)")
+
+    let displayed = folder.appendingPathComponent("Unreadable.png")
+    try FileManager.default.copyItem(at: bars, to: displayed)
+    let saved = store.commitAnnotations(
+        displayURL: displayed, baseURL: bars, renderedURL: output, document: model.editDocument)
+    let base = ScreenshotHistoryStore.baseImageURL(for: saved)
+    expect(try hidesBars(Shown(saved)) && Data(contentsOf: base) == Data(contentsOf: bars))
+    try Data("damaged".utf8).write(to: ScreenshotHistoryStore.editDocumentURL(for: saved))
+    let damaged = openEditor(saved)
+    defer { damaged.releaseEditorResources() }
+    expect(damaged.shapes.isEmpty && damaged.baseImageURL == saved)
+    let before = try [saved, base].map { try Data(contentsOf: $0) }
+    expect(store.removeAnnotations(displayURL: saved) == saved)
+    expect(try [saved, base].map { try Data(contentsOf: $0) } == before, "Saving it as it is changes nothing")
+
+    add([AnnoShape(x: 10, y: 10, kind: .arrow(ArrowProps(end: Vec(20, 160))))], to: damaged)
+    _ = try export(damaged, to: output)
+    let again = store.commitAnnotations(
+        displayURL: saved, baseURL: saved, renderedURL: output, document: damaged.editDocument)
+    let reopened = openEditor(again)
+    defer { reopened.releaseEditorResources() }
+    expect(reopened.shapes == damaged.shapes && reopened.shapes.count == 1)
+    expect(try hidesBars(export(reopened, to: output)), "What was covered stays covered")
+}
+
+/// Smart Redaction reads the pictures on the canvas too.
+@MainActor
+private func checkSmartRedaction(capture: URL, folder: URL) async throws {
+    let letter = folder.appendingPathComponent("Letter.png")
+    try png(width: 900, height: 200) { context in
+        context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 900, height: 200))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        ("Write to someone@example.com" as NSString).draw(
+            at: NSPoint(x: 40, y: 80), withAttributes: [.font: NSFont.systemFont(ofSize: 44), .foregroundColor: NSColor.black])
+        NSGraphicsContext.restoreGraphicsState()
+    }.write(to: letter)
+    let regions = await SmartRedactionRecognizer.sensitiveRegions(at: letter)
+    expect(regions.count == 1, "The address can be read on this Mac: \(regions)")
+
+    let model = openEditor(capture)
+    defer { model.releaseEditorResources() }
+    func redact() async throws {
+        model.smartRedact(using: .blur)
+        while model.isSmartRedacting { try await Task.sleep(for: .milliseconds(20)) }
+    }
+    try await redact()
+    expect(model.shapes.isEmpty && model.smartRedactionMessage == "No sensitive text found.")
+    add([AnnoShape(x: 300, y: 400, kind: .image(
+        ImageProps(w: 900, h: 200, picture: AnnoPicture(data: try Data(contentsOf: letter)))))], to: model)
+    try await redact()
+    let found = model.shapes.filter(\.isRedaction)
+    expect(found.count == 1, model.smartRedactionMessage ?? model.errorMessage ?? "")
+    expect(found[0].x > 400 && found[0].x < 700 && found[0].y > 400 && found[0].y < 600, "\(frame(of: found[0]))")
+}
+
+/// A scrolling capture can have 30 million pixels. A new canvas for it takes seconds, in which the window has to
+/// go on working.
+@MainActor
+private func checkLongCapture(folder: URL) async throws {
+    let displayed = folder.appendingPathComponent("Long.png"), size = CGSize(width: 1500, height: 20_000)
+    // Noise is what costs time in a PNG file, as photographs do.
+    var bytes = [UInt8](repeating: 255, count: 500 * 400 * 4)
+    for index in bytes.indices where index % 4 != 3 { bytes[index] = UInt8(index % 2000 / 10) + UInt8.random(in: 0..<12) }
+    let noise = bytes.withUnsafeMutableBytes { buffer in
+        CGContext(data: buffer.baseAddress, width: 500, height: 400, bitsPerComponent: 8, bytesPerRow: 2000,
+                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!.makeImage()!
+    }
+    try png(width: 1500, height: 20_000) { context in
+        context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(origin: .zero, size: size))
+        for tile in 0..<33 { context.draw(noise, in: CGRect(x: tile % 3 * 450, y: tile / 3 * 1800, width: 500, height: 400)) }
+    }.write(to: displayed)
+    try FileManager.default.copyItem(at: displayed, to: ScreenshotHistoryStore.baseImageURL(for: displayed))
+    try JSONEncoder().encode(AnnotationDocument(
+        shapes: [], background: AnnotationBackgroundSettings(), imageSize: CGSize(width: 1200, height: 16_000), originalSize: size
+    )).write(to: ScreenshotHistoryStore.editDocumentURL(for: displayed))
+
+    let clock = ContinuousClock(), megabytes = try Data(contentsOf: displayed).count >> 20
+    func measure(_ name: String, _ work: () async -> Void) async throws {
+        var longest = Duration.zero
+        let heartbeat = Task { @MainActor in
+            var last = clock.now
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(5))
+                longest = max(longest, last.duration(to: clock.now))
+                last = clock.now
+            }
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        let start = clock.now
+        await work()
+        let total = start.duration(to: clock.now)
+        try await Task.sleep(for: .milliseconds(50))
+        heartbeat.cancel()
+        print("CANVAS \(name), \(megabytes) MB: \(total), the window waited \(longest)")
+        expect(longest < .seconds(1), "\(name) held up the window for \(longest)")
+    }
+    let model = AnnotationEditorModel()
+    defer { model.releaseEditorResources() }
+    try await measure("opening 1500 x 20000 at 1200 x 16000") {
+        model.load(url: displayed)
+        await settle(model)
+    }
+    expect(model.imageSize == CGSize(width: 1200, height: 16_000) && model.errorMessage == nil)
+    model.resizeImage(to: size)
+    await settle(model)
+    model.beginCropping()
+    try await measure("the colour at its edges") {
+        model.updateCrop(handle: .right, toNormalized: CGPoint(x: 1.1, y: 0.5))
+        for _ in 0..<2000 where model.cropFillColor == nil { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+    expect(model.cropFillColor != nil)
+    try await measure("expanding 1500 x 20000") {
+        model.applyCrop()
+        await settle(model)
+    }
+    expect(model.imageSize == CGSize(width: 1650, height: 20_000) && model.errorMessage == nil)
 }
 
 @MainActor
@@ -722,6 +1180,17 @@ private func checkCommandKeys() throws {
     expect(action(9, .command) == .imagePaste, "⌘V")
     expect(action(35, .command) == .imagePrint, "⌘P")
     expect(action(1, .command) == .imageSave && action(1, [.command, .shift]) == .imageSaveProject, "⌘S and ⇧⌘S")
+
+    // Whoever gave one of these keys to another command keeps it there.
+    let otherName = "CanvasChecks-\(UUID().uuidString)"
+    let other = UserDefaults(suiteName: otherName)!
+    defer { other.removePersistentDomain(forName: otherName) }
+    let command = ShortcutService.Shortcut.modifiers(from: .command)
+    other.set(try JSONEncoder().encode(ShortcutService.Shortcut(keyCode: 2, modifiers: command, enabled: true)),
+              forKey: "bs_hotkey_\(ShortcutService.Action.imageFlipHorizontal.rawValue)")
+    let customized = ShortcutService(defaults: other)
+    expect(customized.action(keyCode: 2, modifiers: command, scope: .image) == .imageFlipHorizontal)
+    expect(customized.action(keyCode: 35, modifiers: command, scope: .image) == .imagePrint, "The free ones are set")
 }
 
 // MARK: - Snapshots
@@ -754,6 +1223,7 @@ private func snapshotCanvas(capture: URL, picture: AnnoPicture, folder: URL) asy
     let uneven = openEditor(capture)
     defer { uneven.releaseEditorResources() }
     uneven.autoBalance()
+    await settle(uneven)
     expect(uneven.balanceMessage != nil)
     let sections = "annotationInspector.expandedAdvancedSections"
     UserDefaults.standard.set(["background"], forKey: sections)
@@ -767,6 +1237,7 @@ private func snapshotCanvas(capture: URL, picture: AnnoPicture, folder: URL) asy
         // A window that closes takes the files of its editor along, so every picture needs an editor of its own.
         let seeThrough = openEditor(capture)
         seeThrough.combine(photo, on: .right, keepingSize: true)
+        await settle(seeThrough)
         // The canvas looks for transparent parts in the background.
         for _ in 0..<100 where !seeThrough.hasTransparency { try await Task.sleep(for: .milliseconds(50)) }
         expect(seeThrough.hasTransparency, "Transparent parts show the checkerboard")
