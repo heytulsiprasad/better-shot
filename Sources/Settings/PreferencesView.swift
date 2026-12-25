@@ -1062,7 +1062,7 @@ struct RecordingSettingsTab: View {
                 }
                 SettingsDivider()
                 SettingRow("Microphone", caption: ScreenRecordingCaptureOptions.supportsMicrophone ? nil : "Requires macOS 15 or later.") {
-                    Picker("Microphone", selection: $microphoneID) {
+                    Picker("Microphone", selection: Binding(get: { microphoneID }, set: RecordingOptionsView.selectMicrophone)) {
                         Text("Off").tag("")
                         if !microphoneID.isEmpty && !microphones.contains(where: { $0.uniqueID == microphoneID }) {
                             Text("Selected microphone (disconnected)").tag(microphoneID)
