@@ -77,7 +77,8 @@ func frame(_ element: AXUIElement) -> CGRect {
     var point = CGPoint.zero, size = CGSize.zero
     if let value = attribute(element, kAXPositionAttribute) { AXValueGetValue(value as! AXValue, .cgPoint, &point) }
     if let value = attribute(element, kAXSizeAttribute) { AXValueGetValue(value as! AXValue, .cgSize, &size) }
-    return CGRect(origin: point, size: size)
+    // Some elements have no real place, and a number without an end stops the whole program.
+    return [point.x, point.y, size.width, size.height].allSatisfy { abs($0) < 100_000 } ? CGRect(origin: point, size: size) : .zero
 }
 func children(_ element: AXUIElement) -> [AXUIElement] {
     var all = attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
