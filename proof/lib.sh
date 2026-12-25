@@ -20,8 +20,11 @@ fresh() {
 }
 launch() {
   # Without the icon the first alert stops the app for ever on these machines; see icon.m.
+  local before try; before=$(grep -c "Event tap registered" "$OUT/app.log" 2>/dev/null)
   DYLD_INSERT_LIBRARIES="$WORK/icon.dylib" "$APP/Contents/MacOS/BetterShot" >> "$OUT/app.log" 2>&1 & APP_PID=$!
   sleep "${1:-5}"
+  for try in $(seq 1 40); do [ "$(grep -c "Event tap registered" "$OUT/app.log")" -gt "${before:-0}" ] && break; sleep 0.25; done
+  [ "$try" -lt 40 ] || note "THE APP TAKES NO SHORTCUTS: $(grep BetterShot: "$OUT/app.log" | tail -1)"
   kill -0 $APP_PID 2>/dev/null || note "THE APP DID NOT STAY OPEN"
 }
 quit() { [ -n "${APP_PID:-}" ] && { kill "$APP_PID" 2>/dev/null; wait "$APP_PID" 2>/dev/null; APP_PID=""; sleep 1; }; return 0; }
