@@ -111,7 +111,10 @@ enum AnnotationProjectFile {
                 .appendingPathComponent(url.deletingPathExtension().lastPathComponent).appendingPathExtension("png")
             let base = ScreenshotHistoryStore.baseImageURL(for: picture)
             try package.original.write(to: base)
-            let source = try document.imageSize.map { try AnnotationImageComposer.resized(base, to: $0) } ?? base
+            let size = document.imageSize
+            let source = try await Task.detached(priority: .userInitiated) {
+                try size.map { try AnnotationImageComposer.resized(base, to: $0) } ?? base
+            }.value
             defer { if source != base { try? FileManager.default.removeItem(at: source) } }
             try await AnnotationRenderer.renderInBackground(
                 sourceURL: source,
