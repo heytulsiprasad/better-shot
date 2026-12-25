@@ -20,16 +20,16 @@ enum OnScreenWindowCheck {
             entry(9, .zero),
         ]
         let windows = entries.compactMap(OnScreenWindow.init(info:))
-        precondition(windows.map(\.id) == [1, 2, 3, 5, 6, 7, 8], "Clear and empty windows do not count, got \(windows.map(\.id))")
+        precondition(windows.map(\.ownerPID) == [1, 2, 3, 5, 6, 7, 8], "Clear and empty windows do not count, got \(windows.map(\.ownerPID))")
         precondition(OnScreenWindow(info: [:]) == nil)
 
         let safari = windows[4]
-        precondition(safari.app == "Safari" && safari.title == "Start Page" && safari.ownerPID == 106
+        precondition(safari.app == "Safari" && safari.title == "Start Page" && safari.layer == 0
                      && safari.bounds == CGRect(x: 100, y: 100, width: 400, height: 300))
         precondition(windows[5].title.isEmpty, "A window without a title has an empty one")
 
-        func clicked(_ x: CGFloat, _ y: CGFloat) -> CGWindowID? {
-            OnScreenWindow.clicked(at: CGPoint(x: x, y: y), in: windows)?.id
+        func clicked(_ x: CGFloat, _ y: CGFloat) -> pid_t? {
+            OnScreenWindow.clicked(at: CGPoint(x: x, y: y), in: windows)?.ownerPID
         }
         precondition(clicked(120, 120) == 5, "The window in front gets the click")
         precondition(clicked(300, 200) == 6 && clicked(700, 500) == 7)
@@ -42,10 +42,10 @@ enum OnScreenWindowCheck {
         print("on-screen windows: titles, clicks from front to back, and the menu bar of each display")
     }
 
-    private static func entry(_ id: Int, layer: Int = 0, _ bounds: CGRect, alpha: Double = 1,
+    private static func entry(_ ownerPID: Int, layer: Int = 0, _ bounds: CGRect, alpha: Double = 1,
                               app: String = "App", title: String? = "Title") -> [String: Any] {
         var info: [String: Any] = [
-            kCGWindowNumber as String: id, kCGWindowOwnerPID as String: 100 + id, kCGWindowLayer as String: layer,
+            kCGWindowOwnerPID as String: ownerPID, kCGWindowLayer as String: layer,
             kCGWindowBounds as String: bounds.dictionaryRepresentation, kCGWindowAlpha as String: alpha,
             kCGWindowOwnerName as String: app,
         ]

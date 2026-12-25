@@ -15,7 +15,8 @@ final class ScreenCapture {
     struct WindowDetails {
         /// Nil keeps the look for new captures.
         var look: BeautifierConfig?
-        var subject: ScreenshotFileNaming.Subject?
+        /// Empty when nobody can tell which window it was. The window in front may be another one.
+        var subject = ScreenshotFileNaming.Subject()
     }
     /// Checks set it, because nobody clicks a window for them.
     var windowDetails: WindowDetails?
@@ -82,7 +83,8 @@ final class ScreenCapture {
     // MARK: - Region
 
     /// Uses the native macOS selector when enabled, else BetterShot's, over a frozen frame when that setting is on.
-    func captureRegion() async throws -> URL? {
+    /// Only a frozen frame can show the pointer: a live selection has the pointer on its own corner.
+    func captureRegion(includesCursor: Bool = false) async throws -> URL? {
         guard !isCapturing else { return nil }
         isCapturing = true
         defer { isCapturing = false }
@@ -92,7 +94,7 @@ final class ScreenCapture {
         }
 
         var frozenFrames = AppPreferences.freezeScreenDuringRegionCapture
-            ? try await FrozenScreenCapture.capture(showsCursor: AppPreferences.includesPointer) : [:]
+            ? try await FrozenScreenCapture.capture(showsCursor: includesCursor) : [:]
         switch await RegionSelectionOverlay().selectRegion(frozenFrames: frozenFrames) {
         case .cancelled:
             return nil
@@ -155,8 +157,7 @@ final class ScreenCapture {
     /// macOS's window picker, with the shadow and the background from Settings.
     private func windowShot() async throws -> URL? {
         let background = AppPreferences.windowBackground
-        let keepsShadow = BetterShotPreferences.captureWindowShadow
-        var hasShadow = keepsShadow || background == .wallpaper
+        let hasShadow = BetterShotPreferences.captureWindowShadow || background == .wallpaper
         let picker = Task { await Self.lastClick() }
         defer { picker.cancel() }
         guard var url = try await interactiveShot(window: true, includeShadow: hasShadow) else { return nil }
@@ -170,11 +171,6 @@ final class ScreenCapture {
         var look = defaultLook
         if hasNoBackground {
             look.style = .none
-            if hasShadow, !keepsShadow, let window, let plain = try? await shot(ofWindow: window.id) {
-                try? FileManager.default.removeItem(at: url)
-                url = plain
-                hasShadow = false
-            }
         } else if background == .wallpaper, let wallpaper = await Self.wallpaperFile(at: point) {
             look.style = .wallpaper(WallpaperSource(path: wallpaper.path))
             look.alignment = .center
@@ -190,15 +186,8 @@ final class ScreenCapture {
             look: look == defaultLook && !hasNoBackground ? nil : look,
             subject: window.map {
                 .init(app: NSRunningApplication(processIdentifier: $0.ownerPID)?.localizedName ?? $0.app, window: $0.title)
-            })
+            } ?? .init())
         return url
-    }
-
-    private func shot(ofWindow id: CGWindowID) async throws -> URL? {
-        let tempPath = makeTempPath()
-        let success = try await runScreencapture(["-x", "-o", "-t", "png", "-l", String(id), tempPath], output: tempPath)
-        guard success, FileManager.default.fileExists(atPath: tempPath) else { return nil }
-        return URL(fileURLWithPath: tempPath)
     }
 
     /// The last click until this task is cancelled. The picker is another process and tells neither where it was
