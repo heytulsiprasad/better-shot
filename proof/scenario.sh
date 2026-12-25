@@ -67,7 +67,7 @@ count() { note "$1: $(ls "$LIBRARY" | grep -c '\.png$') pictures in the library,
 # --- the storage is invented, and nothing here uploads
 icons > "$OUT/icons.txt" 2>&1
 defaults write com.apple.dock autohide -bool true; killall Dock
-ui wallpaper "$PWD/Resources/Onboarding/coast.png"
+wallpaper
 FILES="$HOME/Offsite"; mkdir -p "$FILES" "$HOME/Desktop/Trips"
 cp proof/files/Guide.png "$FILES/"; cp Resources/Onboarding/screenshot-demo.mp4 "$FILES/Walkthrough.mp4"; echo "This is not a picture." > "$FILES/Broken.png"
 fresh
