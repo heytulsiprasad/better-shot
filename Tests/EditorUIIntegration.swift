@@ -1871,7 +1871,7 @@ private func checkPreviewOverlay(imageURL: URL) async throws {
         let bundle = Bundle(url: URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
             .appendingPathComponent("\(ProcessInfo.processInfo.environment["BETTERSHOT_DERIVED_DATA"] ?? ".build/tests")/Build/Products/\(ProcessInfo.processInfo.environment["BETTERSHOT_BUILD_CONFIGURATION"] ?? "Debug")/BetterShot.app"))!
         try snapshot(OverlaySettingsTab(resourceBundle: bundle), scheme: scheme,
-                     width: 540, to: output.appendingPathComponent("overlay-settings-\(name).png"), height: 1900)
+                     width: 540, to: output.appendingPathComponent("overlay-settings-\(name).png"), height: 1640)
         try snapshot(PreferencesView(selection: .overlay), scheme: scheme, width: 780,
                      to: output.appendingPathComponent("overlay-settings-compact-\(name).png"), height: 620)
         for preset in [OverlayLayoutPreset.standard, .sharing, .minimal] {
