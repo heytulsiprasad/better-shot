@@ -26,8 +26,12 @@ editors() { ui windows BetterShot | awk '$5 >= 600 && $6 >= 400' | wc -l; }
 more_editors() { [ "$(editors)" -gt "$1" ]; }
 arrange() { sleep 0.8; ui place BetterShot $X $Y $W $H > /dev/null; sleep 0.6; }
 edit() {  # opens a copied picture with the key for "Edit Clipboard Image"
-  local before; before=$(editors); note "$1: $("$WORK/pictures" copy "$P/$1.png")"; ui key 14 cmd,shift
-  until_ 60 more_editors "$before" && arrange || { note "NO EDITOR FOR $1, $(ui front)"; alive; }
+  local before try; before=$(editors); note "$1: $("$WORK/pictures" copy "$P/$1.png")"
+  for try in 1 2 3; do
+    ui key 14 cmd,shift; until_ 60 more_editors "$before" && { arrange; return; }
+    note "no editor 6 s after key number $try, $(ui front)"
+  done
+  note "NO EDITOR FOR $1"; alive; return 1
 }
 large() { ui windows | awk '$5 >= 300 && $6 >= 200' | wc -l; }   # windows of every app, because another process draws the file panels
 larger() { [ "$(large)" -gt "$1" ]; }
