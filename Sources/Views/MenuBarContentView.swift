@@ -345,11 +345,11 @@ struct TrayGridButton: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 16)
 
+                // Without a spacer and its second gap, Pick Color and its shortcut fit into half of the menu.
                 Text(title)
                     .font(.system(size: 12, weight: .medium))
                     .fixedSize()
-
-                Spacer(minLength: 2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
                 if let shortcut {
                     Text(shortcut.displayString)
