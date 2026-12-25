@@ -53,10 +53,11 @@ struct PointerPressEffectCheck {
         // Without movement a mark keeps its size and strength until it goes.
         for style in PointerPressLook.Style.allCases {
             let still = PointerPressLook(style: style, isAnimated: false)
-            let early = shapes(still, at: 0.5, impact: false), late = shapes(still, at: 0.95, impact: false)
-            precondition(!early.isEmpty && early == late, "\(style.title) moved")
-            precondition(Set(early.map(\.radius)).count == early.count, "\(style.title) circles must not cover each other")
-            precondition(early.allSatisfy { $0.radius > 0 && $0.opacity > 0.3 })
+            let first = shapes(still, at: 0, impact: false)
+            precondition(first.count == (style == .ripple ? 3 : 1), "\(style.title) is whole from the beginning")
+            precondition([0.1, 0.5, 0.95].allSatisfy { shapes(still, at: $0, impact: false) == first }, "\(style.title) moved")
+            precondition(Set(first.map(\.radius)).count == first.count, "\(style.title) circles must not cover each other")
+            precondition(first.allSatisfy { $0.radius > 0 && $0.opacity > 0.3 })
         }
 
         let stored = try JSONDecoder().decode(PointerPressLook.self, from: JSONEncoder().encode(look))

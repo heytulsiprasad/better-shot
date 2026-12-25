@@ -73,12 +73,12 @@ nonisolated enum PointerPressEffectStyle {
         var shapes: [PointerPressShape] = []
 
         /// Adds a circle that grows from `start` to `end` radius while it fades. Without movement
-        /// it keeps the size halfway and its full strength.
+        /// it is there from the beginning, with the size halfway and its full strength.
         func add(
             from: TimeInterval, until: TimeInterval, start: Double, end: Double,
             opacity: Double, line: (start: Double, end: Double)? = nil
         ) {
-            guard age >= from, age <= until else { return }
+            guard age >= (look.isAnimated ? from : 0), age <= until else { return }
             let eased = 1 - pow(1 - (age - from) / (until - from), 3)
             let growth = look.isAnimated ? eased : 0.5
             shapes.append(PointerPressShape(
