@@ -10,8 +10,8 @@ enum ScrollShiftCheck {
             let moved = sheet(at: way, isLit: isLit)
             let (right, back) = (shift(from: start, to: moved), shift(from: moved, to: start))
             precondition(right == way && back == -way, "Expected \(way) and got \(String(describing: right)), \(String(describing: back))")
-            let pinned = ScrollFrameAnalyzer.pinnedRows(current: moved, previous: start)!
-            precondition((90...150).contains(pinned), "The first 90 rows are pinned, got \(pinned)")
+            let pinned = ScrollFrameAnalyzer.headerRows(current: moved, previous: start, shift: way)
+            precondition(pinned == 90, "The first 90 rows are pinned, got \(pinned)")
         }
         precondition(shift(from: start, to: start) == 0)
         precondition(shift(from: start, to: sheet(at: 0, isLit: true)) == 0, "One cell that lights up is no movement")
@@ -76,7 +76,27 @@ enum ScrollShiftCheck {
         for way in [0, 30, 300] {
             precondition(shift(from: wheel(1), to: wheel(2), way: way) ?? 0 == 0, "What turns in its place is no way")
         }
-        print("PASS sideways shifts and pinned columns under a scroll bar, a lit cell, equal columns, a thin row, a film, a banner, late photos, and blank space")
+
+        // The numbers in front are all that moves, when a table goes on by whole rows.
+        let onlyNumbers = shift(from: table(at: 0, row: 24, numbers: 5..<12, words: 0..<0), to: table(at: 72, row: 24, numbers: 5..<12, words: 0..<0))
+        precondition(onlyNumbers == 72, "Expected 72 and got \(String(describing: onlyNumbers))")
+        // At the end of a list, the page stops before the hand does. With nothing but equal rows, no place is sure.
+        precondition(shift(from: table(at: 0, numbers: 0..<0), to: table(at: 41, numbers: 0..<0), way: 161) == nil)
+        // After a long way, five rows less fit almost as well, and on the way back the table can look as if it had gone on.
+        let long = shift(from: table(at: 786, row: 24), to: table(at: 417, row: 24), way: -369)
+        precondition(long == -369, "Expected -369 and got \(String(describing: long))")
+        precondition(shift(from: table(at: 825, row: 24), to: table(at: 417, row: 24), way: -163) == nil)
+
+        // The page shines through this header.
+        func under(_ place: Int, hasHeader: Bool = true) -> CGImage {
+            frame { x, y in hasHeader && x < 60 ? (cell(x + place, y) + 4 * (noise(x / 4, y / 4) % 5 == 0 ? 60 : 220)) / 5 : cell(x + place, y) }
+        }
+        for way in [40, 100, 200] {
+            let header = ScrollFrameAnalyzer.headerRows(current: under(300 + way), previous: under(300), shift: way)
+            precondition((55...60).contains(header), "The header has 60 rows, got \(header) after \(way)")
+            precondition(ScrollFrameAnalyzer.headerRows(current: under(300 + way, hasHeader: false), previous: under(300, hasHeader: false), shift: way) == 0)
+        }
+        print("PASS sideways shifts and pinned columns under a scroll bar, a lit cell, equal columns, a thin row, a film, a banner, late photos, blank space, equal rows, and a header that the page shines through")
     }
 
     static func shift(from previous: CGImage, to current: CGImage, way: Int = 0) -> Int? {
@@ -89,6 +109,17 @@ enum ScrollShiftCheck {
             if y >= 308, y < 316, x - place / 8 >= 2, x - place / 8 < 60 { return 120 }
             let gray = x < 90 ? cell(x + 8000, y + down) / 2 : cell(x + place, y + down)
             return isLit && x >= 300 && x < 380 && y >= 144 && y < 167 ? gray - 20 : gray
+        }
+    }
+
+    /// A table whose rows differ only in the numbers in front.
+    static func table(at place: Int, row: Int = 40, numbers: Range<Int> = 6..<30, words: Range<Int> = 60..<200) -> CGImage {
+        frame { x, y in
+            let (number, line) = ((x + place) / row, (x + place) % row)
+            if line == row - 1 { return 210 }
+            guard (row / 2 - 6..<row / 2 + 6).contains(line) else { return 250 }
+            let isInk = numbers.contains(y) ? noise(number, y / 3, line / 3) % 2 == 0 : words.contains(y) && noise(y / 3, line / 3) % 2 == 0
+            return isInk ? 30 : 250
         }
     }
 

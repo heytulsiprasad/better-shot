@@ -3,7 +3,7 @@ import CoreGraphics
 import Foundation
 
 /// Pixel comparisons used by scroll capture to work out what is scrolling and
-/// what isn't: the scrollbar strip down the right edge, and any frozen header
+/// what isn't: the scrollbar strip down the right edge, and any header
 /// pinned to the top of the window.
 ///
 /// Kept free of capture state so it can be reasoned about — and tested — on
@@ -44,6 +44,8 @@ nonisolated enum ScrollFrameAnalyzer {
             guard let offset = offset(x: x, y: y) else { return 0 }
             return Int(bytes[offset + redOffset]) + 2 * Int(bytes[offset + greenOffset]) + Int(bytes[offset + blueOffset])
         }
+
+        func column(_ x: Int) -> [Int] { (0..<height).map { brightness(x: x, y: $0) } }
     }
 
     /// Wraps a `CGImage` for scanning. Returns nil for anything that isn't
@@ -133,9 +135,10 @@ nonisolated enum ScrollFrameAnalyzer {
         let first: Int
         let last: Int
 
-        /// Whether both frames have an edge there when the content moved up by `shift` rows.
+        /// Whether both frames have the same edge there when the content moved up by `shift` rows.
         func sharesEdge(_ row: Int, at shift: Int) -> Bool {
             newEdges[row + 1] > newEdges[row] && oldEdges[row + shift + 1] > oldEdges[row + shift]
+                && abs(new[row - 1] - old[row - 1 + shift]) <= 8 && abs(new[row] - old[row + shift]) <= 8
         }
 
         /// Whether every edge of the old frame is still in its place.
@@ -146,7 +149,7 @@ nonisolated enum ScrollFrameAnalyzer {
 
     private struct Movement {
         /// Those of about 64 columns that changed. None when only a caret, a lit cell, or a small menu changed between
-        /// things that stay. A few are enough: in a sideways page they can be the only row that moves.
+        /// things that stay. One is enough: in a sheet, the row numbers can be all that moves.
         var columns: [ChangedColumn] = []
         /// The rows in which they changed. What stays above and below, such as the pinned columns of a turned sheet, is
         /// not among them, even when a scroll bar runs through it.
@@ -171,8 +174,7 @@ nonisolated enum ScrollFrameAnalyzer {
         let samples = Array(stride(from: 0, to: max(1, a.width - rightMarginPx), by: max(1, a.width / 64)))
         var others: [[Int]] = []
         let columns = samples.compactMap { x -> ChangedColumn? in
-            let new = (0..<a.height).map { a.brightness(x: x, y: $0) }
-            let old = (0..<b.height).map { b.brightness(x: x, y: $0) }
+            let (new, old) = (a.column(x), b.column(x))
             let changes = zip(new, old).map { abs($0 - $1) }
             guard let first = changes.firstIndex(where: { $0 > 8 }), let last = changes.lastIndex(where: { $0 > 8 }) else {
                 others.append(edges(new))
@@ -181,7 +183,7 @@ nonisolated enum ScrollFrameAnalyzer {
             return ChangedColumn(new: new, old: old, changes: totals(changes), newEdges: edges(new), oldEdges: edges(old),
                                  first: first, last: last)
         }
-        guard columns.count > 2 else { return Movement() }
+        guard !columns.isEmpty else { return Movement() }
         // At each end, one column in eight may be an exception.
         let first = columns.map(\.first).sorted()[columns.count / 8]
         let last = columns.map(\.last).sorted(by: >)[columns.count / 8]
@@ -215,7 +217,8 @@ nonisolated enum ScrollFrameAnalyzer {
         }
         var common = 0
         for column in columns where common < needed {
-            for row in rows where column.sharesEdge(row, at: shift) { common += 1 }
+            // An edge at the first row belongs to what stays above.
+            for row in rows.dropFirst() where column.sharesEdge(row, at: shift) { common += 1 }
         }
         return common >= needed ? error / Double(columns.count) : nil
     }
@@ -252,29 +255,44 @@ nonisolated enum ScrollFrameAnalyzer {
     /// `way` is how far somebody has scrolled between the frames, as far as anyone knows.
     static func rowShift(current: CGImage, previous: CGImage, rightMarginPx: Int = 0, way: Int = 0) -> Int? {
         guard let movement = movement(current: current, previous: previous, rightMarginPx: rightMarginPx) else { return nil }
-        let (columns, around) = (movement.columns, movement.around)
+        let (columns, changed, around) = (movement.columns, movement.changed, movement.around)
         guard !columns.isEmpty else { return 0 }
-
-        func fits(_ shift: Int, needed: Int) -> Bool {
+        let enough = max(1, columns.count / 8), isInReach = way != 0 && abs(way) < around.count
+        func error(at shift: Int, needed: Int = 0) -> Double? {
             let rows = max(around.lowerBound, around.lowerBound - shift)...min(around.upperBound, around.upperBound - shift)
-            return mismatch(of: columns[...], rows: rows, at: shift, limit: 0.02, needed: needed) != nil
+            return mismatch(of: columns[...], rows: rows, at: shift, limit: 0.02, needed: needed)
         }
-        // Mostly the page is where the way says. Blank rows fit there too. After more than half a view, so does something
-        // small in the middle that stays and only changes, but then both frames show it.
-        let inside = around.lowerBound + 1..<around.upperBound + 1
-        let isOneBlank = columns.allSatisfy { $0.oldEdges.firstEdge(in: inside) == nil }
-            || columns.allSatisfy { $0.newEdges.firstEdge(in: inside) == nil }
-        let mayBeBlank = movement.isAlone && (isOneBlank || abs(way) <= around.count / 2)
-        if way != 0, abs(way) < around.count, fits(way, needed: mayBeBlank ? 0 : max(1, columns.count / 8)) { return way }
 
-        if movement.changed.count > current.height / 4, let shift = findShift(of: columns, in: movement.changed) { return shift }
-        if around.count > movement.changed.count, let shift = findShift(of: columns, in: around) { return shift }
-
-        // On a page with much blank space, all that was there can leave before more comes in. Then every shift is right that
-        // no pixel contradicts. The way of a mouse wheel is only a guess.
-        if way > 0, movement.isAlone, let shift = (way..<max(way, around.count / 2)).first(where: { fits($0, needed: 0) }) {
-            return shift
+        // A caret, or the knob of a scroll bar.
+        let isSmall = columns.count <= 2 && changed.count < current.height / 4
+        if !isSmall, let shift = (changed.count > current.height / 4 ? findShift(of: columns, in: changed) : nil)
+            ?? (around.count > changed.count ? findShift(of: columns, in: around) : nil) {
+            // The search needs a third of the view. After a longer way, a sheet fits almost as well one row before.
+            if isInReach, let there = error(at: way, needed: enough), there < error(at: shift) ?? 1 { return way }
+            // Far above the last strip, the page can look as if it had moved on.
+            return shift * way < 0 && abs(way) > current.height / 4 ? nil : shift
         }
+
+        // Now only the way can tell the place.
+        let places = (1..<around.count).flatMap { [$0, -$0] }.filter { error(at: $0, needed: enough) != nil }
+        if isInReach {
+            // In a table, equal rows fit at several places, and the page can have stopped before the way ended.
+            if error(at: way, needed: movement.isAlone ? 1 : enough) != nil, !places.contains(where: { $0 * way > 0 && abs($0) < abs(way) }) {
+                return way
+            }
+            // On a page with much blank space, all that was there can leave before more comes in. Then every shift is right that
+            // no pixel contradicts. The way of a mouse wheel is only a guess, and after more than half a view, something small
+            // in the middle that stays and only changes leaves blank rows too, but then both frames show it.
+            let inside = around.lowerBound + 1..<around.upperBound + 1
+            let isOneBlank = columns.allSatisfy { $0.oldEdges.firstEdge(in: inside) == nil }
+                || columns.allSatisfy { $0.newEdges.firstEdge(in: inside) == nil }
+            if places.isEmpty, movement.isAlone, isOneBlank || abs(way) <= around.count / 2 {
+                let blank = stride(from: way, through: way.signum() * max(abs(way), around.count / 2), by: way.signum())
+                    .compactMap { shift in error(at: shift).map { (shift: shift, error: $0) } }
+                if let best = blank.min(by: { $0.error < $1.error }) { return best.shift }
+            }
+        }
+        if isSmall { return 0 }
         // Whatever was there is still there, unless it passed by unseen.
         return abs(way) <= around.count && columns.allSatisfy { $0.keepsEdges(around) } ? 0 : nil
     }
@@ -330,38 +348,36 @@ nonisolated enum ScrollFrameAnalyzer {
         }
     }
 
-    /// Rows at the top that stay while the rest moves.
-    static func pinnedRows(current: CGImage, previous: CGImage) -> Int? {
-        guard let movement = movement(current: current, previous: previous), !movement.columns.isEmpty else { return nil }
-        return movement.changed.lowerBound
-    }
-
-    /// How many rows at the top of the frame are unchanged — a pinned header
-    /// that must not be stitched in again with every strip.
+    /// Rows of a header that stays at the top while the page below it moves up by `shift` rows. The page may shine through it.
     ///
-    /// Returns the row index of the first changed row; `height` when the whole
-    /// frame is unchanged, and nil when the frames can't be compared.
-    static func frozenTopRows(current: CGImage, previous: CGImage, rightMarginPx: Int) -> Int? {
-        guard current.width == previous.width, current.height == previous.height,
-              let a = frame(for: current), let b = frame(for: previous) else { return nil }
-
-        let lastColumn = max(1, a.width - max(0, rightMarginPx))
-        let columnStep = 4
-
-        for row in 0..<a.height {
-            var sad: UInt64 = 0
-            var samples = 0
-            for column in stride(from: 0, to: lastColumn, by: columnStep) {
-                guard let difference = pixelDifference(a, b, x: column, y: row) else { continue }
-                sad += difference
-                samples += 1
+    /// Where both frames show the same, it does not matter from which one a row comes. So only pixels that differ count:
+    /// for a header when the new one stays, and against it when the page itself has changed, such as a photo that has loaded.
+    static func headerRows(current: CGImage, previous: CGImage, shift: Int, rightMarginPx: Int = 0) -> Int {
+        guard current.width == previous.width, current.height == previous.height, shift < current.height,
+              let a = frame(for: current), let b = frame(for: previous) else { return 0 }
+        var signs = [Int](repeating: 0, count: a.height - shift)
+        for x in stride(from: 0, to: max(1, a.width - rightMarginPx), by: max(1, a.width / 512)) {   // The foot of one letter counts too.
+            let (new, old) = (a.column(x), b.column(x))
+            for row in signs.indices {
+                let moves = abs(new[row] - old[row + shift])
+                guard moves > 8 else { continue }
+                let stays = abs(new[row] - old[row])
+                let below = abs(new[row + shift] - old[row + shift])
+                if stays <= 8, below <= 8 {
+                    // One of the two is blank, and the other one is a header, or a banner of the old frame that covers the page.
+                    signs[row] += moves * (signs.count - 2 * row) / a.height
+                } else {
+                    signs[row] += 2 * stays < moves && stays < below ? moves : -moves
+                }
             }
-            // A row we couldn't sample counts as changed, so detection stops
-            // rather than silently treating the whole frame as frozen.
-            let average = samples > 0 ? sad / UInt64(samples) : UInt64.max
-            if average > differenceThreshold { return row }
         }
-        return a.height
+        // It ends where the most speaks for it.
+        var (header, most, sum) = (0, 0, 0)
+        for (row, sign) in signs.enumerated() {
+            sum += sign
+            if sum > most { (header, most) = (row + 1, sum) }
+        }
+        return header
     }
 }
 

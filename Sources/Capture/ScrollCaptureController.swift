@@ -10,7 +10,6 @@ final class ScrollCaptureController {
     private(set) var stitchedImage: CGImage?
     private(set) var isActive = false
     private(set) var autoScrollActive = false
-    private(set) var frozenTopHeight: CGFloat = 0
     private var isCancelled = false
     private var isStopping = false
     private var didFinishSession = false
@@ -49,8 +48,9 @@ final class ScrollCaptureController {
     private var shotA: CGImage?
     /// How far a hand, or Auto Scroll, has gone to the right and down since `shotA`.
     private var way = CGSize.zero
+    /// The rows of a pinned header in the last strip, and the page that the top of this strip has covered.
     private var headerHeight = 0
-    private var headerDetectionDone = false
+    private var covered: CGImage?
     private var rightMarginPx = 0
     private var rightMarginDetected = false
 
@@ -259,17 +259,22 @@ final class ScrollCaptureController {
         }
         guard final || offset >= frame.height / 10 else { return .tooSmall }
 
-        if frozenDetectionEnabled && !headerDetectionDone {
-            detectHeader(current: frame, previous: previous, shiftPx: offset)
-        }
         guard let existing = stitchedImage else { return .unmatched }
-        let header = headerHeight
-        let merged = await onCaptureQueue {
-            Self.mergedImage(existing: existing, currentFrame: frame, offsetPx: offset, headerHeight: header)
+        let (findsHeaders, lastHeader, covered) = (frozenDetectionEnabled, headerHeight, self.covered)
+        let strip = await onCaptureQueue { () -> (page: CGImage?, header: Int, covered: CGImage?) in
+            let header = offset == 0 ? lastHeader : !findsHeaders ? 0
+                : ScrollFrameAnalyzer.headerRows(current: frame, previous: previous, shift: offset, rightMarginPx: excludedRight)
+            // The strip before has this header too, and it can be new there. Then the page comes back.
+            let uncovered = covered?.cropping(to: CGRect(x: 0, y: 0, width: frame.width, height: header))
+            let top = existing.height + offset - frame.height
+            return (Self.mergedImage(existing: existing, currentFrame: frame, offsetPx: offset, headerHeight: header, uncovered: uncovered), header,
+                    Self.picture(rows: min(frame.height / 5, frame.height - offset), of: [(existing, -top), (uncovered, -offset)]))
         }
-        guard isActive, !isCancelled, !Task.isCancelled, let merged else { return .unmatched }
+        guard isActive, !isCancelled, !Task.isCancelled, let merged = strip.page else { return .unmatched }
 
         stitchedImage = merged
+        headerHeight = strip.header
+        self.covered = strip.covered
         compareNext(with: frame, after: way)
         stripCount += 1
         await emitPreview()
@@ -306,23 +311,30 @@ final class ScrollCaptureController {
     }
 
     /// Appends `offsetPx` rows and redraws everything below the pinned header from the newer frame, so content that faded or loaded in late is kept settled.
-    nonisolated static func mergedImage(existing: CGImage, currentFrame: CGImage,
-                                        offsetPx: Int, headerHeight: Int = 0) -> CGImage? {
-        // A page that starts empty makes the header look too high. After a longer step, that would leave a gap.
+    /// `uncovered` goes to the top of the strip before.
+    nonisolated static func mergedImage(existing: CGImage, currentFrame: CGImage, offsetPx: Int, headerHeight: Int = 0,
+                                        uncovered: CGImage? = nil) -> CGImage? {
+        // A header that was taken too high must leave no gap after a longer step.
         let header = max(0, min(headerHeight, currentFrame.height - offsetPx))
         guard existing.width == currentFrame.width, offsetPx >= 0, header < currentFrame.height,
               currentFrame.height <= existing.height + offsetPx,
               let body = currentFrame.cropping(to: CGRect(x: 0, y: header, width: currentFrame.width,
                                                           height: currentFrame.height - header)) else { return nil }
-        let width = currentFrame.width
-        let totalHeight = existing.height + offsetPx
-        let colorSpace = existing.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        let top = existing.height - currentFrame.height
+        return picture(rows: existing.height + offsetPx, of: [(existing, 0), (uncovered, top), (body, top + offsetPx + header)])
+    }
+
+    /// Draws parts of a page over each other. `top` is the row where a part starts, and it can be outside of the picture.
+    nonisolated private static func picture(rows: Int, of parts: [(image: CGImage?, top: Int)]) -> CGImage? {
+        guard let first = parts.first?.image else { return nil }
+        let colorSpace = first.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
         let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-        guard let context = CGContext(data: nil, width: width, height: totalHeight,
-                                      bitsPerComponent: 8, bytesPerRow: width * 4,
+        guard let context = CGContext(data: nil, width: first.width, height: rows,
+                                      bitsPerComponent: 8, bytesPerRow: first.width * 4,
                                       space: colorSpace, bitmapInfo: bitmapInfo) else { return nil }
-        context.draw(existing, in: CGRect(x: 0, y: offsetPx, width: width, height: existing.height))
-        context.draw(body, in: CGRect(x: 0, y: 0, width: width, height: body.height))
+        for case let (image?, top) in parts {
+            context.draw(image, in: CGRect(x: 0, y: rows - top - image.height, width: image.width, height: image.height))
+        }
         return context.makeImage()
     }
 
@@ -375,7 +387,7 @@ final class ScrollCaptureController {
                 return
             }
             let sideways = isTurned || goesSideways
-            let length = sideways ? captureRect.width - frozenTopHeight : captureRect.height
+            let length = sideways ? captureRect.width - CGFloat(headerHeight) / backingScale : captureRect.height
             let way = isFirst ? 0 : Int32(max(1, length * CGFloat(autoScrollSpeed) / 8 * share))
             scroll(by: way, sideways: sideways, at: point)
             isCapturing = true
@@ -406,7 +418,10 @@ final class ScrollCaptureController {
                     share = max(0.25, share / 2)
                 }
                 if failures >= maxMatchNotFound {
-                    stopSession()
+                    guard step == .lost else { return stopSession() }
+                    // This is not the end of the page. A hand can go on from here.
+                    stopAutoScroll()
+                    onStatusMessage?("Auto Scroll lost its place. Scroll on by hand.")
                     return
                 }
             }
@@ -493,7 +508,9 @@ final class ScrollCaptureController {
         defer { isCapturing = false }
         guard let frame = await captureSettledFrame(), isActive else { return }
         let step = await process(frame, final: final)
-        onStatusMessage?(message(for: step))
+        let message = message(for: step)
+        // On the way back, the message stays until the parts join again.
+        if message != nil || step != .lost { onStatusMessage?(message) }
     }
 
     /// The parts join again as soon as they overlap. After a short way, it is a film that has changed the page.
@@ -508,18 +525,6 @@ final class ScrollCaptureController {
         if scrollbarWidth >= 3 && scrollbarWidth <= 40 {
             rightMarginPx = scrollbarWidth + 4
         }
-    }
-
-    private func detectHeader(current: CGImage, previous: CGImage, shiftPx: Int) {
-        guard shiftPx > 5,
-              let frozenRows = isTurned ? ScrollFrameAnalyzer.pinnedRows(current: current, previous: previous)
-                : ScrollFrameAnalyzer.frozenTopRows(current: current, previous: previous, rightMarginPx: rightMarginPx),
-              frozenRows < current.height else { return }
-        headerHeight = frozenRows < 10 ? 0 : frozenRows
-        // Where a page starts with much blank space, this is more than the header, and the next strip tells it better.
-        guard frozenRows < current.height * 6 / 10 else { return }
-        frozenTopHeight = CGFloat(headerHeight) / backingScale
-        headerDetectionDone = true
     }
 
     private func emitPreview() async {

@@ -593,6 +593,57 @@ private func checkScrollDirections(page: CGImage) async throws {
         expect(back.size == (sideways ? CGSize(width: 790, height: 400) : CGSize(width: 400, height: 790)) && back.message == nil,
             "Back in reach, it must go on, got \(back.size), sideways \(sideways)")
     }
+    // The hint stays until the parts join again, also after most of the way back.
+    let controller = ScrollCaptureController(captureRect: CGRect(x: -9000, y: -9000, width: 640, height: 400), screen: NSScreen.main!)
+    var place = 0, message: String?
+    controller.frameSource = { frame(of: sheet, at: place, pinned: 0, hasScrollBar: true) }
+    controller.onStatusMessage = { message = $0 }
+    await controller.startSession()
+    for (next, step, isLost) in [(700, -700.0, true), (610, 600, true), (150, 0, false)] {
+        place = next
+        controller.handScrolled(by: CGSize(width: step, height: 0))
+        await controller.settledCapture()
+        expect((message != nil) == isLost, "At \(next), the hint must \(isLost ? "stay" : "go"), got \(String(describing: message))")
+    }
+    controller.cancelSession()
+
+    // A header comes in after the first step, and the page shines through it. It is no part of the page.
+    // On a page that starts with blank space, a photo that comes in late at the top is one.
+    func view(_ content: CGImage, at place: Int, _ extra: (CGContext) -> Void) -> CGImage {
+        let context = CGContext(data: nil, width: 640, height: 400, bitsPerComponent: 8, bytesPerRow: 0,
+            space: page.colorSpace!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.draw(content.cropping(to: CGRect(x: place, y: 0, width: 640, height: 400))!, in: viewport)
+        extra(context)
+        return ScrollCaptureController.turned(context.makeImage()!)!
+    }
+    func capture(_ frames: [CGImage]) async -> CGImage? {
+        let controller = ScrollCaptureController(captureRect: CGRect(x: -9000, y: -9000, width: 400, height: 640), screen: NSScreen.main!)
+        var shown = frames[0]
+        controller.frameSource = { shown }
+        await controller.startSession()
+        controller.handScrolled(by: CGSize(width: 0, height: -60))
+        for frame in frames.dropFirst().dropLast() { shown = frame; await controller.settledCapture() }
+        shown = frames.last!
+        await withCheckedContinuation { continuation in
+            controller.onSessionDone = { _ in continuation.resume() }
+            controller.stopSession()
+        }
+        return controller.stitchedImage
+    }
+    func header(_ context: CGContext) {
+        context.setFillColor(CGColor(red: 0.1, green: 0.2, blue: 0.5, alpha: 0.8))
+        context.fill(CGRect(x: 0, y: 0, width: 56, height: 400))
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        for letter in 0..<12 { context.fill(CGRect(x: 20, y: 30 + letter * 16, width: 14, height: 8)) }
+    }
+    let clear = await capture([view(page, at: 0) { _ in }] + [150, 330, 500, 500].map { view(page, at: $0, header) })
+    expect(clear.map(rgba) == rgba(ScrollCaptureController.turned(page.cropping(to: CGRect(x: 0, y: 0, width: 1140, height: 400))!)!),
+        "A header that the page shines through must not be in the result")
+    func photo(_ context: CGContext) { context.draw(part(0, 100), in: CGRect(x: 10, y: 40, width: 100, height: 300)) }
+    let late = await capture([view(headlines, at: 100) { _ in }, view(headlines, at: 220) { _ in }, view(headlines, at: 220, photo)])
+    let first = view(headlines, at: 100) { _ in }, last = view(headlines, at: 220, photo)
+    expect(late.map(rgba) == ScrollCaptureController.mergedImage(existing: first, currentFrame: last, offsetPx: 120).map(rgba),
+        "A photo that comes in before Stop must be in the result")
 }
 
 /// Auto Scroll posts these events. `ScrollCaptureIntegration` shows that a real page follows them.

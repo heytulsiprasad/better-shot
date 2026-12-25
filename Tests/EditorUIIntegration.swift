@@ -1028,10 +1028,8 @@ private func checkScrollCaptureStitching() throws {
             shouldInterpolate: false, intent: .defaultIntent)!
     }
     let padded = paddedFrame(changed: false, littleEndian: true)
-    precondition(ScrollFrameAnalyzer.frozenTopRows(current: paddedFrame(changed: false, littleEndian: false),
-        previous: padded, rightMarginPx: 0) == 60)
-    precondition(ScrollFrameAnalyzer.frozenTopRows(current: paddedFrame(changed: true, littleEndian: false),
-        previous: padded, rightMarginPx: 6) == 18)
+    precondition([padded, paddedFrame(changed: false, littleEndian: false)].allSatisfy {
+        ScrollFrameAnalyzer.frame(for: $0)!.brightness(x: 79, y: 59) == 40 + 2 * 80 + 120 })
     precondition(ScrollFrameAnalyzer.scrollbarWidth(current: paddedFrame(changed: true,
         littleEndian: false, scrollbarOnly: true), previous: padded) == 6)
     let screenFrame = CGRect(x: -1512, y: -200, width: 1512, height: 982)
