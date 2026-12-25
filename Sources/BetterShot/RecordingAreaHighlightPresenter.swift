@@ -38,7 +38,9 @@ final class RecordingAreaHighlightPresenter {
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hasShadow = false
-        panel.level = .screenSaver
+        // The dark look lies on other apps only. BetterShot's bar, menu, questions, and cards stay easy to read.
+        let isDark = AppPreferences.darkenAroundRecordingArea
+        panel.level = isDark ? NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1) : .screenSaver
         panel.ignoresMouseEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.isReleasedWhenClosed = false
@@ -52,7 +54,7 @@ final class RecordingAreaHighlightPresenter {
         panel.contentView = RecordingAreaHighlightView(
             frame: CGRect(origin: .zero, size: screen.frame.size),
             highlightRect: localRect,
-            isDark: AppPreferences.darkenAroundRecordingArea
+            isDark: isDark
         )
 
         PreviewWindowCaptureExclusion.shared.register(window: panel)

@@ -158,8 +158,9 @@ struct RecordingOptionsView: View {
                 .help("What a finished recording becomes")
             }
             Text("Choose a source to start recording, or press \(KeyLabel.name(for: UInt32(kVK_Return))) to record this display."
-                + (output == .gif ? " The video is kept, so you can still edit it." : ""))
+                + (output == .gif ? "\nThe video is kept, so you can still edit it." : ""))
                 .font(.subheadline).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             if sources.isLoading { ProgressView("Loading recording sources…") }
             if let error = sources.errorMessage {
                 Text(error).font(.caption).foregroundStyle(.red)
