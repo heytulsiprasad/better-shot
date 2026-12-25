@@ -1,35 +1,43 @@
-// Scrolls public pages like a hand with a wheel, and keeps what a scrolling capture would see: a picture right after each
-// way, taken again until two are the same. The file name has the place of the page in physical pixels.
+// Scrolls public pages with pinned headers like a hand with a wheel, and keeps what a scrolling capture would see.
+// The file name has the place of the page in physical pixels, and how high the pinned header is at five places.
 import { chromium } from "playwright";
 import { mkdirSync, writeFileSync } from "fs";
 const pages = {
-  wikipedia: "https://en.wikipedia.org/wiki/Harbor_porpoise",
-  wikitable: "https://en.wikipedia.org/wiki/List_of_countries_and_dependencies_by_population",
-  mdn: "https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_grid_layout",
-  github: "https://github.com/swiftlang/swift",
-  hackernews: "https://news.ycombinator.com/",
-  python: "https://docs.python.org/3/library/functions.html",
-  commons: "https://commons.wikimedia.org/wiki/Category:Quality_images_of_lighthouses_in_Germany",
-  nasa: "https://www.nasa.gov/",
-  apple: "https://www.apple.com/macbook-pro/",
-  npr: "https://www.npr.org/",
-  guardian: "https://www.theguardian.com/international",
-  unsplash: "https://unsplash.com/t/nature",
-  ikea: "https://www.ikea.com/us/en/cat/sofas-fu003/",
-  stackoverflow: "https://stackoverflow.com/questions/11227809/why-is-processing-a-sorted-array-faster-than-processing-an-unsorted-array",
-  swift: "https://docs.swift.org/swift-book/documentation/the-swift-programming-language/thebasics/",
-  bbc: "https://www.bbc.com/news",
-  craigslist: "https://sfbay.craigslist.org/search/bia",
-  imdb: "https://en.wikipedia.org/wiki/List_of_highest-grossing_films",
-  verge: "https://www.theverge.com/",
-  astronomy: "https://apod.nasa.gov/apod/archivepix.html",
+  tailwind: "https://tailwindcss.com/docs/installation/using-vite",
+  nextjs: "https://nextjs.org/docs",
+  react: "https://react.dev/learn",
+  vue: "https://vuejs.org/guide/introduction.html",
+  vite: "https://vite.dev/guide/",
+  supabase: "https://supabase.com/docs/guides/getting-started",
+  shadcn: "https://ui.shadcn.com/docs",
+  appledoc: "https://developer.apple.com/documentation/swiftui",
+  iphone: "https://www.apple.com/iphone/",
+  hig: "https://developer.apple.com/design/human-interface-guidelines/buttons",
+  astro: "https://docs.astro.build/en/getting-started/",
+  svelte: "https://svelte.dev/docs/svelte/overview",
+  bun: "https://bun.sh/docs",
+  linear: "https://linear.app/",
+  vercel: "https://vercel.com/",
+  framer: "https://www.framer.com/",
+  mintlify: "https://mintlify.com/docs",
+  docusaurus: "https://docusaurus.io/docs",
+  bootstrap: "https://getbootstrap.com/docs/5.3/getting-started/introduction/",
+  typescript: "https://www.typescriptlang.org/docs/handbook/intro.html",
+  kubernetes: "https://kubernetes.io/docs/concepts/overview/",
+  raycast: "https://www.raycast.com/",
+  zed: "https://zed.dev/",
+  stripe: "https://stripe.com/",
+  medium: "https://medium.com/tag/design",
+  githubblog: "https://github.blog/",
+  blender: "https://www.blender.org/",
+  mozilla: "https://www.mozilla.org/en-US/firefox/",
 };
 const [part, parts] = process.argv.slice(2).map(Number);
-const ways = [100, 260, 300, 60, 350, 450, 260, 520, 600, 260, 900, 200];   // of a view with 700 points
+const ways = [120, 300, 260, 420, 340, 200, 450, 380, 300, 250];   // of a view with 700 points
 mkdirSync("views", { recursive: true });
 const browser = await chromium.launch();
 await Promise.all(Object.entries(pages).filter((_, n) => n % parts === part).map(async ([name, url]) => {
-  for (const scale of [1, 2]) {
+  for (const scale of [2, 1]) {
     const context = await browser.newContext({ viewport: { width: 1000, height: 700 }, deviceScaleFactor: scale });
     const page = await context.newPage();
     try {
@@ -46,7 +54,16 @@ await Promise.all(Object.entries(pages).filter((_, n) => n % parts === part).map
           if (last && last.equals(shot)) break;
           last = shot;
         }
-        writeFileSync(`views/${name}@${scale}-${String(n).padStart(2, "0")}-${place}.png`, shot);
+        const pinned = await page.evaluate(() => [60, 280, 500, 720, 940].map((x) => {
+          let y = 0;
+          for (; y < 350; y++) {
+            let e = document.elementFromPoint(x, y), stays = false;
+            for (; e; e = e.parentElement) if (["fixed", "sticky"].includes(getComputedStyle(e).position)) { stays = true; break; }
+            if (!stays && y > 24) break;
+          }
+          return Math.round(y * window.devicePixelRatio);
+        }).join("_"));
+        writeFileSync(`views/${name}@${scale}-${String(n).padStart(2, "0")}-${place}-${pinned}.png`, shot);
       }
       console.log(name, scale, "done");
     } catch (e) { console.log(name, scale, "failed:", e.message.split("\n")[0]); }
