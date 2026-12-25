@@ -98,7 +98,7 @@ on the same page. **Recent Captures** can limit the library by number or by age.
 
 To open a file from another app, choose **Open With > BetterShot** for an image or a movie, or
 **Services > Recognize Text**, **Annotate**, or **Pin with BetterShot** for an image. BetterShot
-works on a copy and never changes your file.
+works on a copy and never changes your file. A `.bettershotproj` project opens with a double-click.
 
 ## Permissions
 

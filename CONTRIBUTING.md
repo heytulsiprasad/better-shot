@@ -446,10 +446,10 @@ others, and `LinkCommands` runs them only after the user has allowed it, through
 dispatches both. Preserve malformed-URL rejection and the guard against starting a second
 recording session.
 
-`OpenedFile` opens what Finder, links, Services, and the clipboard hand over: an image in the
-image editor, a movie as a copy in the studio. The original never changes. `NSServices` in
-`Resources/Info.plist` names the methods of `ServicesProvider`, and BetterShot stays an
-`Alternate` handler for its document types, so it never becomes the default app.
+`OpenedFile` opens what Finder, links, Services, and the clipboard hand over: an image or a
+project in the image editor, a movie as a copy in the studio. The original never changes.
+`NSServices` in `Resources/Info.plist` names the methods of `ServicesProvider`, and BetterShot
+stays an `Alternate` handler for images and movies, so it never becomes their default app.
 
 ### 3D video shots
 
