@@ -11,7 +11,7 @@ enum ScrollShiftCheck {
             let (right, back) = (shift(from: start, to: moved), shift(from: moved, to: start))
             precondition(right == way && back == -way, "Expected \(way) and got \(String(describing: right)), \(String(describing: back))")
             let pinned = ScrollFrameAnalyzer.headerRows(current: moved, previous: start, shift: way)
-            precondition(pinned == 90, "The first 90 rows are pinned, got \(pinned)")
+            precondition(pinned == (90, 90), "The first 90 rows are pinned, got \(pinned)")
         }
         precondition(shift(from: start, to: start) == 0)
         precondition(shift(from: start, to: sheet(at: 0, isLit: true)) == 0, "One cell that lights up is no movement")
@@ -53,6 +53,12 @@ enum ScrollShiftCheck {
         }
         precondition(shift(from: photos(areLoaded: false), to: photos(areLoaded: true)) == 0, "The page rests while photos load")
 
+        // A photo fills its gray box. All edges are still there, only the brightness beside them is new.
+        func box(isLoaded: Bool) -> CGImage {
+            frame { x, y in (60..<420).contains(x) && (40..<280).contains(y) ? isLoaded ? 20 + noise(x / 12, y / 12) % 180 : 230 : 250 }
+        }
+        precondition(shift(from: box(isLoaded: false), to: box(isLoaded: true)) == 0, "The page rests while its only photo loads")
+
         // One half goes on, and the other one, its mirror image, goes back.
         func halves(at place: Int) -> CGImage { frame { x, y in y < 160 ? cell(x + place, y) : cell(479 - x + place, y - 160) } }
         precondition(shift(from: halves(at: 0), to: halves(at: 60)) == nil, "Neither half may win")
@@ -86,17 +92,51 @@ enum ScrollShiftCheck {
         let long = shift(from: table(at: 786, row: 24), to: table(at: 417, row: 24), way: -369)
         precondition(long == -369, "Expected -369 and got \(String(describing: long))")
         precondition(shift(from: table(at: 825, row: 24), to: table(at: 417, row: 24), way: -163) == nil)
+        // The end of a page springs back while the hand still goes on.
+        precondition(shift(from: sheet(at: 70), to: sheet(at: 40), way: 260) == -30)
+        precondition(shift(from: sheet(at: 200), to: sheet(at: 40), way: 260) == nil, "It never springs back this far")
 
         // The page shines through this header.
         func under(_ place: Int, hasHeader: Bool = true) -> CGImage {
             frame { x, y in hasHeader && x < 60 ? (cell(x + place, y) + 4 * (noise(x / 4, y / 4) % 5 == 0 ? 60 : 220)) / 5 : cell(x + place, y) }
         }
         for way in [40, 100, 200] {
-            let header = ScrollFrameAnalyzer.headerRows(current: under(300 + way), previous: under(300), shift: way)
-            precondition((55...60).contains(header), "The header has 60 rows, got \(header) after \(way)")
-            precondition(ScrollFrameAnalyzer.headerRows(current: under(300 + way, hasHeader: false), previous: under(300, hasHeader: false), shift: way) == 0)
+            let rows = ScrollFrameAnalyzer.headerRows(current: under(300 + way), previous: under(300), shift: way)
+            precondition((55...60).contains(rows.header) && rows.kept == rows.header, "The header has 60 rows, got \(rows) after \(way)")
+            precondition(ScrollFrameAnalyzer.headerRows(current: under(300 + way, hasHeader: false), previous: under(300, hasHeader: false), shift: way) == (0, 0))
         }
-        print("PASS sideways shifts and pinned columns under a scroll bar, a lit cell, equal columns, a thin row, a film, a banner, late photos, blank space, equal rows, and a header that the page shines through")
+        // This one blurs what is below it, and it ends with a thin line.
+        func glass(_ place: Int) -> CGImage {
+            frame { x, y in
+                guard x < 57 else { return cell(x + place, y) }
+                guard x < 56 else { return 204 }
+                var blur = 0
+                for i in stride(from: -12, through: 12, by: 4) { for j in stride(from: -12, through: 12, by: 4) { blur += cell(x + place + i, y + j) } }
+                return (250 * 7 + blur / 49 * 3) / 10
+            }
+        }
+        for way in [40, 120, 200] {
+            let rows = ScrollFrameAnalyzer.headerRows(current: glass(300 + way), previous: glass(300), shift: way)
+            precondition(rows == (57, 57), "The header has 57 rows, got \(rows) after \(way)")
+        }
+        // Beside a pinned side bar, a photo loads. The bar is no header, or the gray box would come back with the next strip.
+        func besideBar(_ place: Int, isLoaded: Bool) -> CGImage {
+            frame { x, y in
+                if y < 60 { return cell(x + 8000, y) }
+                let isPhoto = (330..<400).contains(x + place) && (100..<300).contains(y)
+                return isPhoto ? isLoaded ? noise((x + place) / 6, y / 6) % 200 : 230 : cell(x + place, y)
+            }
+        }
+        for way in [40, 60, 100] {
+            let rows = ScrollFrameAnalyzer.headerRows(current: besideBar(200 + way, isLoaded: true), previous: besideBar(200, isLoaded: false), shift: way)
+            precondition(rows.header == 0 && rows.kept <= 130 - way, "A side bar is no header, got \(rows) after \(way)")
+        }
+        // The row under the pointer has a tint. It must not stay when the page moves on.
+        for way in [40, 80, 160] {
+            let rows = ScrollFrameAnalyzer.headerRows(current: table(at: 400 + way, pointer: 240), previous: table(at: 400, pointer: 240), shift: way)
+            precondition(rows == (0, 0), "A lit row is no header, got \(rows) after \(way)")
+        }
+        print("PASS sideways shifts and pinned columns under a scroll bar, a lit cell, equal columns, a thin row, a film, a banner, late photos, blank space, equal rows, headers that the page shines through, a side bar, and a lit row")
     }
 
     static func shift(from previous: CGImage, to current: CGImage, way: Int = 0) -> Int? {
@@ -112,14 +152,15 @@ enum ScrollShiftCheck {
         }
     }
 
-    /// A table whose rows differ only in the numbers in front.
-    static func table(at place: Int, row: Int = 40, numbers: Range<Int> = 6..<30, words: Range<Int> = 60..<200) -> CGImage {
+    /// A table whose rows differ only in the numbers in front. The row under the pointer has a tint.
+    static func table(at place: Int, row: Int = 40, numbers: Range<Int> = 6..<30, words: Range<Int> = 60..<200, pointer: Int? = nil) -> CGImage {
         frame { x, y in
             let (number, line) = ((x + place) / row, (x + place) % row)
             if line == row - 1 { return 210 }
-            guard (row / 2 - 6..<row / 2 + 6).contains(line) else { return 250 }
+            let paper = pointer.map { ($0 + place) / row } == number ? 230 : 250
+            guard (row / 2 - 6..<row / 2 + 6).contains(line) else { return paper }
             let isInk = numbers.contains(y) ? noise(number, y / 3, line / 3) % 2 == 0 : words.contains(y) && noise(y / 3, line / 3) % 2 == 0
-            return isInk ? 30 : 250
+            return isInk ? 30 : paper
         }
     }
 

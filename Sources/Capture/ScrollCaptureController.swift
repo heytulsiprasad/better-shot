@@ -262,12 +262,12 @@ final class ScrollCaptureController {
         guard let existing = stitchedImage else { return .unmatched }
         let (findsHeaders, lastHeader, covered) = (frozenDetectionEnabled, headerHeight, self.covered)
         let strip = await onCaptureQueue { () -> (page: CGImage?, header: Int, covered: CGImage?) in
-            let header = offset == 0 ? lastHeader : !findsHeaders ? 0
+            let (header, kept) = offset == 0 || !findsHeaders ? (lastHeader, lastHeader)
                 : ScrollFrameAnalyzer.headerRows(current: frame, previous: previous, shift: offset, rightMarginPx: excludedRight)
             // The strip before has this header too, and it can be new there. Then the page comes back.
             let uncovered = covered?.cropping(to: CGRect(x: 0, y: 0, width: frame.width, height: header))
             let top = existing.height + offset - frame.height
-            return (Self.mergedImage(existing: existing, currentFrame: frame, offsetPx: offset, headerHeight: header, uncovered: uncovered), header,
+            return (Self.mergedImage(existing: existing, currentFrame: frame, offsetPx: offset, headerHeight: kept, uncovered: uncovered), header,
                     Self.picture(rows: min(frame.height / 5, frame.height - offset), of: [(existing, -top), (uncovered, -offset)]))
         }
         guard isActive, !isCancelled, !Task.isCancelled, let merged = strip.page else { return .unmatched }
@@ -376,6 +376,8 @@ final class ScrollCaptureController {
         var share: CGFloat = 1
         // What a hand has scrolled is joined first. Together with one more step, it could be too far.
         var isFirst = true
+        // After a lost step, it goes back this way and looks again. By then, photos may have loaded.
+        var back: Int32 = 0
         var goesSideways = false
         while isActive && autoScrollActive && !Task.isCancelled {
             if isCapturing {
@@ -388,7 +390,7 @@ final class ScrollCaptureController {
             }
             let sideways = isTurned || goesSideways
             let length = sideways ? captureRect.width - CGFloat(headerHeight) / backingScale : captureRect.height
-            let way = isFirst ? 0 : Int32(max(1, length * CGFloat(autoScrollSpeed) / 8 * share))
+            let way = isFirst || back > 0 ? 0 : Int32(max(1, length * CGFloat(autoScrollSpeed) / 8 * share))
             scroll(by: way, sideways: sideways, at: point)
             isCapturing = true
             try? await Task.sleep(nanoseconds: 50_000_000)
@@ -410,11 +412,20 @@ final class ScrollCaptureController {
                 // A short way to the side gives no strip yet, but it gives the direction.
                 goesSideways = step == .tooSmall && isHandSideways
                 isFirst = false
+                back = 0
+            } else if back > 0 {
+                if step == .unmatched {
+                    // It went back further than it had gone on, so this is the end of the page. A film or the scroll bar hid that.
+                    scroll(by: back, sideways: sideways, at: point)
+                    return stopSession()
+                }
+                back = 0
             } else {
                 failures += 1
                 if step == .lost {
                     // A banner that stays can hide so much that the page needs smaller steps.
                     scroll(by: -way, sideways: sideways, at: point)
+                    back = way
                     share = max(0.25, share / 2)
                 }
                 if failures >= maxMatchNotFound {

@@ -644,6 +644,20 @@ private func checkScrollDirections(page: CGImage) async throws {
     let first = view(headlines, at: 100) { _ in }, last = view(headlines, at: 220, photo)
     expect(late.map(rgba) == ScrollCaptureController.mergedImage(existing: first, currentFrame: last, offsetPx: 120).map(rgba),
         "A photo that comes in before Stop must be in the result")
+    // Beside a pinned side bar, a photo loads after the first frame. A later strip must not bring its gray box back.
+    func article(isLoaded: Bool) -> CGImage {
+        let context = CGContext(data: nil, width: 1200, height: 400, bitsPerComponent: 8, bytesPerRow: 0,
+            space: page.colorSpace!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.draw(page.cropping(to: CGRect(x: 0, y: 0, width: 1200, height: 400))!, in: CGRect(x: 0, y: 0, width: 1200, height: 400))
+        context.setFillColor(isLoaded ? CGColor(red: 0.1, green: 0.3, blue: 0.4, alpha: 1) : CGColor(gray: 0.9, alpha: 1))
+        context.fill(CGRect(x: 200, y: 160, width: 120, height: 200))
+        return context.makeImage()!
+    }
+    func bar(_ context: CGContext) { context.draw(sheet.cropping(to: CGRect(x: 0, y: 0, width: 640, height: 60))!, in: CGRect(x: 0, y: 0, width: 640, height: 60)) }
+    let beside = await capture([view(article(isLoaded: false), at: 0, bar)] + [150, 330, 500, 500].map { view(article(isLoaded: true), at: $0, bar) })
+    let right = CGRect(x: 0, y: 0, width: 1140, height: 340)
+    expect(beside.flatMap { ScrollCaptureController.turned($0)!.cropping(to: right) }.map(rgba) == rgba(article(isLoaded: true).cropping(to: right)!),
+        "A photo must stay in the result beside a side bar")
 }
 
 /// Auto Scroll posts these events. `ScrollCaptureIntegration` shows that a real page follows them.
