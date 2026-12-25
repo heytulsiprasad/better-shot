@@ -57,6 +57,7 @@ extension AnnotationEditorModel {
     /// adding to them.
     func autoBalance() {
         guard !isCropping, let baseImageURL else { return }
+        commitTextEditing()
         let imageSize = imageSize
         let objects = shapes.compactMap { engine.document.pageBounds($0.id)?.cgRect }
         changeCanvas {
