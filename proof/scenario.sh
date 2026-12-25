@@ -88,7 +88,7 @@ keys() {
   capture; capture; check "two captures make two cards" have 2
   ui move $(place 1); sleep 0.8; corner hover-details
   check "only the card under the pointer shows its buttons" is buttons 1
-  roll keys 16
+  roll keys 28
   nudge 2; ui key 8 cmd; check "⌘C copies the older card under the pointer, and it closes" is 'echo "$(ui clip) $(cards)"' "image 1"
   nudge 1; ui type "Still typing here."; ui key 0 cmd; ui key 8 cmd; sleep 0.5
   check "typing, ⌘A, and ⌘C stay with the app in front" is 'echo "$(ui clip) $(cards) $(cat "$WORK/pad.txt")"' "Still typing here. 1 Still typing here."
