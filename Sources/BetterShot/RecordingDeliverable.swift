@@ -53,12 +53,15 @@ enum RecordingDeliverable {
     /// template once, when the recording is made, and kept in the package, so
     /// every Save and Export reuses it. Packages from older builds are named on
     /// their first save and keep that name. The package folder is not renamed.
-    static func fileName(for session: RecordingSession, extension pathExtension: String) -> String {
+    /// `subject` is what the recording shows. It counts only when the name is made.
+    static func fileName(
+        for session: RecordingSession, extension pathExtension: String, subject: ScreenshotFileNaming.Subject = .init()
+    ) -> String {
         let name: String
         if let stored = session.loadProjectMetadata()?.fileName {
             name = stored
         } else {
-            name = ScreenshotFileNaming.currentFileName(extension: pathExtension, kind: .recording)
+            name = ScreenshotFileNaming.currentFileName(extension: pathExtension, kind: .recording, subject: subject)
             session.updateProjectMetadata { $0.fileName = name }
         }
         return ScreenshotFileNaming.fileName(of: URL(fileURLWithPath: name), extension: pathExtension)

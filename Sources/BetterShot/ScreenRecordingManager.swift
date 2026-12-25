@@ -77,6 +77,12 @@ struct ScreenRecordingSource {
             display.displayID
         }
     }
+
+    /// What the file name can say about it: the recorded window, or else the one in front.
+    var subject: ScreenshotFileNaming.Subject {
+        guard case .window(let window) = kind else { return CaptureOrchestrator.subjectInFront() }
+        return .init(app: window.owningApplication?.applicationName ?? "", window: window.title ?? "")
+    }
 }
 
 private enum ScreenRecordingFinishAction: Equatable {
@@ -191,7 +197,7 @@ final class ScreenRecordingManager {
                 // point must be able to remove or recover the directory.
                 self.session = session
                 // The recording is named now, once; every Save and Export reuses it.
-                _ = RecordingDeliverable.fileName(for: session, extension: VideoExportContainer.default.fileExtension)
+                _ = RecordingDeliverable.fileName(for: session, extension: VideoExportContainer.default.fileExtension, subject: source.subject)
                 let content = try await ScreenRecordingCapture.availableContent()
                 guard isStarting(session: session) else { return }
                 let target = try Self.captureTarget(for: source, content: content, options: options)

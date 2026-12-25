@@ -138,6 +138,13 @@ struct RecordingSaveCheck {
         assert(RecordingDeliverable.name(for: dotted) == "launch v2.1",
                "a dotted name must survive, got \(RecordingDeliverable.name(for: dotted))")
         assert(RecordingDeliverable.fileName(for: dotted, extension: "mov") == "launch v2.1.mov")
+
+        // What was recorded counts when the recording starts, and never again.
+        defaults.set("{app} - {window}", forKey: ScreenshotFileNaming.templateKey)
+        let window = RecordingSession(directoryURL: root.appendingPathComponent("Window.bettershotrec"))
+        let atStart = RecordingDeliverable.fileName(for: window, extension: "mp4", subject: .init(app: "Notes", window: "Plan"))
+        assert(atStart == "Notes - Plan.mp4", "got \(atStart)")
+        assert(RecordingDeliverable.name(for: window) == "Notes - Plan")
         print("RecordingSaveCheck: flattened output, concurrent saves, failure retry, in-place resave, template naming, one name per recording, and source preservation verified")
     }
 }
