@@ -568,6 +568,7 @@ private func checkPixels(capture: URL, picture: AnnoPicture, folder: URL) throws
     let joined = try export(model, to: folder.appendingPathComponent("joined.png"))
     expect(joined[300, 500] == red && joined[2219, 500] == blue && joined[10, 5] == clear)
     expect(joined[0, 540] == black && joined[2, 540] == [255, 255, 255, 255] && joined[4, 540] == black)
+    expect(AnnotationPixels(model.previewCGImage!)?.bytes == joined.pixels.bytes, "The canvas shows the joined picture")
     model.undo()
 
     // A picture among the objects, with a redaction over a part of it and of the screenshot.
@@ -590,6 +591,24 @@ private func checkPixels(capture: URL, picture: AnnoPicture, folder: URL) throws
         let gray = covered[x, 320]
         expect(abs(gray[0] - gray[1]) < 12 && abs(gray[1] - gray[2]) < 12,
                "The red screenshot must not show through where a redaction ends: \(x) \(gray)")
+    }
+
+    // A weak redaction above a strong one must not show again what the strong one hides.
+    let bars = AnnoPicture(data: try png(width: 200, height: 200) { context in
+        for x in stride(from: 0, to: 200, by: 20) {
+            context.setFillColor(CGColor(gray: x % 40 == 0 ? 0 : 1, alpha: 1))
+            context.fill(CGRect(x: x, y: 0, width: 20, height: 200))
+        }
+    })
+    (cover.w, cover.h) = (200, 200)
+    let strong = AnnoShape(x: 1100, y: 700, kind: .redaction(cover))
+    cover.kind = .blur
+    cover.density = 0
+    add([AnnoShape(x: 1100, y: 700, kind: .image(ImageProps(w: 200, h: 200, picture: bars))),
+         strong, AnnoShape(x: 1100, y: 700, kind: .redaction(cover))], to: model)
+    let hidden = try export(model, to: folder.appendingPathComponent("hidden.png"))
+    for x in 1105..<1295 {
+        expect(isClose(hidden[x, 800], [128, 128, 128, 255], within: 20), "The bars show again: \(x) \(hidden[x, 800])")
     }
 
     // The canvas draws what the export writes.
@@ -751,6 +770,9 @@ private func snapshotCanvas(capture: URL, picture: AnnoPicture, folder: URL) asy
     defer { uneven.releaseEditorResources() }
     uneven.autoBalance()
     expect(uneven.balanceMessage != nil)
+    let sections = "annotationInspector.expandedAdvancedSections"
+    UserDefaults.standard.set(["background"], forKey: sections)
+    defer { UserDefaults.standard.removeObject(forKey: sections) }
 
     for (scheme, name) in [(ColorScheme.light, "light"), (.dark, "dark")] {
         try snapshot(editor, scheme: scheme, width: 1280, to: snapshotURL("canvas-objects-\(name)"))

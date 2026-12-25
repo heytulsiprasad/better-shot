@@ -178,9 +178,13 @@ struct AnnotationEditorWindow: View {
         case .imageAddPicture: addPicture()
         case .imageResize: isResizing = model.previewImage != nil && !isBusy && !model.isSmartRedacting
         case .imageBalance:
-            // The inspector shows what it has to say.
-            isInspectorPresented = true
-            if !isBusy { model.autoBalance() }
+            guard !isBusy else { return true }
+            model.autoBalance()
+            // The inspector says it too, but it can be closed.
+            if let message = model.balanceMessage {
+                ToastWindow.shared.show(title: "Auto Balance", message: message,
+                    systemIcon: "rectangle.center.inset.filled", on: shareAnchor.window?.screen)
+            }
         case .imageSaveProject: saveProject()
         case .imagePrint: render(asPNG: true) { ScreenshotFileActions.printImage(at: $0) }
         case .imagePin: render(asPNG: true) { PinnedScreenshotController.shared.pin(url: $0, on: shareAnchor.window?.screen) }
