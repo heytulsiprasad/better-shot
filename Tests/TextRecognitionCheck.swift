@@ -1,7 +1,6 @@
 import AppKit
 import CoreImage
 import ImageIO
-import Vision
 import VisionKit
 
 @main
@@ -42,6 +41,7 @@ enum TextRecognitionCheck {
         return result
     }
 
+    @MainActor
     static func main() async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -58,13 +58,6 @@ enum TextRecognitionCheck {
         let paragraphImage = try fixture(paragraphLines)
         let germanImage = try fixture(["Grüße aus München"])
 
-        // A Mac that has just started loads macOS's own services first, which took 38 s on a slow one. They get their
-        // first picture straight from here, so that the first scan below shows only what BetterShot adds.
-        let coldStart = Date()
-        _ = try? await ImageAnalyzer().analyze(imageAt: latinImage, orientation: .up, configuration: .init(.text))
-        try VNImageRequestHandler(url: latinImage).perform([VNDetectBarcodesRequest()])
-        let systemStart = Date().timeIntervalSince(coldStart)
-
         var longestMainActorStall: TimeInterval = 0
         let heartbeat = Task { @MainActor in
             while !Task.isCancelled {
@@ -73,6 +66,12 @@ enum TextRecognitionCheck {
                 longestMainActorStall = max(longestMainActorStall, Date().timeIntervalSince(tick))
             }
         }
+
+        // A Mac that has just started loads macOS's own services first, which took 38 s on a slow one. That time does not
+        // count, but the main actor stays free during it.
+        let coldStart = Date()
+        _ = try? await ImageTextRecognizer.recognizeContent(at: latinImage)
+        let systemStart = Date().timeIntervalSince(coldStart)
 
         let start = Date()
         let latin = try await ImageTextRecognizer.recognizeContent(at: latinImage)
