@@ -17,6 +17,11 @@ nonisolated struct HistoryAgeRule {
     let days: Int
     /// Only what is inside this folder may go.
     let library: URL
+    /// The user's own folder for saved files. It may lie in the library, and then nothing in it goes.
+    var saveFolder: URL?
+
+    /// Where BetterShot keeps its own files. Any other folder in the library is somebody else's.
+    private static let ownFolders: Set<Substring> = ["", "/history", "/bases", "/recordings"]
 
     func limit(now: Date) -> Date {
         days > 0 ? now.addingTimeInterval(-Double(days) * 86_400) : .distantPast
@@ -29,18 +34,24 @@ nonisolated struct HistoryAgeRule {
         guard expired.contains(true) else { return captures.map { _ in nil } }
 
         let root = library.resolvingSymlinksInPath().path
-        var realFolders: [String: String] = [:]
+        var realFolders: [Substring: String] = [:]
         /// The place of a file inside the library, or nil when it is somewhere else. Links in the folders above it
         /// count for what they point to. A file that is a link counts for itself, since only the link would go.
         /// In lower case, because the file system reads `Shot.PNG` and `shot.png` as one file.
         func place(of file: URL) -> String? {
-            let file = file.standardizedFileURL
-            let folder = file.deletingLastPathComponent()
-            let real = realFolders[folder.path] ?? folder.resolvingSymlinksInPath().path
-            realFolders[folder.path] = real
-            guard real == root || real.hasPrefix(root + "/") else { return nil }
-            return (real.dropFirst(root.count) + "/" + file.lastPathComponent).lowercased()
+            let path = file.path
+            guard let slash = path.lastIndex(of: "/"), slash != path.startIndex else { return nil }
+            // A library has thousands of files in a handful of folders.
+            let real = realFolders[path[..<slash]]
+                ?? URL(fileURLWithPath: String(path[..<slash]), isDirectory: true).standardizedFileURL.resolvingSymlinksInPath().path
+            realFolders[path[..<slash]] = real
+            let name = path[slash...]
+            guard real == root || real.hasPrefix(root + "/"), !["/.", "/.."].contains(name) else { return nil }
+            return (real.dropFirst(root.count) + name).lowercased()
         }
+
+        // Saved files lie directly in the save folder. One that holds the whole library has none of them in here.
+        let saves = saveFolder.flatMap { place(of: $0.appendingPathComponent("saved", isDirectory: false)) }?.dropLast("saved".count)
 
         // Captures can share a file, such as the original behind two exports with the same name. What goes must not
         // be, contain, or lie inside anything that belongs to a capture that stays.
@@ -53,15 +64,19 @@ nonisolated struct HistoryAgeRule {
             }
         }
 
-        return zip(captures, expired).map { capture, isExpired in
+        // A file goes only once, and with the last capture that has it. Whoever stops on the way leaves the others whole.
+        var taken: Set<String> = []
+        return zip(captures, expired).reversed().map { capture, isExpired in
             guard isExpired else { return nil }
             let files = capture.files.filter { file in
-                guard let place = place(of: file), !aroundNeeded.contains(place),
-                      !Self.withFolders(place).contains(where: needed.contains) else { return false }
-                return FileManager.default.fileExists(atPath: file.path)
+                guard let place = place(of: file), let slash = place.lastIndex(of: "/"), Self.ownFolders.contains(place[..<slash]),
+                      saves.map(place.hasPrefix) != true, !aroundNeeded.contains(place),
+                      !Self.withFolders(place).contains(where: needed.contains),
+                      FileManager.default.fileExists(atPath: file.path) else { return false }
+                return taken.insert(place).inserted
             }
             return files.isEmpty && capture.hasCloudLink ? nil : files
-        }
+        }.reversed()
     }
 
     /// `/a/b/c` with the folders around it: `/a/b/c`, `/a/b`, `/a`.

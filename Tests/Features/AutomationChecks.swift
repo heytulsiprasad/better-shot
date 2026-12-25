@@ -357,27 +357,39 @@ private func checkAgeLimit(source: URL, folder: URL) async throws {
     let library = folder.appendingPathComponent("library")
     let bin = folder.appendingPathComponent("bin")
     let export = folder.appendingPathComponent("Saved.png")
-    try fm.createDirectory(at: bin, withIntermediateDirectories: true)
-    try fm.copyItem(at: source, to: export)
+    let base = CaptureOrchestrator.baseImageURL(for: export, in: library)
+    for directory in [bin, base.deletingLastPathComponent()] { try fm.createDirectory(at: directory, withIntermediateDirectories: true) }
+    for copy in [export, base] { try fm.copyItem(at: source, to: copy) }
+
+    let ageKey = AppPreferences.historyMaximumAgeDaysKey
+    defer { UserDefaults.standard.removeObject(forKey: ageKey) }
+    func unwanted() -> HistoryStore { preconditionFailure("With Never the limit must not touch the library") }
+    UserDefaults.standard.removeObject(forKey: ageKey)
+    await HistoryStore.applyAgeLimit(to: unwanted())
+    UserDefaults.standard.set(30, forKey: ageKey)
 
     var history = HistoryStore(storageDirectory: library)
-    let captures = (0..<4).map { _ in history.importCapture(from: source, deleteSource: false)! }
-    let (exported, shared, shown, plain) = (captures[0], captures[1], captures[2], captures[3])
+    let captures = (0..<6).map { _ in history.importCapture(from: source, deleteSource: false)! }
+    let (exported, shared, shown, pinned, touched, plain) = (captures[0], captures[1], captures[2], captures[3], captures[4], captures[5])
     history.setBeautifiedPath(export.path, for: exported.id)
     func addRecording(_ name: String, hasManifest: Bool = true) throws -> RecordingSession {
         let session = RecordingSession(directoryURL: library.appendingPathComponent("Recordings/\(name).bettershotrec", isDirectory: true))
         try fm.createDirectory(at: session.directoryURL, withIntermediateDirectories: true)
         try Data("movie".utf8).write(to: session.screenURL)
         if hasManifest { try session.writeCaptureManifest(CaptureManifest()) }
-        history.referenceCapture(at: session.screenURL, kind: .recording)
         return session
     }
     let finished = try addRecording("Finished")
     let edited = try addRecording("Edited")
     try edited.writeDraftDocument(RecordingEditDocument(style: RecordingStudioStyle(), zoomEnabled: true, zoomCues: []))
+    let damagedDraft = try addRecording("Damaged draft")
     let damagedEdit = try addRecording("Damaged edit")
-    try Data("{".utf8).write(to: damagedEdit.draftDocumentURL)
+    for document in [damagedDraft.draftDocumentURL, damagedEdit.editDocumentURL] { try Data("{".utf8).write(to: document) }
     let unread = try addRecording("Unread", hasManifest: false)
+    let recordings = [finished, edited, damagedDraft, damagedEdit, unread]
+    for recording in recordings { history.referenceCapture(at: recording.screenURL, kind: .recording) }
+    // The gallery shows this one too, although no list has it.
+    let unlisted = try addRecording("Unlisted")
 
     // Older builds kept the link with the capture. Nothing sets it now, so it goes into the file.
     let manifest = library.appendingPathComponent("history.json")
@@ -385,25 +397,39 @@ private func checkAgeLimit(source: URL, folder: URL) async throws {
     records[records.firstIndex { $0.id == shared.id }!].shareURL = "https://cdn.example.com/s/kept"
     try JSONEncoder().encode(records).write(to: manifest)
     history = HistoryStore(storageDirectory: library)
-    let all = history.records.map(\.id)
-    precondition(all.count == 8)
+    let all = Set(history.records.map(\.id))
+    precondition(all.count == captures.count + recordings.count)
     PreviewOverlay.shared.show(url: history.urlForRecord(shown), automaticallyDismiss: false)
-    defer { PreviewOverlay.shared.dismiss() }
+    PinnedScreenshotController.shared.pin(url: history.urlForRecord(pinned))
+    defer {
+        PreviewOverlay.shared.dismiss()
+        PinnedScreenshotController.shared.unpinAll()
+    }
+    precondition(PinnedScreenshotController.shared.pinnedURLs == [history.urlForRecord(pinned)])
 
     let later = Date().addingTimeInterval(40 * 86_400)
-    func expired(_ days: Int, now: Date) -> [HistoryStore.ExpiredCapture] {
-        history.expired(after: days, edits: [], projects: [], now: now)
+    func expired(_ days: Int, now: Date) async -> HistoryStore.Expired { await history.expired(after: days, edits: [], now: now) }
+    for (days, now) in [(0, later), (30, Date()), (90, later)] {
+        let none = await expired(days, now: now)
+        precondition(none.captures.isEmpty, "Never means never, and a capture stays until it has the age")
     }
-    precondition(expired(0, now: later).isEmpty && expired(30, now: Date()).isEmpty && expired(90, now: later).isEmpty,
-                 "Never means never, and a capture stays until it has the age")
-    let old = expired(30, now: later)
-    let oldNames = old.flatMap { $0.files.map(\.lastPathComponent) }
-    let gone = [exported, shared, plain].map(history.urlForRecord) + [finished.directoryURL]
-    precondition(old.count == 4 && oldNames.sorted() == gone.map(\.lastPathComponent).sorted(), "got \(oldNames)")
+    let old = await expired(30, now: later)
+    let originals = [exported, shared, touched, plain].map(history.urlForRecord)
+    let gone = originals + [base, finished.directoryURL, unlisted.directoryURL]
+    let removals = old.captures.flatMap(\.removals).map(\.lastPathComponent)
+    precondition(old.captures.count == 6 && removals.sorted() == gone.map(\.lastPathComponent).sorted(), "got \(removals)")
 
-    let failures = await history.remove(old) { _ in throw CocoaError(.fileWriteNoPermission) }
-    precondition(failures == 4 && history.records.map(\.id) == all, "A capture that cannot move keeps its entry")
+    // The original goes last, so a failure on the way leaves an entry that the next try still knows.
+    let failures = await history.remove(old) { file in
+        guard file.lastPathComponent == base.lastPathComponent else { throw CocoaError(.fileWriteNoPermission) }
+        try FileManager.default.moveItem(at: file, to: bin.appendingPathComponent(file.lastPathComponent))
+    }
+    precondition(failures == 6 && Set(history.records.map(\.id)) == all, "A capture that cannot move keeps its entry")
+    history = HistoryStore(storageDirectory: library)
+    precondition(Set(history.records.map(\.id)) == all && !fm.fileExists(atPath: base.path), "The entry is still there after a restart")
 
+    // The list can be some minutes old when its turn comes.
+    try fm.setAttributes([.modificationDate: later], ofItemAtPath: history.urlForRecord(touched).path)
     let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     let editor = EditorCloseGuard()
@@ -412,23 +438,36 @@ private func checkAgeLimit(source: URL, folder: URL) async throws {
     await history.remove(old) { _ in preconditionFailure("Nothing may move while an editor is open") }
     editor.detach()
     window.close()
+    UserDefaults.standard.set(90, forKey: ageKey)
+    await history.remove(old) { _ in preconditionFailure("Nothing may move for a limit that Settings no longer has") }
+    UserDefaults.standard.set(30, forKey: ageKey)
 
-    let left = await history.remove(old) { try FileManager.default.moveItem(at: $0, to: bin.appendingPathComponent($0.lastPathComponent)) }
-    let kept = [shown.id, shared.id] + history.records.filter { $0.kind == .recording }.map(\.id)
-    precondition(left == 0 && kept.count == 5 && Set(history.records.map(\.id)) == Set(kept), "got \(history.records.map(\.displayName))")
-    precondition(gone.allSatisfy { !fm.fileExists(atPath: $0.path) && fm.fileExists(atPath: bin.appendingPathComponent($0.lastPathComponent).path) },
+    let toBin: @Sendable (URL) throws -> Void = { try FileManager.default.moveItem(at: $0, to: bin.appendingPathComponent($0.lastPathComponent)) }
+    let stopped = await history.remove(old) { file in
+        try toBin(file)
+        UserDefaults.standard.set(0, forKey: ageKey)
+    }
+    precondition(stopped == 0 && history.records.count == all.count - 1, "Never stops a round that is on its way, got \(history.records.count)")
+    UserDefaults.standard.set(30, forKey: ageKey)
+
+    let left = await history.remove(old, trash: toBin)
+    let kept = Set([shown.id, pinned.id, shared.id, touched.id] + history.records.filter { $0.kind == .recording }.map(\.id))
+    precondition(left == 0 && kept.count == 8 && Set(history.records.map(\.id)) == kept, "got \(history.records.map(\.displayName))")
+    let moved = gone.filter { $0 != history.urlForRecord(touched) }
+    precondition(moved.allSatisfy { !fm.fileExists(atPath: $0.path) && fm.fileExists(atPath: bin.appendingPathComponent($0.lastPathComponent).path) },
                  "Files go to the Trash as they are, a recording as one package")
-    let staying = [export, source, history.urlForRecord(shown)] + [edited, damagedEdit, unread].map(\.screenURL)
+    let staying = [export, source] + [shown, pinned, touched].map(history.urlForRecord) + [edited, damagedDraft, damagedEdit, unread].map(\.screenURL)
     precondition(staying.allSatisfy { fm.fileExists(atPath: $0.path) },
-                 "Saved files, shown captures, unsaved edits, and footage without details stay")
-    precondition(Set(HistoryStore(storageDirectory: library).records.map(\.id)) == Set(kept), "The list on disk says the same")
-    precondition(expired(30, now: later).isEmpty, "There is nothing left to remove, and the entry with the link stays")
+                 "Saved files, captures in use, files that changed, unsaved or damaged edits, and footage without details stay")
+    precondition(Set(HistoryStore(storageDirectory: library).records.map(\.id)) == kept, "The list on disk says the same")
+    let rest = await expired(30, now: later)
+    precondition(rest.captures.isEmpty, "There is nothing left to remove, and the entry with the link stays")
 
     for count in [0, 1, 12] {
         let question = HistoryAgeSettingRow.question(count: count)
         precondition(question.contains(count == 0 ? "No capture" : "\(count) capture"), question)
     }
-    print("PASS age limit: own files only, exports, shown captures, unsaved edits, cloud links, failures, and open editors")
+    print("PASS age limit: own files only, exports, captures in use, unsaved and damaged edits, cloud links, failures, open editors, and a changed choice")
 }
 
 // MARK: - Share links

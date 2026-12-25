@@ -22,12 +22,15 @@ enum PinnedMedia {
 @MainActor
 final class PinnedScreenshotController {
     static let shared = PinnedScreenshotController()
-    private var panels: [NSPanel] = []
+    private var pins: [(panel: NSPanel, url: URL)] = []
     private init() {}
 
     var hasPinnedWindows: Bool {
-        !panels.isEmpty
+        !pins.isEmpty
     }
+
+    /// The files of the pinned captures, for whoever clears old files away.
+    var pinnedURLs: [URL] { pins.map(\.url) }
 
     /// Grows or shrinks a panel from its top-left corner, so scroll-zooming does not walk the window down the screen.
     nonisolated static func anchoredFrame(_ frame: CGRect, resizedTo newSize: CGSize) -> CGRect {
@@ -43,12 +46,12 @@ final class PinnedScreenshotController {
     func pin(url: URL, on preferredScreen: NSScreen? = nil) {
         let isVideo = UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true
         guard isVideo else {
-            if let image = NSImage(contentsOf: url) { pin(.image(image), on: preferredScreen) }
+            if let image = NSImage(contentsOf: url) { pin(.image(image), from: url, on: preferredScreen) }
             return
         }
         Task { @MainActor in
             guard let media = await Self.loadVideo(url) else { return }
-            pin(media, on: preferredScreen)
+            pin(media, from: url, on: preferredScreen)
         }
     }
 
@@ -68,7 +71,7 @@ final class PinnedScreenshotController {
         return .video(url: url, player: player, looper: looper, size: size)
     }
 
-    private func pin(_ media: PinnedMedia, on preferredScreen: NSScreen?) {
+    private func pin(_ media: PinnedMedia, from url: URL, on preferredScreen: NSScreen?) {
         // Compute initial panel size: scale to max 400pt on longest side.
         let maxSide: CGFloat = 400
         let imgSize = media.size
@@ -103,7 +106,7 @@ final class PinnedScreenshotController {
             onClose: { [weak self, weak panel] in
                 guard let self, let panel else { return }
                 panel.orderOut(nil)
-                self.panels.removeAll { $0 === panel }
+                self.pins.removeAll { $0.panel === panel }
             },
             onResize: { [weak panel] newSize in
                 guard let panel else { return }
@@ -114,19 +117,19 @@ final class PinnedScreenshotController {
 
         if let screen = preferredScreen ?? NSScreen.main {
             let sf = screen.visibleFrame
-            let x = sf.midX - panelSize.width / 2 + CGFloat(panels.count) * 20
-            let y = sf.midY - panelSize.height / 2 - CGFloat(panels.count) * 20
+            let x = sf.midX - panelSize.width / 2 + CGFloat(pins.count) * 20
+            let y = sf.midY - panelSize.height / 2 - CGFloat(pins.count) * 20
             panel.setFrameOrigin(NSPoint(x: x, y: y))
         }
 
-        panels.append(panel)
+        pins.append((panel, url))
         panel.orderFront(nil)
     }
 
     /// Closes all pinned panels.
     func unpinAll() {
-        panels.forEach { $0.orderOut(nil) }
-        panels.removeAll()
+        pins.forEach { $0.panel.orderOut(nil) }
+        pins.removeAll()
     }
 }
 

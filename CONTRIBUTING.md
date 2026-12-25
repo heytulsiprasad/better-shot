@@ -267,12 +267,16 @@ the history bar (`CaptureHistoryOverlay`): it leaves files that belong to anothe
 and refuses a recording that is open in the editor. `checkEarlierLibrarySurvives`,
 `checkScreenshotSavingDefaults`, and `checkGalleryDeletion` cover these rules.
 
-Remove captures older than, in Settings > General > Recent Captures, defaults to Never.
-`HistoryAgeRule` decides what goes, and `HistoryStore.remove(_:trash:)` moves only files
-inside the library to the Trash. Captures on screen, recordings with unsaved or unreadable
-edits, and entries with a cloud link stay, and nothing moves while an editor is open. A new
-place that shows a library file belongs in `HistoryStore.expired(after:edits:projects:now:)`.
-`Tests/HistoryRetentionCheck.swift` and `checkAgeLimit` cover the rule.
+Remove captures older than, in Settings > General > Recent Captures, defaults to Never, and then
+nothing touches the library. `HistoryAgeRule` decides what goes, and `HistoryStore.remove(_:trash:)`
+moves only BetterShot's own files in the library to the Trash, the original last, so that a failure
+leaves an entry to try again. Files in the save folder, captures on screen, recordings with unsaved or
+unreadable edits, and entries with a cloud link stay, and nothing moves while an editor is open.
+`CaptureParts` finds out once, from the names alone, which records and edits are one capture; the
+gallery and the age limit share it. A library can hold thousands of captures, so look at the disk only
+for those that are old enough, and off the main actor. A new place that shows a library file belongs in
+`HistoryStore.shownPaths`. `Tests/HistoryRetentionCheck.swift`, `checkAgeLimit`, and
+`checkEarlierLibrarySurvives` cover the rule.
 
 ### Share links
 
