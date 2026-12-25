@@ -33,8 +33,15 @@ alive() {
     note "THE APP CRASHED"; cp ~/Library/Logs/DiagnosticReports/BetterShot* "$OUT/" 2>/dev/null
   fi
 }
+# Another app in front, for keys and clicks that must not reach BetterShot, and for files to drag: see pad.swift.
+# pad <x> <y> <width> <height> [file]... ; what was typed there is in $WORK/pad.txt
+pad() {
+  [ -x "$WORK/Pad" ] || swiftc -O proof/pad.swift -o "$WORK/Pad" || return 1
+  "$WORK/Pad" "$WORK/pad.txt" "$@" >> "$OUT/pad.log" 2>&1 & PAD_PID=$!
+  note "pad after $(ui wait Pad 100 100) ms, $(ui front)"
+}
 shot() { screencapture -x "$OUT/$1.png"; }                       # the whole screen
 shotrect() { screencapture -x -R "$2,$3,$4,$5" "$OUT/$1.png"; }  # name x y width height
 film() { FILM="$1"; screencapture -v -V "$2" -x "$WORK/$FILM.mov" & FILM_PID=$!; sleep 2; }  # name seconds, starts in the background
 cut() { wait "$FILM_PID"; avconvert --source "$WORK/$FILM.mov" --output "$OUT/$FILM.mp4" --preset Preset1280x720 --replace >/dev/null || cp "$WORK/$FILM.mov" "$OUT/"; }
-trap quit EXIT
+trap 'quit; [ -n "${PAD_PID:-}" ] && kill "$PAD_PID" 2>/dev/null' EXIT
