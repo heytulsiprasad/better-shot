@@ -84,7 +84,7 @@ shot 04-counters; part 04-counters-part 730 610 710 164
 
 note "redactions"
 ui key 11; draw 212 314 530 350                                     # B
-draw 212 370 530 406; press Secure
+draw 212 370 530 406; press Scrambled
 shot 05-secure-blur
 ui key 35; draw 212 426 530 462                                     # P
 draw 212 482 530 518; switch "Random blocks"
