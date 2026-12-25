@@ -2,7 +2,7 @@ name: Delete question
 on:
   push:
     branches: ["proof/pr1-live"]
-    paths: ["proof/delete.sh", ".github/workflows/delete.yml"]
+    paths: ["proof/keys.sh"]
 permissions:
   contents: read
 jobs:
@@ -53,7 +53,7 @@ jobs:
             pkill -P $build || true; kill $build || true; sleep 5
           done
           exit 1
-      - run: bash proof/delete.sh ${{ matrix.label }} "$PWD/dd/Build/Products/Debug/BetterShot.app"
+      - run: bash proof/keys.sh ${{ matrix.label }} "$PWD/dd/Build/Products/Debug/BetterShot.app"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "delete-${{ matrix.label }}", path: evidence, retention-days: 5 }
