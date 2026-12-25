@@ -151,23 +151,39 @@ enum AnnoShapeDrawing {
     ) {
         var layer = target
         layer.replacesPixels = true
-        layer.sample = { rect in pixels(of: shape, under: rect, document: document, target: target) }
+        // What each redaction found. The ones above it find that redaction too: a weak one must not show
+        // again what a strong one hides.
+        var samples: [AnnoShapeID: CGImage] = [:]
 
         context.saveGState()
         context.beginTransparencyLayer(in: bounds.cgRect.applying(target.transform), auxiliaryInfo: nil)
         drawShape(shape, document: document, in: context, target: target)
-        for redaction in redactions {
-            drawRedaction(redaction, document: document, in: context, target: layer)
+        for (index, redaction) in redactions.enumerated() {
+            let below = redactions[..<index].filter { other in
+                guard let area = document.pageBounds(redaction.id) else { return false }
+                return document.pageBounds(other.id)?.collides(area) == true
+            }
+            var part = layer
+            part.sample = { rect in
+                samples[redaction.id] = pixels(
+                    of: shape, under: rect, covered: below.map { ($0, samples[$0.id]) },
+                    document: document, target: layer
+                )
+                return samples[redaction.id]
+            }
+            drawRedaction(redaction, document: document, in: context, target: part)
         }
         context.endTransparencyLayer()
         context.restoreGState()
     }
 
     /// One picture's pixels under a context rect, upright and at the page's own resolution, which is
-    /// what a redaction finds when it samples the screenshot.
+    /// what a redaction finds when it samples the screenshot. `covered` are the redactions that lie
+    /// between the two, with their own samples.
     private static func pixels(
         of shape: AnnoShape,
         under rect: CGRect,
+        covered: [(redaction: AnnoShape, sample: CGImage?)],
         document: AnnoDocument,
         target: Target
     ) -> CGImage? {
@@ -195,6 +211,11 @@ enum AnnoShapeDrawing {
                 y: height / rect.height * (target.isFlippedContext ? -1 : 1)
             ))
         drawShape(shape, document: document, in: bitmap, target: inner)
+        inner.isFlippedContext = false
+        for (redaction, sample) in covered {
+            inner.sample = { _ in sample }
+            drawRedaction(redaction, document: document, in: bitmap, target: inner)
+        }
         return bitmap.makeImage()
     }
 
