@@ -1,6 +1,7 @@
 // macOS's icon service never answers on GitHub's Macs. Every alert asks it for the application's icon, so an app with an
 // alert hangs there for ever. This answers in its place, with the app's own icon. Loaded with DYLD_INSERT_LIBRARIES, only in proofs.
 #import <AppKit/AppKit.h>
+#import <dlfcn.h>
 #import <objc/runtime.h>
 static NSImage *answer(void) {
     static NSImage *icon;
@@ -12,6 +13,13 @@ static NSImage *answer(void) {
         if (getenv("ICON_LOG")) NSLog(@"icon answered here, from %@", file);
     });
     return icon;
+}
+// The share menu waits on the main thread for the sharing service, which does not answer either. Without its session the menu
+// lists what it knows by itself.
+__attribute__((constructor)) static void answerSharingRequests(void) {
+    dlopen("/System/Library/PrivateFrameworks/Sharing.framework/Sharing", RTLD_LAZY);
+    Method session = class_getInstanceMethod(NSClassFromString(@"SFShareSheetSessionManager"), NSSelectorFromString(@"requestSessionForConfiguration:"));
+    if (session) method_setImplementation(session, imp_implementationWithBlock(^id(id manager, id configuration) { return nil; }));
 }
 __attribute__((constructor)) static void answerIconRequests(void) {
     IMP reply = imp_implementationWithBlock(^NSImage *(id workspace, id request) { return answer(); });

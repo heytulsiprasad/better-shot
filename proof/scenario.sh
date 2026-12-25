@@ -1,12 +1,13 @@
 #!/bin/bash
 # What a person does with preview cards and pins, in the real app: the table in Settings, the details on hover, the card keys
-# while another app is in front, Quick Look, Trash, swipes, the right-click menu, a pin with its opacity, lock, and way back,
-# and what comes after a recording. Every step waits for what it should cause; `check` says so when that does not come.
+# while another app is in front, Quick Look, Trash, swipes, the right-click menu, a card that is dragged out, a pin with its
+# opacity, lock, and way back, and what comes after a recording. Every step waits for what it should cause.
 source proof/lib.sh
+unset -f cut                                                        # the kit's film helper has the name of a command
 defaults write com.apple.dock autohide -bool true; killall Dock     # room for the cards
 ui wallpaper "$PWD/Resources/Onboarding/coast.png"
 read -r W H _ <<< "$(ui size)"; note "screen: $(ui size)"
-WRONG=0; FILMS=""
+WRONG=0; FILMS=""; GOT=""
 
 photo() { screencapture -x -C "$OUT/$1.png"; }                                # the whole screen, with the pointer
 part() { screencapture -x -C -R "$2,$3,$4,$5" "$OUT/$1.png"; }                # name x y width height
@@ -14,9 +15,9 @@ corner() { part "$1" $((W - 480)) $((H - 400)) 480 400; }                     # 
 now() { perl -MTime::HiRes=time -e 'printf "%d", time * 1000'; }
 state() { echo "$(cards) cards, $(files) files, clipboard: $(ui clip | head -1 | cut -c1-40), $(ui front)"; }
 check() {                                                                     # what, then a test that gets a few seconds to come true
-  local what="$1" try; shift
-  for try in $(seq 1 20); do "$@" && { note "ok     $what"; return 0; }; sleep 0.1; done
-  WRONG=$((WRONG + 1)); note "WRONG  $what. Now: $(state)"; photo "wrong-$WRONG"; return 1
+  local what="$1" end=$((SECONDS + 4)); shift; GOT=""
+  while "$@" && { note "ok     $what"; return 0; }; [ $SECONDS -lt $end ]; do sleep 0.1; done
+  WRONG=$((WRONG + 1)); note "WRONG  $what. $GOT Now: $(state)"; photo "wrong-$WRONG"; return 1
 }
 roll() { film "$1" "$2"; FILMS="$FILMS $1"; }                                 # a film that is converted at the end
 hotkey() { pref "bs_hotkey_$1" -data "$(printf '{"keyCode":%d,"modifiers":%d,"enabled":true}' "$2" "$3" | xxd -p | tr -d '\n')"; }
@@ -24,16 +25,20 @@ hotkey() { pref "bs_hotkey_$1" -data "$(printf '{"keyCode":%d,"modifiers":%d,"en
 deck() { ui windows BetterShot | grep '| Capture overlay' | head -1; }
 place() { deck | awk -v n="${1:-1}" '{ print $3 + $5 - 110, $4 + $6 - 85 - (n - 1) * 140 }'; }   # the middle of the n-th newest card
 cards() { deck | awk '{ n = $6 < 300 ? 1 : int(($6 - 200) / 140 + 1.5) } END { print n + 0 }'; }
+buttons() { ui ax tree BetterShot 14 | grep -c 'AXButton.*"Copy"'; }          # cards that show their buttons
 files() { ls "$SAVES" | wc -l | tr -d ' '; }
 newest() { ls -t "$SAVES"/* | head -1; }
 size() { sips -g pixelWidth -g pixelHeight "$(newest)" | awk '/pixel/ { print $2 }' | xargs; }
 large() { ui windows BetterShot | awk '$5 >= 900 && $6 >= 500 { n++ } END { exit !n }'; }        # Quick Look
 pin() { ui windows BetterShot | grep -v 'Capture overlay\|sharing status' | awk '$2 == 3 && $5 >= 80 && $6 >= 60 { print $3, $4, $5, $6; exit }'; }
+typed() { wc -c < "$WORK/pad.txt" | tr -d ' '; }                              # how much the app in front has got
+dropped() { grep -o 'BetterShot_[^/]*\.png' "$WORK/pad.txt" | wc -l | tr -d ' '; }               # files that landed on its text
+infront() { ui front | cut -d' ' -f1; }
 
 have() { [ "$(cards)" = "$1" ]; }                                             # so many cards
-is() { [ "$(eval "$1")" = "$2" ]; }                                           # a command and its answer
+is() { local answer; answer="$(eval "$1")"; GOT="It is \"$answer\", not \"$2\"."; [ "$answer" = "$2" ]; }                # a command and its answer
 not() { ! "$@"; }
-front() { [ "$(ui front)" = "front=$1 keys=$2" ]; }                           # the app in front, and the one that gets the keys
+typing() { local size; size=$(typed); ui type "x"; check "$1" is typed $((size + 1)); }          # what, then a letter that must reach the app in front
 
 capture() {
   local before try start; before=$(cards); start=$(now); ui key 20 cmd,shift
@@ -49,7 +54,7 @@ menu() {
     read -r MX MY MW MH <<< "$(ui windows BetterShot | awk '$2 >= 100 && $5 > 100 && $6 > 150 { print $3, $4, $5, $6; exit }')"
     [ -n "$MX" ] && { sleep 0.4; return; }; sleep 0.1
   done
-  note "NO MENU"
+  note "NO MENU"; return 1
 }
 item() { echo $((MX + 50)) $((MY + 17 + 24 * $1 + 11 * $2)); }
 tray() { ui click $(ui ax tree BetterShot 4 | grep 'AXMenuBarItem.*"BetterShot"' | tail -1 | sed 's/.*\] //; s/[,x]/ /g' | awk '{ print int($1 + $3 / 2), int($2 + $4 / 2) }'); sleep 0.8; }
@@ -62,11 +67,14 @@ settings() {
   for page in "Overlay|Close the Card After|settings-cards" "General|After Capture|settings-after-capture"; do
     IFS='|' read -r tab group name <<< "$page"
     ui click $(ui ax center BetterShot "$tab"); sleep 0.6; ui move $((x + w * 2 / 3)) $((y + h * 2 / 3))
-    for try in $(seq 1 14); do
-      at=$(ui ax center BetterShot "$group" | awk '{ print $2 }'); [ "${at:-0}" -lt $((y + 130)) ] && break
-      ui scroll 0 -45 "" 3; sleep 0.12
+    for try in $(seq 1 24); do
+      at=$(ui ax center BetterShot "$group" | awk '$2 ~ /^-?[0-9]+$/ { print $2 }'); at=${at:-9999}
+      [ "$at" -lt $((y + 110)) ] && break
+      ui scroll 0 -45 "" $((at > y + 330 ? 3 : 1)); sleep 0.1
     done
     sleep 0.4; part "$name" "$x" "$y" "$w" "$h"
+    [ "$tab" = Overlay ] && { ui click $((x + w - 83)) $(ui ax center BetterShot "Drag" | awk '{ print $2 }')
+      check "the switch for Drag is saved" is 'defaults read com.bettershot.app bs_closeCardAfterDrag' 1; }
   done
   ui ax press BetterShot "Copy to clipboard, Recording"; ui ax press BetterShot "Save to folder, Recording"; sleep 0.4
   check "two switches of the Recording column are saved" is 'defaults read com.bettershot.app afterCapture.recording.copy; defaults read com.bettershot.app afterCapture.recording.save' $'1\n1'
@@ -78,37 +86,36 @@ settings() {
 keys() {
   capture; capture; check "two captures make two cards" have 2
   ui move $(place 1); sleep 0.8; corner hover-details
-  roll keys 14
+  check "only the card under the pointer shows its buttons" is buttons 1
+  roll keys 16
   nudge 2; ui key 8 cmd; check "⌘C copies the older card under the pointer, and it closes" is 'echo "$(ui clip) $(cards)"' "image 1"
   nudge 1; ui type "Still typing here."; ui key 0 cmd; ui key 8 cmd; sleep 0.5
   check "typing, ⌘A, and ⌘C stay with the app in front" is 'echo "$(ui clip) $(cards) $(cat "$WORK/pad.txt")"' "Still typing here. 1 Still typing here."
   ui key 124; nudge 1; ui key 13 cmd
   check "⌘W closes the card, and not the window of the app in front" is 'echo "$(cards) $(ui windows Pad | grep -c "| Pad")"' "0 1"
-  check "that app is still in front and has the keyboard" front Pad Pad
+  typing "that app still has the keyboard"
   wait "$FILM_PID"
 }
 
 quick_look() {
-  local start; capture; nudge; ui key 49; note "Quick Look after $(ui wait BetterShot 900 500) ms"; sleep 0.8; photo quick-look
-  start=$(now); ui answers BetterShot; note "the app answers after $(($(now) - start)) ms, $(ui front)"
-  ui key 49; check "a second Space closes Quick Look" not large || {
-    sample "$APP_PID" 1 -file "$OUT/space.txt" > /dev/null 2>&1
-    ui key 49; sleep 1; note "after one more Space: $(large && echo open || echo closed)"; ui key 53; sleep 1; note "after Escape: $(large && echo open || echo closed)"
-  }
+  capture; nudge; ui key 49; note "Quick Look after $(ui wait BetterShot 900 500) ms"; sleep 0.8; photo quick-look
+  ui key 49; check "a second Space closes Quick Look" not large; typing "the app in front has the keyboard again after Quick Look"
 }
 
 option_and_trash() {
-  local before
+  local before; nudge
   ui click $(ui ax center BetterShot "Copy") opt; sleep 1; check "⌥ and Copy keep the card" is 'echo "$(ui clip) $(cards)"' "image 1"
   before=$(files); nudge; ui key 51 cmd; sleep 1.2; photo trash-question; ui key 53; sleep 1
   check "Escape keeps the capture" is 'echo "$(files) $(cards)"' "$before 1"
   nudge; ui key 51 cmd; sleep 1; ui ax press BetterShot "Move to Trash"
   check "⌘⌫ moves the capture to the Trash" is 'echo "$(files) $(cards)"' "$((before - 1)) 0"
-  check "the app in front has the keyboard again after the question" front Pad Pad
+  typing "the app in front has the keyboard again after the question"
 }
 
 swipes() {
-  capture; capture; roll swipes 13
+  capture; capture                                                            # both come up under the resting pointer
+  corner hover-new-card; check "a new card takes the pointer from the one that it pushes up" is buttons 1
+  roll swipes 13
   ui move $(place 2); sleep 0.3; ui swipe 52 0 12 1100 & sleep 0.75; corner swipe-follows; wait $!; sleep 0.8
   check "a short swipe springs back" have 2
   ui swipe 130 0 12; check "a swipe to the edge closes that card alone" have 1
@@ -122,57 +129,62 @@ menus() {
   before=$(size); ui move $(place 1); sleep 0.8; menu $(place 1); note "menu: $MX $MY $MW $MH"; photo card-menu
   ui move $(item 3 0); sleep 1; photo card-menu-open-with
   ui move $(item 10 2); sleep 1; photo card-menu-rotate
-  read -r x y <<< "$(ui windows BetterShot | awk -v main="$MX" '$2 >= 100 && $5 > 60 && $3 != main { print $3 + 60, $4 + 17; exit }')"; note "Rotate Left is at $x $y"
+  read -r x y <<< "$(ui windows BetterShot | awk -v main="$MX" '$2 >= 100 && $5 > 60 && $3 != main { print $3 + 60, $4 + 17; exit }')"
   ui click "$x" "$y"; check "Rotate Left turns the saved file" is size "$(echo "$before" | awk '{ print $2, $1 }')"
   sleep 0.8; corner card-turned
+  read -r x y <<< "$(place 1)"; ui drag "$x" $((y - 34)) 640 740 "" 700       # between the buttons, onto the text of the app in front
+  check "a card that is dragged out gives its file, and closes" is 'echo "$(dropped) $(cards)"' "1 0"
 }
 
 # --- Pins
 pins() {
-  local x y w h x2 y2
+  local x y w h x2 y2 size cards; cards=$(cards)
   capture; printf 'A line of text that lies behind the pinned capture, so that a click can go through to it.' | pbcopy
   ui key 0 cmd; ui key 9 cmd                                                  # over the text from before
-  roll pin 40
-  nudge; ui key 35 cmd; check "⌘P pins the capture and closes its card" is 'echo "$(cards) $(pin | wc -w | tr -d " ")"' "1 4"
+  roll pin 38
+  nudge; ui key 35 cmd; check "⌘P pins the capture and closes its card" is 'echo "$(cards) $(pin | wc -w | tr -d " ")"' "$cards 4"
   read -r x y w h <<< "$(pin)"; note "pin: $x $y $w $h"; ui move 900 560; sleep 0.6; part pin-hover $((x - 40)) $((y - 60)) $((w + 220)) $((h + 160))
   ui scroll 0 15 "" 6; sleep 0.3; read -r x y w h <<< "$(pin)"; note "after scrolling: $x $y $w $h"
-  ui click 900 560; check "a click gives the pin the keyboard, and the app in front stays there" front Pad BetterShot
+  size=$(typed); ui click 900 560; sleep 0.4; ui type "x"; sleep 0.4
+  check "a click gives the pin the keyboard, and the app in front stays there" is 'echo "$(typed) $(infront)"' "$size front=Pad"
   ui key 124; ui key 125 shift; check "arrow keys move the pin by 1 point, and by 10 with ⇧" is 'pin | cut -d" " -f1,2' "$((x + 1)) $((y + 10))"
   part pin-with-keyboard $((x - 40)) $((y - 60)) $((w + 80)) $((h + 120))
-  ui key 53; check "Escape gives the keyboard back" front Pad Pad
+  ui key 53; typing "Escape gives the keyboard back to the app in front"
   ui scroll 0 -25 opt 10; sleep 0.4; part pin-opacity $((x - 40)) $((y - 60)) $((w + 80)) $((h + 120))
   menu 900 560; photo pin-menu; ui click $(item 6 1); sleep 0.8; photo pin-locked
-  ui click 900 "$PY"; ui type "|"; check "a click and typing go through the locked pin" grep -q '|.' "$WORK/pad.txt"; photo pin-click-through
+  ui click 900 "$PY"; ui type "|"; check "a click and typing go through the locked pin" is 'grep -c "|." "$WORK/pad.txt"' 1; photo pin-click-through
   tray; photo tray-unlock-pins; ui ax press BetterShot "Unlock Pins"; sleep 0.6; ui move 900 570; sleep 0.6
-  ui click 900 570; check "Unlock Pins makes the pin take clicks again" front Pad BetterShot; ui key 53
+  size=$(typed); ui click 900 570; sleep 0.4; ui type "x"; sleep 0.4
+  check "Unlock Pins makes the pin take clicks again" is 'echo "$(typed) $(infront)"' "$size front=Pad"; ui key 53
   ui key 4 ctrl,opt; check "the shortcut hides the pin" is pin ""; ui key 4 ctrl,opt; check "and shows it" is 'pin | wc -w | tr -d " "' 4
-  read -r x2 y2 _ <<< "$(pin)"; ui move 900 560; sleep 0.4; ui drag $((x2 + 13)) $((y2 + 13)) 260 620 "" 700
-  check "the handle drags the pin out as a file" is 'ls "$HOME/Desktop" | grep -c BetterShot' 1; photo pin-dropped
+  size=$(dropped); read -r x2 y2 _ <<< "$(pin)"; ui move 900 560; sleep 0.4; ui drag $((x2 + 13)) $((y2 + 13)) 640 740 "" 700
+  check "the handle drags the pin out as a file" is dropped $((size + 1)); photo pin-dropped
   ui middle 900 560; check "a middle click closes the pin" is pin ""
   wait "$FILM_PID"
 }
 
 # --- A recording, with Copy and Save on in its column of the table
 recording() {
-  local files cards try; files=$(files); cards=$(cards)
+  local files cards try start; files=$(files); cards=$(cards)
   ui key 23 cmd,shift; ui wait BetterShot 500 100 > /dev/null; sleep 0.8; photo recording-options
-  ui ax press BetterShot "Display - record the whole screen"; sleep 4; photo recording-runs; ui key 15 ctrl,opt; note "stopped"
-  for try in $(seq 1 100); do [ "$(files)" -gt "$files" ] && break; sleep 0.3; done
+  ui ax press BetterShot "Display - record the whole screen"; sleep 4; photo recording-runs; start=$(now); ui key 15 ctrl,opt
+  for try in $(seq 1 200); do [ "$(files)" -gt "$files" ] && break; sleep 0.2; done; note "saved $(($(now) - start)) ms after Stop"
   check "a recording is saved and copied, and it gets a card" is 'echo "$(files) $(cards) $(ui clip | cut -c1-4)"' "$((files + 1)) $((cards + 1)) file"
   note "the recording: $(newest | sed 's/.*\.//'), clipboard: $(ui clip | head -1)"
   ui move $(place 1); sleep 1.2; corner recording-details; menu $(place 1); photo recording-menu; ui key 53; sleep 0.4
 }
 
-# Dialogs of macOS that may ask for services which GitHub's Macs do not have, so they come last.
+# Dialogs of macOS. They may ask for services which GitHub's Macs do not have, so they come last.
 dialogs() {
-  capture; nudge; menu $(place 1); ui click $(item 8 1); sleep 2.5; photo share; ui key 53; sleep 0.8
-  menu $(place 1); ui click $(item 9 1); sleep 4; photo print; ui key 53; sleep 1
+  capture; nudge; menu $(place 1) && ui click $(item 2 0); note "Save As after $(ui wait BetterShot 500 200) ms"; sleep 1; photo save-as; ui key 53; sleep 1
+  typing "the app in front has the keyboard again after Save As"
+  menu $(place 1) && ui click $(item 9 1); sleep 4; photo print; ui key 53; sleep 1; typing "and after Print"
+  menu $(place 1) && ui click $(item 8 1); sleep 2.5; photo share; ui key 53; sleep 1; typing "and after Share without a choice"
 }
 
 fresh
 hotkey 14 1 6144; hotkey 53 32 6144; hotkey 54 4 6144; hotkey 41 15 6144   # ⌃⌥S Settings, ⌃⌥U Unlock Pins, ⌃⌥H Hide / Show All Pins, ⌃⌥R Stop
 pref bs_overlayDismissDelay -float 16                      # Never, because pictures take longer than a card stays
-rm -f "$HOME"/Desktop/BetterShot*
 launch 4; BEGIN=$SECONDS
 settings
 pad 600 380 720 400; PY=$((380 + 32 + 14))                 # the first line of its text lies behind the pin
@@ -185,10 +197,12 @@ pins
 recording
 note "$((SECONDS - BEGIN)) seconds until here"
 dialogs
-ui windows BetterShot > "$OUT/windows.txt"; ui ax tree BetterShot 8 > "$OUT/tree.txt"
+ui windows BetterShot > "$OUT/windows.txt"
 alive
 note "$WRONG steps went wrong, $((SECONDS - BEGIN)) seconds"
+JOBS=""
 for name in $FILMS; do
   { avconvert --source "$WORK/$name.mov" --output "$OUT/$name.mp4" --preset Preset1280x720 --replace > /dev/null || cp "$WORK/$name.mov" "$OUT/"; } &
+  JOBS="$JOBS $!"
 done
-wait $(jobs -p | grep -v "^$APP_PID$\|^$PAD_PID$")
+wait $JOBS
