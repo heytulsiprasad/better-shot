@@ -27,6 +27,11 @@ struct AnnotationPictureDrop: DropDelegate {
             && AnnotationEditorModel.hasPicture(on: NSPasteboard(name: .drag))
     }
 
+    /// A quick drag can come in and rest there. It is not reported as a movement.
+    func dropEntered(info: DropInfo) {
+        _ = dropUpdated(info: info)
+    }
+
     func dropUpdated(info: DropInfo) -> DropProposal? {
         target = NSPasteboard(name: .drag).changeCount == Self.droppedDrag ? nil : place(for: info)
         return DropProposal(operation: .copy)

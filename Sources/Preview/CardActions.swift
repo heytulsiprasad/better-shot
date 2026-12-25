@@ -115,7 +115,8 @@ private final class SharePicker: NSObject, NSSharingServicePickerDelegate, NSSha
     }
 
     func sharingServicePicker(_ sharingServicePicker: NSSharingServicePicker, didChoose service: NSSharingService?) {
-        if service == nil { finish() }
+        // Not every service says when it is done, so an editor gets the keyboard back before.
+        if service == nil { finish() } else { keyWindow?.makeKey() }
     }
 
     func sharingServicePicker(_ sharingServicePicker: NSSharingServicePicker,
