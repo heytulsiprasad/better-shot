@@ -10,6 +10,7 @@ case "copy":
     let file = URL(fileURLWithPath: args[2]), board = NSPasteboard.general
     board.clearContents()
     print(board.writeObjects([file as NSURL]) ? "copied" : "NOT COPIED")
+    RunLoop.current.run(until: Date() + 0.6)   // what a program copied can be lost when it ends at once
 case "icon":
     let start = Date()
     for file in args.dropFirst(2) { _ = NSWorkspace.shared.icon(forFile: file).tiffRepresentation }
