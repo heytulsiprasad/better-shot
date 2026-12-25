@@ -164,7 +164,8 @@ open 'bettershot://capture/region?x=100&y=200&width=800&height=600&delay=2&actio
 | `color-picker` | Color picker | |
 | `record` | Open the recording bar, or record an area or a display at once | area, `display` |
 | `record/stop` *, `record/pause` * | Stop, or pause and continue | |
-| `open` *, `pin` * | Open an image or a movie, or pin it | `filepath` |
+| `open` * | Open an image, a movie, or a project | `filepath` |
+| `pin` * | Pin an image or a movie | `filepath` |
 | `annotate` * | Edit an image | `filepath` |
 | `annotate/clipboard` * | Edit the image or movie on the clipboard, or else the last capture | |
 | `history` *, `restore` * | Show the history bar, or the last capture again | |

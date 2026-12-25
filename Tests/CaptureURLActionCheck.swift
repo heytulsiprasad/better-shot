@@ -156,6 +156,7 @@ struct CaptureURLActionCheck {
         for name in ["my shot.png", "clip.mov", "run.sh", "secret.png"] {
             try picture.write(to: folder.appendingPathComponent(name))
         }
+        try FileManager.default.createDirectory(atPath: folder.appendingPathComponent("Plan.bettershotproj").path, withIntermediateDirectories: true)
         for (name, target) in ["link.png": "my shot.png", "script.png": "run.sh", "passwords.png": "/etc/passwd", "device.png": "/dev/null", "broken.png": "gone.png"] {
             try FileManager.default.createSymbolicLink(atPath: folder.appendingPathComponent(name).path, withDestinationPath: target)
         }
@@ -163,7 +164,7 @@ struct CaptureURLActionCheck {
             "bettershot://\(command)?filepath=" + path.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
         }
         func path(_ name: String) -> String { folder.appendingPathComponent(name).path }
-        for (command, name, target) in [("open", "my shot.png", "my shot.png"), ("open", "clip.mov", "clip.mov"), ("pin", "link.png", "my shot.png"), ("pin", "clip.mov", "clip.mov"),
+        for (command, name, target) in [("open", "my shot.png", "my shot.png"), ("open", "clip.mov", "clip.mov"), ("open", "Plan.bettershotproj", "Plan.bettershotproj"), ("pin", "link.png", "my shot.png"), ("pin", "clip.mov", "clip.mov"),
                                         ("annotate", "folder.png/../my shot.png", "my shot.png"), ("ocr", "my shot.png", "my shot.png")] {
             precondition(Self.command(link(command, path(name))).file?.lastPathComponent == target, "\(command) must take \(name)")
         }
@@ -172,8 +173,9 @@ struct CaptureURLActionCheck {
             ("open", "file://" + path("my shot.png"), "absolute path"), ("open", path("my shot.png") + "\0.txt", "absolute path"),
             ("open", path("missing.png"), "There is no file"), ("open", path("broken.png"), "There is no file"),
             ("open", path("folder.png"), "“folder.png” is not a file"), ("open", "/", "is not a file"), ("open", "/dev/null", "is not a file"),
-            ("open", path("device.png"), "is not a file"), ("open", path("run.sh"), "“run.sh” is not an image or a movie"),
-            ("open", path("script.png"), "“run.sh” is not an image or a movie"), ("open", path("passwords.png"), "“passwd” is not an image or a movie"),
+            ("open", path("device.png"), "is not a file"), ("open", path("run.sh"), "“run.sh” is not an image, a movie, or a project."),
+            ("open", path("script.png"), "“run.sh” is not an image"), ("open", path("passwords.png"), "“passwd” is not an image"),
+            ("pin", path("run.sh"), "“run.sh” is not an image or a movie."), ("pin", path("Plan.bettershotproj"), "is not a file"), ("annotate", path("Plan.bettershotproj"), "is not a file"),
             ("annotate", path("clip.mov"), "“clip.mov” is not an image."), ("ocr", path("clip.mov"), "is not an image."),
         ] {
             expectRefusal(link(command, path), problem)

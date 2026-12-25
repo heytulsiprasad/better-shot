@@ -65,7 +65,11 @@ enum LinkCommands {
     private static func files(for command: CaptureURLCommand) async -> [URL] {
         if let file = command.file { return [file] }
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = command.name == .annotate ? [.image] : [.image, .movie]
+        panel.allowedContentTypes = switch command.name {
+        case .annotate: [.image]
+        case .pin: [.image, .movie]
+        default: [.image, .movie, AnnotationProjectFile.contentType]
+        }
         panel.allowsMultipleSelection = true
         panel.message = command.name == .pin ? "Choose what to pin on your screen." : "Choose what to open in BetterShot."
         NSApp.activate(ignoringOtherApps: true)

@@ -121,7 +121,7 @@ nonisolated struct CaptureURLCommand {
         }
         if let path = values["filepath"] {
             guard area == nil else { throw Problem("Use “filepath” or an area, not both.") }
-            file = try Self.mediaFile(atPath: path, allowsMovies: name == .open || name == .pin)
+            file = try Self.file(atPath: path, for: name)
         }
         settingsPage = values["tab"]
         if let settingsPage, !settingsPages.contains(settingsPage) {
@@ -157,16 +157,23 @@ nonisolated struct CaptureURLCommand {
         }
     }
 
-    /// The real file behind an absolute path: readable, not a folder or device, and of a type that BetterShot shows.
-    private static func mediaFile(atPath path: String, allowsMovies: Bool) throws -> URL {
+    /// The real file behind an absolute path: readable, not a folder or device, and of a type that the command shows.
+    private static func file(atPath path: String, for command: Name) throws -> URL {
         guard path.hasPrefix("/"), !path.contains("\0") else { throw Problem("“filepath” must be an absolute path.") }
         guard let resolved = realpath(path, nil) else { throw Problem("There is no file at “\(excerpt(path, keepsEnd: true))”.") }
         defer { free(resolved) }
         let url = URL(fileURLWithPath: String(cString: resolved))
         let name = excerpt(url.lastPathComponent, keepsEnd: true)
+        // A project is a folder that looks like a file. What is in it is checked when it opens.
+        if command == .open, url.pathExtension.lowercased() == AnnotationProjectPackage.pathExtension { return url }
         guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { throw Problem("“\(name)” is not a file.") }
-        guard let kind = mediaKind(of: url), allowsMovies || kind == .image else {
-            throw Problem("“\(name)” is not an image\(allowsMovies ? " or a movie" : "").")
+        guard let kind = mediaKind(of: url), kind == .image || command == .open || command == .pin else {
+            let kinds = switch command {
+            case .open: "an image, a movie, or a project"
+            case .pin: "an image or a movie"
+            default: "an image"
+            }
+            throw Problem("“\(name)” is not \(kinds).")
         }
         guard FileManager.default.isReadableFile(atPath: url.path) else { throw Problem("BetterShot may not read “\(name)”.") }
         return url
