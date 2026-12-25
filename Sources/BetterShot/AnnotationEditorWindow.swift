@@ -263,6 +263,12 @@ struct AnnotationEditorWindow: View {
             moreMenu
 
             Divider().frame(height: 24)
+            // The inspector has them too, while it is open.
+            if !isInspectorPresented, model.hasInspectorStyleControls, !model.isCropping {
+                EditorPopover(title: "Tool Options", systemImage: "paintpalette") {
+                    AnnotationToolInspector(model: model, onEditorAction: clearInspectorFocus)
+                }
+            }
             if model.selectionCount > 0 && !model.isCropping {
                 deleteButton
             }

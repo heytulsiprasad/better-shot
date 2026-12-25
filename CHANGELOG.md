@@ -11,7 +11,7 @@ The features of CleanShot X that BetterShot did not have. This version belongs t
 
 ### Added
 
-- **Select an area to the pixel.** Hold `⌘` for a magnifier with the pixel grid, the color, and the position. Arrow keys move the area by 1 point, or by 10 with `⇧`, and change its size with `⌘`. During a drag, Space moves the area, `⇧` keeps to one axis, and `⌥` grows it from where you began. The bar beside the area takes an exact width and height in pixels and remembers a ratio. **Settings > Capture > Region** has the magnifier and Snap to windows.
+- **Select an area to the pixel.** Hold `⌘` for a magnifier with the pixel grid, the color, and the position. Arrow keys move the area by 1 point, or by 10 with `⇧`, and change its size with `⌘`. During a drag, Space moves the area, `⇧` keeps to one axis, and `⌥` grows it from where you began. The bar beside the area takes an exact width and height in pixels and remembers a ratio. **Settings > Capture > Region** has the magnifier, crosshair lines that are easier to see, and Snap to windows.
 - **Scrolling capture goes sideways too.** The first clear movement, down or to the right, sets the direction. Auto Scroll and the live preview follow it.
 - **Choose what a screenshot contains.** **Settings > Capture** can include the pointer, leave out the menu bar, and hide desktop icons and widgets during the shot. A window can keep its shadow and get your wallpaper, or no background at all; hold `⇧` while you click to leave the background out once.
 - **HEIC, AVIF, and WebP**, next to PNG and JPEG. **Settings > General > File Format** can also deliver Retina screenshots at 1x size, convert colors to sRGB, and add a 1-pixel border.
@@ -26,13 +26,24 @@ The features of CleanShot X that BetterShot did not have. This version belongs t
 - **More control over a recording.** Hide notifications and desktop icons, darken the screen around an area, and see the time and the commands in the menu bar. The display stays awake, and a silent microphone warns you. In the editor: click effects, shortcut captions in several looks, volume, mute, and mono for the sound, and exports in 1440p and 4K.
 - **Open any movie** in the video editor, with Open Video… in the menu or Open With in Finder. BetterShot works on a copy.
 - **Recognize text in files.** Choose images or PDF documents, set the languages, and join wrapped lines into paragraphs in **Settings > Capture > Text Recognition**. A link in the text is offered, never opened by itself.
-- **Control BetterShot from other apps.** `bettershot://` links take areas, delays, and actions after you allow it in **Settings > General > Automation**. Finder has Open With > BetterShot, and Services have Recognize Text, Annotate, and Pin with BetterShot.
+- **Control BetterShot from other apps.** `bettershot://` links take areas, delays, files, and actions after you allow it in **Settings > General > Automation**. They also open a page of Settings, show or hide the desktop icons, and start a scrolling capture that scrolls by itself. Finder has Open With > BetterShot, and Services have Recognize Text, Annotate, and Pin with BetterShot.
+- **Capture Region & Upload** is a new action in **Settings > Shortcuts**. It has no key until you give it one.
 - **Limit the library by age** in **Settings > General > Recent Captures**. Old captures move to the Trash. The default is Never.
 - **Share links that end, or that ask for a password.** Click Share in an editor. BetterShot encrypts a password page on your Mac before the upload.
 
 ### Changed
 
 - Deleting a capture and turning one from a preview card work on one capture at a time and never touch a file that another capture uses.
+- The options of a drawing tool are in the side panel of the image editor, where there is room for all of them. While the panel is hidden, Tool Options in the toolbar has them.
+- **Settings > About** can turn off the check for a new version when BetterShot opens.
+
+### Fixed
+
+- Save, Copy, and Share on a preview card keep the crop and the replaced soundtrack of an edited recording. The file could show and say what you had cut away.
+- An arrow that is attached to an object ends in the same place in the saved picture as in the editor.
+- A `bettershot://` link or a file from Finder no longer opens an empty image editor beside the window it asks for.
+- Scrolling Capture joins pages whose header or first row stays in place.
+- `Escape` closes the region selector while `⌘` is still held.
 
 ## [0.5.9] - 2026-10-11
 

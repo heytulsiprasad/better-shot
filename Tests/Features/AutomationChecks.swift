@@ -705,6 +705,7 @@ private func checkUploads(image: CGImage, source: URL, folder: URL) async throws
         URLProtocol.unregisterClass(StorageStub.self)
         (uploader.session, UploadQuestion.ask, AppPreferences.keepInDeckUntilSaved) = (session, ask, keepsInDeck)
         (store.accountID, store.bucket, store.privateBucket, store.publicBaseURL, store.accessKeyID, store.secretAccessKey, store.enabled) = account
+        store.forgetStoredKeys()
         overlay.dismiss()
         for item in edits.items where !known.contains(item.id) { edits.delete(item) }
         for record in history.records where !known.contains(record.id) { history.deleteRecord(record) }
