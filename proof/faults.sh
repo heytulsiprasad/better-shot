@@ -1,12 +1,14 @@
 #!/bin/bash
 # faults.sh <stock 0.5.9 app>: the same steps in 0.5.9 and in the merged app, for faults of 0.5.9 that this version repairs.
 . proof/lib.sh
+NEW="$APP"; [ -x "$1/Contents/MacOS/BetterShot" ] && [ -x "$NEW/Contents/MacOS/BetterShot" ] || { echo "an app is missing"; exit 1; }
 defaults write com.apple.dock autohide -bool true; killall Dock
 defaults write com.apple.universalaccess reduceMotion -bool true 2>/dev/null
 part() { screencapture -x -C -R "$2,$3,$4,$5" "$OUT/$1.png"; }                # name x y width height, with the pointer
 buttons() { ui ax tree BetterShot 14 | grep -c 'AXButton.*"Copy"'; }          # cards that show their buttons
 typed() { wc -c < "$WORK/pad.txt" | tr -d ' '; }
 newest() { ls -t "$SAVES"/*.png 2>/dev/null | head -1; }
+hotkey() { pref "bs_hotkey_$1" -data "$(printf '{"keyCode":%d,"modifiers":%d,"enabled":true}' "$2" "$3" | xxd -p | tr -d '\n')"; }
 row() { printf '%-60s %-8s %s\n' "$2" "$1" "$3" | tee -a "$OUT/faults.txt"; }
 
 page() {                                                                      # a long table whose first row stays at the top of the page
@@ -33,7 +35,7 @@ top_of_page() { local try top; for try in 1 2 3 4 5; do read -r _ top _ <<< "$(u
 steps() {                                                                     # name, app
   local which=$1 letters windows top last picture try; APP="$2"
   fresh; pref bs_overlayDismissDelay -float 16
-  pref bs_hotkey_26 -data "$(printf '{"keyCode":1,"modifiers":768,"enabled":true}' | xxd -p | tr -d '\n')"   # ⌘⇧S scrolling capture
+  hotkey 26 1 768; hotkey 40 0 6144; hotkey 41 15 6144                       # ⌘⇧S scrolling capture, ⌃⌥A record an area, ⌃⌥R stop
   launch 5; ui move 500 500; ui key 20 cmd,shift; ui wait BetterShot 100 100 > /dev/null; sleep 2.5; part "$which-new-card" 1440 680 480 400
   row "$which" "A new card while the pointer is elsewhere" "$([ "$(buttons)" = 0 ] && echo "shows the picture" || echo "shows its buttons over the picture")"
 
@@ -50,6 +52,12 @@ steps() {                                                                     # 
   row "$which" "The link bettershot://settings" "opens $windows window(s)"; ui windows BetterShot > "$OUT/$which-link.txt"
   quit
 
+  # Nothing moves on this part of the screen.
+  launch 4; ui key 0 ctrl,opt; ui wait BetterShot 1900 1000 6000 > /dev/null; sleep 0.8; ui drag 500 300 1000 640; sleep 0.5; ui key 36; sleep 8; ui key 15 ctrl,opt; sleep 6; shot "$which-still-screen"
+  last=$(find "$LIBRARY/Recordings" -name screen.mov 2>/dev/null | head -1); picture="is lost"
+  [ -n "$last" ] && picture="is a film of $(avmediainfo "$last" | awk '/^Duration/ { print $2; exit }') s"
+  row "$which" "A still part of the screen, recorded for about 7 s" "$picture"; quit
+
   page; top=$(top_of_page); pref bs_lastRegionRect -string "{{$SX, $((1080 - top - 600))}, {900, 600}}"; launch 4; last=$(newest)
   ui key 1 cmd,shift; ui wait BetterShot 1900 1000 4000 > /dev/null; sleep 0.7; ui move $((SX + 450)) $((top + 300)); ui key 36; sleep 2.5
   ui ax press BetterShot "Start Automatic Scrolling" || note "NO BUTTON FOR AUTO SCROLL"; picture=""
@@ -57,7 +65,7 @@ steps() {                                                                     # 
   shot "$which-scrolling-end"
   if [ -z "$picture" ]; then ui ax press BetterShot "Done" || ui key 36; sleep 3; [ "$(newest)" != "$last" ] && picture=$(newest); fi
   [ -n "$picture" ] && cp "$picture" "$OUT/$which-scrolling.png"
-  row "$which" "Scrolling capture of a table of 61 rows, 2,684 points high" "${picture:+$(sips -g pixelHeight "$picture" | awk '/pixelHeight/ { print $2 }') points high}${picture:-no picture}"
+  row "$which" "Scrolling capture of a table of 61 rows, 2,684 points high" "$([ -n "$picture" ] && echo "$(sips -g pixelHeight "$picture" | awk '/pixelHeight/ { print $2 }') points high" || echo "no picture")"
   ui key 53; alive; quit; pkill -x Safari; sleep 1
 }
 steps "0.5.9" "$1"
