@@ -53,9 +53,7 @@ final class CaptureOrchestrator {
             selectedScreen = screen
         }
         captureScreen = selectedScreen
-        if let delay = request.delay, delay > 0 {
-            await CountdownOverlay.shared.showCountdown(seconds: delay, on: selectedScreen)
-        }
+        guard await countDown(request.delay ?? 0) else { return }
         switch await ScrollCaptureSessionPresenter.shared.capture(rect: rect, on: selectedScreen) {
         case .completed(let image):
             do {
@@ -122,9 +120,7 @@ final class CaptureOrchestrator {
 
     private func captureAndProcess(_ request: CaptureRequest, _ capture: () async throws -> URL?) async {
         let delay = request.delay ?? max(request.action == .timedRegion ? 3 : 0, AppPreferences.selfTimerDelay.rawValue)
-        if delay > 0 {
-            await CountdownOverlay.shared.showCountdown(seconds: delay, on: captureScreen)
-        }
+        guard await countDown(delay) else { return }
 
         do {
             guard let url = try await capture() else { return }
@@ -138,6 +134,15 @@ final class CaptureOrchestrator {
         }
     }
 
+    /// False when the display of the capture went away meanwhile. macOS would then take the main one.
+    private func countDown(_ seconds: Int) async -> Bool {
+        guard seconds > 0 else { return true }
+        await CountdownOverlay.shared.showCountdown(seconds: seconds, on: captureScreen)
+        guard let captureScreen, !ActiveDisplayResolver.isConnected(captureScreen) else { return true }
+        ToastWindow.shared.show(isError: true, title: "Couldn’t capture screenshot", message: "The display is no longer connected.",
+            systemIcon: "exclamationmark.triangle", duration: 10)
+        return false
+    }
 
     private func performColorPick() async {
         do {
@@ -244,12 +249,16 @@ final class CaptureOrchestrator {
             guard !DeckStaging.isStaged(retainedURL) else { return }
             if next.contains(.pin) { PinnedScreenshotController.shared.pin(url: retainedURL, on: captureScreen) }
         }
-        if next.contains(.upload), !confirmsUpload || LinkCommands.allowsUpload(of: displayURL) { PreviewOverlay.shared.share(displayURL) }
+        // The editor takes the card away, and with it whatever the card uploads. So the upload starts after that, from the copy that stays.
+        let uploadURL = next.contains(.annotate) ? DeckStaging.retain(displayURL) : displayURL
         if next.contains(.annotate) {
             PreviewOverlay.shared.openAnnotateEditor(for: displayURL)
         } else if !keepsCard {
             PreviewOverlay.shared.remove(displayURL)
             if next.contains(.save) { ToastWindow.shared.show(message: "Screenshot saved!", on: captureScreen) }
+        }
+        if next.contains(.upload), !confirmsUpload || LinkCommands.allowsUpload(of: uploadURL, on: captureScreen) {
+            PreviewOverlay.shared.share(uploadURL)
         }
     }
 
