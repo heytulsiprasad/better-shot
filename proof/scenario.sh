@@ -220,6 +220,13 @@ dialog() {                                                                    # 
   [ $seen = 0 ] || sample "$APP_PID" 1 -file "$OUT/$4.txt" > /dev/null 2>&1
   ui key 53; sleep 1; [ $seen = 0 ] && typing "the app in front has the keyboard again after $1"
 }
+# The deck had the keyboard for the share menu. macOS must not give it back to the deck when another window goes away.
+with_cards() {
+  ui key 23 cmd,shift; ui wait BetterShot 500 100 > /dev/null; sleep 0.8; ui key 53; sleep 0.6
+  typing "the app in front has the keyboard again after Escape in the capture bar, while cards are there"
+  capture; nudge; ui key 35 cmd; sleep 1; ui move 900 560; ui click 900 560; sleep 0.6; ui key 53; sleep 0.6
+  typing "and after Escape in a pin"; ui middle 900 560
+}
 dialogs() { capture; dialog "Save As" 2 0 "$1-save-as"; dialog Print 9 1 "$1-print"; dialog Share 8 1 "$1-share"; }
 
 fresh
@@ -238,6 +245,7 @@ pin_dialog
 dialogs before
 recording
 dialogs after
+with_cards
 ui windows BetterShot > "$OUT/windows.txt"
 alive
 note "$WRONG steps went wrong, $((SECONDS - BEGIN)) seconds"
@@ -247,3 +255,4 @@ for name in $FILMS; do
   JOBS="$JOBS $!"
 done
 wait $JOBS
+[ "$WRONG" = 0 ]
