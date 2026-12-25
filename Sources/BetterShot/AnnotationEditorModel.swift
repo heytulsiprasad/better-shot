@@ -555,26 +555,41 @@ final class AnnotationEditorModel {
 
     func smartRedact(using tool: AnnotationTool) {
         guard tool.isRedactionTool,
-              !isSmartRedacting,
-              let recognitionURL = baseImageURL ?? sourceURL else {
+              !isSmartRedacting, !isChangingImage,
+              let imageURL = baseImageURL ?? sourceURL else {
             return
         }
 
         let loadedSourceURL = sourceURL
+        // Pictures on the canvas can hold sensitive text too.
+        let pictures = shapes.filter { $0.imageProps != nil }
         isSmartRedacting = true
         smartRedactionMessage = nil
 
         Task { @MainActor in
+            defer { isSmartRedacting = false }
+            var recognitionURL = imageURL
+            defer { if recognitionURL != imageURL { try? FileManager.default.removeItem(at: recognitionURL) } }
+            if !pictures.isEmpty {
+                do {
+                    recognitionURL = try await AnnotationRenderer.renderToTemporaryFileInBackground(
+                        sourceURL: imageURL, shapes: pictures
+                    )
+                } catch {
+                    errorMessage = "Unable to look for sensitive text: \(error.localizedDescription)"
+                    return
+                }
+            }
             let regions = await SmartRedactionRecognizer.sensitiveRegions(at: recognitionURL)
 
             guard sourceURL == loadedSourceURL,
-                  baseImageURL == recognitionURL || sourceURL == recognitionURL else {
-                isSmartRedacting = false
+                  baseImageURL == imageURL || sourceURL == imageURL else { return }
+            guard shapes.filter({ $0.imageProps != nil }) == pictures else {
+                smartRedactionMessage = "A picture changed meanwhile. Try again."
                 return
             }
 
             applySmartRedactionRegions(regions, tool: tool)
-            isSmartRedacting = false
         }
     }
 
@@ -769,6 +784,8 @@ extension AnnotationEditorModel {
     }
 
     func cancelCrop() {
+        guard isCropping else { return }
+        dropImageChange()
         endCropping()
     }
 
@@ -778,30 +795,29 @@ extension AnnotationEditorModel {
         cropExtent = CropRectEditor.unit
         cropAspect = .freeform
         cropFill = .automatic
+        cropPixelsTask?.cancel()
+        cropPixelsTask = nil
         cropPixels = nil
     }
 
     func toggleCropping() {
         isCropping ? cancelCrop() : beginCropping()
     }
-        guard isCropping else { return }
-        dropImageChange()
 
     func resetCrop() {
-        guard isCropping else { return }
+        guard isCropping, !isChangingImage else { return }
         if let ratio = cropAspect.normalizedRatio(imageSize: imageSize) {
             cropRect = CropRectEditor.applyAspect(to: CropRectEditor.unit, aspect: ratio)
         } else {
             cropRect = CropRectEditor.unit
         }
         updateCropExtent()
-        cropPixelsTask?.cancel()
-        cropPixelsTask = nil
     }
 
     func setCropAspect(_ aspect: CropAspectRatio) {
+        guard !isChangingImage else { return }
         cropAspect = aspect
-        guard isCropping, !isChangingImage else { return }
+        guard isCropping else { return }
         if let ratio = aspect.normalizedRatio(imageSize: imageSize) {
             let fitted = CropRectEditor.applyAspect(to: cropRect, aspect: ratio, within: Self.cropBounds)
             cropRect = holdsPicture(fitted) ? fitted : CropRectEditor.applyAspect(to: CropRectEditor.unit, aspect: ratio)
@@ -815,7 +831,6 @@ extension AnnotationEditorModel {
         let resized = CropRectEditor.resize(
             cropRect,
             handle: handle,
-        guard !isChangingImage else { return }
             to: snappedToImageEdges(point),
             aspect: aspect,
             minWidth: minimumCropWidth,
@@ -852,6 +867,16 @@ extension AnnotationEditorModel {
 
     func updateCropExtent() {
         cropExtent = CropRectEditor.unit.union(cropRect.standardized)
+        readCropPixels()
+    }
+
+    /// For a long capture this takes about a second, which must not hold up the drag.
+    private func readCropPixels() {
+        guard cropPixelsTask == nil, !cropGrowingSides.isEmpty, let image = previewCGImage else { return }
+        cropPixelsTask = Task {
+            let pixels = await Task.detached(priority: .userInitiated) { AnnotationPixels(image) }.value
+            if !Task.isCancelled { cropPixels = pixels }
+        }
     }
 
     /// The sides at which the crop frame reaches beyond the picture.
@@ -867,16 +892,6 @@ extension AnnotationEditorModel {
 
     /// The color of the area that the crop adds, or nil when it stays transparent or is not known yet.
     var cropFillColor: CGColor? {
-        readCropPixels()
-    }
-
-    /// For a long capture this takes about a second, which must not hold up the drag.
-    private func readCropPixels() {
-        guard cropPixelsTask == nil, !cropGrowingSides.isEmpty, let image = previewCGImage else { return }
-        cropPixelsTask = Task {
-            let pixels = await Task.detached(priority: .userInitiated) { AnnotationPixels(image) }.value
-            if !Task.isCancelled { cropPixels = pixels }
-        }
         switch cropFill {
         case .automatic: cropPixels?.evenColor(along: cropGrowingSides)
         case .transparent: nil
@@ -933,9 +948,13 @@ extension AnnotationEditorModel {
         // The mean that uneven steps add up with, so a size that is taken back gives back every width.
         let uniform = (sx * sy).squareRoot()
         var sx = sx, sy = sy
+        // How far the bottom edge moves along the top one, for each unit of the height that it was. A
+        // turned rectangle becomes such a leaning shape, which a rectangle can only follow roughly.
+        var lean = 0.0
         if sx != sy, shape.rotation != 0 {
             let c = cos(shape.rotation), s = sin(shape.rotation)
             shape.rotation = atan2(s * sy, c * sx)
+            lean = c * s * (sy * sy - sx * sx) / hypot(c * sx, s * sy)
             (sx, sy) = (hypot(c * sx, s * sy), hypot(s * sx, c * sy))
         }
         switch shape.kind {
@@ -945,12 +964,6 @@ extension AnnotationEditorModel {
             p.cornerRadius *= uniform
             shape.kind = .geo(p)
         case var .redaction(p):
-            p.w *= sx; p.h *= sy
-            shape.kind = .redaction(p)
-        case var .highlight(p):
-        // How far the bottom edge moves along the top one, for each unit of the height that it was. A
-        // turned rectangle becomes such a leaning shape, which a rectangle can only follow roughly.
-        var lean = 0.0
             // It has to cover all that it covered, so it reaches over the leaning shape on both sides.
             let shift = lean * p.h
             let start = shape.isMirrored ? max(0, shift) : min(0, shift)
@@ -959,9 +972,11 @@ extension AnnotationEditorModel {
             p.w = p.w * sx + abs(shift)
             p.h *= sy
             if uniform != 1 { p.scale = (p.scale ?? 1) * uniform }
+            shape.kind = .redaction(p)
+        case var .highlight(p):
+            p.w *= sx; p.h *= sy
             shape.kind = .highlight(p)
         case var .numbered(p):
-            lean = c * s * (sy * sy - sx * sx) / hypot(c * sx, s * sy)
             p.diameter *= uniform
             shape.kind = .numbered(p)
         case var .draw(p):
@@ -1050,6 +1065,7 @@ extension AnnotationEditorModel {
         engine.viewport = AnnoViewport(imageFrame: engine.viewport.imageFrame, imageSize: imageSize)
         engine.restoreHistory(snapshot.history)
         resetZoom()
+        balanceMessage = nil
     }
 
     private func removeOwnedImageFiles() {
@@ -1065,7 +1081,6 @@ extension AnnotationEditorModel {
     }
 
     private var minimumCropHeight: CGFloat {
-        balanceMessage = nil
         guard imageSize.height > 0 else { return 0.05 }
         return min(0.5, max(0.01, minimumCropPixels / imageSize.height))
     }
