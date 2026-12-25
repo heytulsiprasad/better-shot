@@ -16,11 +16,13 @@ import UniformTypeIdentifiers
 enum RecordingImportError: LocalizedError {
     case unreadable
     case noVideo
+    case tooShort
 
     var errorDescription: String? {
         switch self {
         case .unreadable: "The file is empty, damaged, or in a format macOS can’t play. Convert it to MP4 or MOV, then try again."
         case .noVideo: "There is no video in this file."
+        case .tooShort: "The video is too short to edit. Choose one that lasts at least \(RecordingClipSegment.minimumDuration) seconds."
         }
     }
 }
@@ -86,7 +88,7 @@ enum RecordingImport {
 
         let original = try await ImportedMovie(url: url)
         if original.isPlain {
-            try await copy(url, to: stagingURL)
+            try await VideoFileActions.copy(url, to: stagingURL)
         } else {
             try await original.writePlain(to: stagingURL)
         }
@@ -109,12 +111,6 @@ enum RecordingImport {
         }
         return session
     }
-
-    /// Off the main actor, because a movie on another disk takes a while.
-    @concurrent
-    nonisolated private static func copy(_ source: URL, to destination: URL) async throws {
-        try FileManager.default.copyItem(at: source, to: destination)
-    }
 }
 
 /// What the editor has to know about a movie from elsewhere.
@@ -124,8 +120,9 @@ private struct ImportedMovie {
     let duration: TimeInterval
     let size: CGSize
     let hasSound: Bool
-    /// The editor draws the pictures as they are stored. False for a movie that has to be turned, stretched,
-    /// or converted from HDR to look right.
+    let pictureEnd: CMTime
+    /// The editor draws the pictures as they are stored, from this one file. False for a movie that has to be turned,
+    /// stretched, or converted from HDR to look right, and for one that only refers to other files.
     let isPlain: Bool
 
     init(url: URL) async throws {
@@ -136,14 +133,22 @@ private struct ImportedMovie {
         guard let video = tracks.first(where: { $0.mediaType == .video }), length.seconds.isFinite, length.seconds > 0 else {
             throw RecordingImportError.noVideo
         }
+        guard length.seconds >= RecordingClipSegment.minimumDuration else { throw RecordingImportError.tooShort }
+        guard try await video.load(.isDecodable) else { throw RecordingImportError.unreadable }
         duration = length.seconds
         hasSound = tracks.contains { $0.mediaType == .audio }
 
-        let (naturalSize, transform, formats) = try await video.load(.naturalSize, .preferredTransform, .formatDescriptions)
+        let (naturalSize, transform, formats, range) = try await video.load(
+            .naturalSize, .preferredTransform, .formatDescriptions, .timeRange)
         size = naturalSize
+        pictureEnd = range.end
         let stored = formats.first.map(CMVideoFormatDescriptionGetDimensions)
         let isHDR = try await !asset.loadTracks(withMediaCharacteristic: .containsHDRVideo).isEmpty
-        isPlain = transform.isIdentity && !isHDR
+        var isComplete = true
+        for track in tracks {
+            if try await !track.load(.isSelfContained) { isComplete = false }
+        }
+        isPlain = transform.isIdentity && !isHDR && isComplete
             && stored.map { CGSize(width: Int($0.width), height: Int($0.height)) } == naturalSize
     }
 
@@ -157,6 +162,10 @@ private struct ImportedMovie {
             throw RecordingImportError.unreadable
         }
         export.videoComposition = composition
+        // Sound comes in whole packets. The little that runs on after the last picture would bring a black one.
+        if duration - pictureEnd.seconds < 0.1 {
+            export.timeRange = CMTimeRange(start: .zero, end: pictureEnd)
+        }
         try await export.export(to: url, as: .mov)
     }
 

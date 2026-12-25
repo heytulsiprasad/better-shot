@@ -86,6 +86,7 @@ private struct MarkSizeRow: View {
 struct RecordingAudioLevelControls: View {
     @Binding var levels: RecordingAudioLevels
     let sources: [RecordingAudioSource]
+    let onVolumeEditingChanged: (Bool) -> Void
 
     private var hasBoth: Bool { Set(sources.map(\.role)).count > 1 }
 
@@ -113,7 +114,8 @@ struct RecordingAudioLevelControls: View {
                 hasBoth ? title : "Volume",
                 value: Binding(get: { CGFloat(volume.wrappedValue) }, set: { volume.wrappedValue = Double($0) }),
                 range: CGFloat(RecordingAudioLevels.volumeRange.lowerBound)...CGFloat(RecordingAudioLevels.volumeRange.upperBound),
-                format: .percent()
+                format: .percent(),
+                onEditingChanged: onVolumeEditingChanged
             )
             .disabled(isMuted.wrappedValue)
             if hasBoth {
