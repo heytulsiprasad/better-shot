@@ -124,10 +124,11 @@ note "$("$WORK/media" info "$(newest gif)")"; cp "$(newest gif)" "$OUT/4-harbor.
 [ "$BEFORE" = "$(shasum "$HARBOR")" ] && note "the chosen file is untouched"
 
 section "5 the bar that opens with BetterShot"
-quit; pref bs_showCaptureBarAtLaunch -bool true; launch 4; ui click 760 520; ui key 0 cmd; ui key 51
+quit; pref bs_showCaptureBarAtLaunch -bool true; launch 4; ui click 760 740; ui key 0 cmd; ui key 51   # below the Finder window that shows the exported file
 press "Recording options" 0.8; shot 5-bar; press "Display - record the whole screen" 0.8; check "it records" shows "recording, 00:0"
 ui type "Hi"; check "letters go to the app in front" is 'cat "$WORK/pad.txt"' "Hi"; shot 5-recording
 press "Discard recording" 0.8; press Discard 0.8; ui type " there"; check "and after Discard" is 'cat "$WORK/pad.txt"' "Hi there"
 
 ui windows > "$OUT/windows.txt"; ui ax tree BetterShot 14 > "$OUT/tree.txt"; kill $STAGE_PID
 alive; note "$WRONG steps went wrong, $((SECONDS - START)) seconds"
+[ "$WRONG" = 0 ]
