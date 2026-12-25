@@ -44,7 +44,13 @@ files() { ls "$SAVES" | grep -c "\.$1\$"; }
 newest() { ls -t "$SAVES"/*."$1" | head -1; }
 studio() { ui wait BetterShot 900 600 "${1:-9000}" 1900 && { sleep 0.8; ui place BetterShot 60 40 1720 1000 > /dev/null; sleep 0.6; }; }
 inspector() { shotrect "$1" 60 40 420 1000; }
-close() { ui click 1100 54; sleep 0.4; ui key 13 cmd; sleep 0.8; ui ax center BetterShot "Save and Close" > /dev/null && press "Save and Close" 1; }   # an edited film asks first
+close() {                                                                      # an edited film asks first, after a moment
+  local try; ui click 1100 54; sleep 0.4; ui key 13 cmd
+  for try in $(seq 1 12); do
+    sleep 0.4; ui ax center BetterShot "Save and Close" > /dev/null && { press "Save and Close" 1; return; }
+    ui wait BetterShot 900 600 1 1900 > /dev/null || return 0
+  done
+}
 timer() { perl -MTime::HiRes=time -e 'printf "%.1f", time - $ARGV[0]' "${1:-0}"; }
 large() { ui windows | awk '$5 >= 400 && $6 >= 200' | wc -l | tr -d ' '; }     # windows of every app, because macOS draws the file panels
 more() { [ "$(large)" -gt "$1" ]; }
