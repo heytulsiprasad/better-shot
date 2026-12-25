@@ -103,7 +103,6 @@ struct RecordingPickerControls: View {
                 BarActionButton(id: .close, title: BarTooltip.text("Close", key: kVK_Escape), systemImage: "xmark",
                                 accessibility: "Close capture bar — Esc") {
                     presenter.dismiss()
-                    Task { await CameraRecordingManager.shared.stopPreview() }
                 }
             }
         }
@@ -327,7 +326,7 @@ struct RecordingOptionsView: View {
             }
             Divider()
             ForEach(RecordingDeviceCatalog.microphones(), id: \.uniqueID) { device in
-                Button { selectMicrophone(device.uniqueID) } label: {
+                Button { Self.selectMicrophone(device.uniqueID) } label: {
                     menuSelectionLabel(device.localizedName, isSelected: microphoneID == device.uniqueID)
                 }
             }
@@ -363,10 +362,15 @@ struct RecordingOptionsView: View {
         }
     }
 
-    private func selectMicrophone(_ deviceID: String?) {
-        guard let deviceID else { return }
-        Task { @MainActor in
-            microphoneID = await RecordingInputAuthorization.ensureAccess(for: .microphone) ? deviceID : ""
+    /// Asks for access right away, because the meter stays empty without it.
+    static func selectMicrophone(_ deviceID: String) {
+        guard !deviceID.isEmpty else {
+            BetterShotPreferences.recordingMicrophoneDeviceID = ""
+            return
+        }
+        Task {
+            BetterShotPreferences.recordingMicrophoneDeviceID =
+                await RecordingInputAuthorization.ensureAccess(for: .microphone) ? deviceID : ""
         }
     }
 

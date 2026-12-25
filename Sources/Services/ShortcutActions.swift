@@ -25,6 +25,7 @@ extension ShortcutService {
         case .openVideo:
             RecordingImport.chooseMovie()
         case .stopRecording:
+            if RecordingCaptureEntry.cancelStart() { return }
             guard manager.state == .recording || manager.state == .paused else { return }
             manager.stopRecording()
         case .pauseRecording:

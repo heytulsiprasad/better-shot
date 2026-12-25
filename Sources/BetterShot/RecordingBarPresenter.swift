@@ -95,9 +95,11 @@ final class RecordingBarPresenter {
             showsRecordingOptions = true
             return
         }
+        // The bar can be dragged to another display than the one it was opened on.
         let sources = RecordingSourceCatalog.shared
-        guard !sources.isLoading,
-              let display = sources.displays.first(where: { $0.displayID == displayID }) ?? sources.displays.first
+        guard !sources.isLoading, let barFrame,
+              let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: barFrame.midX, y: barFrame.midY)) }),
+              let display = sources.displays.first(where: { $0.displayID == ActiveDisplayResolver.displayID(for: screen) })
         else { return }
         RecordingOptionsView.startRecording { RecordingCaptureEntry.recordFullscreen(display) }
     }
@@ -180,13 +182,16 @@ final class RecordingBarPresenter {
         meterMicrophone()
     }
 
-    /// The user backed out of the picker: hide it and give the keyboard
-    /// back. `hide()` alone keeps BetterShot active, which the selection
-    /// overlays that follow it (area recording, region capture) rely on:
-    /// their cursor and Esc only hold while this app is frontmost.
+    /// The user backed out of the picker, or of the countdown it started:
+    /// hide it and give the keyboard back. `hide()` alone keeps BetterShot
+    /// active, which the selection overlays that follow it (area recording,
+    /// region capture) rely on: their cursor and Esc only hold while this app
+    /// is frontmost.
     func dismiss() {
+        RecordingCaptureEntry.cancelStart()
         hide()
         restoreFocus()
+        Task { await CameraRecordingManager.shared.stopPreview() }
     }
 
     func containsScreenPoint(_ point: CGPoint) -> Bool {
@@ -328,7 +333,6 @@ private final class RecordingBarPanel: NSPanel {
         // recording that's already running.
         guard RecordingBarPresenter.shared.mode == .picker else { return }
         RecordingBarPresenter.shared.dismiss()
-        Task { await CameraRecordingManager.shared.stopPreview() }
     }
 }
 
