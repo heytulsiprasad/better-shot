@@ -11,19 +11,24 @@ newest() { ls -t "$SAVES"/*.png 2>/dev/null | head -1; }
 hotkey() { pref "bs_hotkey_$1" -data "$(printf '{"keyCode":%d,"modifiers":%d,"enabled":true}' "$2" "$3" | xxd -p | tr -d '\n')"; }
 row() { printf '%-60s %-8s %s\n' "$2" "$1" "$3" | tee -a "$OUT/faults.txt"; }
 
-page() {                                                                      # a long table whose first row stays at the top of the page
-  python3 - "$WORK/tall-table.html" <<'PY'
-import sys
+page() {                                                                      # tall-table: its first row stays at the top. article: so does its header, and the page shines through it.
+  python3 - "$WORK" <<'PY'
+import random, sys
 words = "Amber Birch Cedar Delta Ember Fjord Grove Harbor Island Juniper Kelp Lagoon Maple".split()
 rows = "".join("<tr>" + "".join("<th>Column %d</th>" % c if r == 0 else "<td style='background:hsl(%d,60%%,%d%%)'>%s</td>" % (r * 47 % 360, 88 - c % 3 * 4,
                "Row %d" % r if c == 0 else "%s %d" % (words[(c * 5 + r * 7) % 13], c * 370 % 970 + r)) for c in range(6)) + "</tr>" for r in range(61))
-open(sys.argv[1], "w").write("<!doctype html><meta charset=utf-8><title>tall-table</title><style>body{margin:0}table{border-spacing:0;table-layout:fixed;width:900px}"
+open(sys.argv[1] + "/tall-table.html", "w").write("<!doctype html><meta charset=utf-8><title>tall-table</title><style>body{margin:0}table{border-spacing:0;table-layout:fixed;width:900px}"
     "td,th{height:44px;box-sizing:border-box;padding:0 10px;border:1px solid #ccd;font:15px -apple-system;text-align:left}"
     "th{position:sticky;top:0;background:#1d2433;color:#fff}</style><table>%s</table>" % rows)
+random.seed(5)
+text = "".join("<p>" + " ".join(random.choices(words + ["and", "the", "of", "in", "a", "to"], k=70)) + ".</p>" for _ in range(24))
+open(sys.argv[1] + "/article.html", "w").write("<!doctype html><meta charset=utf-8><title>article</title><style>body{margin:0;font:17px/1.5 -apple-system}main{width:760px;margin:0 40px}"
+    "header{position:sticky;top:0;height:56px;box-sizing:border-box;padding:14px 24px;background:#ffffffb3;-webkit-backdrop-filter:blur(12px);border-bottom:4px solid #d81b60;font-weight:600}"
+    "</style><header>Harbor Journal</header><main>%s</main>" % text)
 PY
-  local try; open -a Safari "$WORK/tall-table.html"
+  local try; open -a Safari "$WORK/$1.html"
   for try in $(seq 1 90); do
-    sleep 1; [ $try -lt 30 ] && ! ui windows Safari | grep -q "| tall-table" && continue
+    sleep 1; [ $try -lt 30 ] && ! ui windows Safari | grep -q "| $1" && continue
     read -r _ _ SX SY SW SH _ <<< "$(ui windows Safari | awk '$2 == 0 && $5 > 600' | head -1)"
     screencapture -x -R "$((SX + 320)),$((SY + 200)),600,500" "$WORK/look.png"
     [ "$(wc -c < "$WORK/look.png")" -gt 12000 ] && { sleep 1; note "the page is there after $try s: Safari at $SX,$SY with $SW x $SH"; return; }
@@ -32,8 +37,30 @@ PY
 }
 top_of_page() { local try top; for try in 1 2 3 4 5; do read -r _ top _ <<< "$(ui ax place Safari AXWebArea)"; [ -n "$top" ] && break; sleep 2; done; echo "${top:-93}"; }
 
+scrolled() {                                                                  # name, page: Auto Scroll to its end. `HIGH` is the height of the picture.
+  local which=$1 top high last picture="" try; page "$2"; top=$(top_of_page); high=$((SY + SH - top)); pref bs_lastRegionRect -string "{{$((SX + 30)), $((1080 - top - high))}, {840, $high}}"; launch 4; last=$(newest)
+  ui key 1 cmd,shift; ui wait BetterShot 1900 1000 4000 > /dev/null; sleep 0.7; ui move $((SX + 450)) $((top + 300)); ui key 36; sleep 2.5
+  ui ax press BetterShot "Start Automatic Scrolling" || note "NO BUTTON FOR AUTO SCROLL"; picture=""
+  for try in $(seq 1 240); do sleep 0.25; [ -n "$(newest)" ] && [ "$(newest)" != "$last" ] && { sleep 1; picture=$(newest); break; }; done
+  shot "$which-$2-end"
+  if [ -z "$picture" ]; then ui ax press BetterShot "Done" || ui key 36; sleep 3; [ "$(newest)" != "$last" ] && picture=$(newest); fi
+  [ -n "$picture" ] && cp "$picture" "$OUT/$which-$2.png"
+  HIGH=$([ -n "$picture" ] && sips -g pixelHeight "$picture" | awk '/pixelHeight/ { print $2 }'); ui key 53; alive; quit
+}
+headers() {                                                                   # how often the red line of the header is in a picture
+  sips -s format bmp "$1" --out "$WORK/count.bmp" > /dev/null; python3 - "$WORK/count.bmp" <<'PY'
+import struct, sys
+d = open(sys.argv[1], "rb").read(); at, w, h, bits = struct.unpack_from("<I", d, 10)[0], *struct.unpack_from("<ii", d, 18), struct.unpack_from("<H", d, 28)[0]
+n = 0; before = False
+for y in range(abs(h)):
+    b, g, r = d[at + y * ((w * bits + 31) // 32 * 4) + 10 * bits // 8:][:3]
+    now = r > 170 and g < 100 and 50 < b < 150; n += now and not before; before = now
+print(n)
+PY
+}
+
 steps() {                                                                     # name, app
-  local which=$1 letters windows top high last picture try; APP="$2"
+  local which=$1 letters windows last picture try; APP="$2"
   fresh; pref bs_overlayDismissDelay -float 16
   hotkey 26 1 768; hotkey 40 0 6144; hotkey 41 15 6144                       # ⌘⇧S scrolling capture, ⌃⌥A record an area, ⌃⌥R stop
   launch 5; ui move 500 500; ui key 20 cmd,shift; ui wait BetterShot 100 100 > /dev/null; sleep 2.5; part "$which-new-card" 1440 680 480 400
@@ -58,15 +85,9 @@ steps() {                                                                     # 
   [ -n "$last" ] && picture="is a film of $(avmediainfo "$last" | awk '/^Duration/ { print $2; exit }') s"
   row "$which" "A still part of the screen, recorded for about 7 s" "$picture"; quit
 
-  page; top=$(top_of_page); high=$((SY + SH - top)); pref bs_lastRegionRect -string "{{$((SX + 30)), $((1080 - top - high))}, {840, $high}}"; launch 4; last=$(newest)
-  ui key 1 cmd,shift; ui wait BetterShot 1900 1000 4000 > /dev/null; sleep 0.7; ui move $((SX + 450)) $((top + 300)); ui key 36; sleep 2.5
-  ui ax press BetterShot "Start Automatic Scrolling" || note "NO BUTTON FOR AUTO SCROLL"; picture=""
-  for try in $(seq 1 240); do sleep 0.25; [ -n "$(newest)" ] && [ "$(newest)" != "$last" ] && { sleep 1; picture=$(newest); break; }; done
-  shot "$which-scrolling-end"
-  if [ -z "$picture" ]; then ui ax press BetterShot "Done" || ui key 36; sleep 3; [ "$(newest)" != "$last" ] && picture=$(newest); fi
-  [ -n "$picture" ] && cp "$picture" "$OUT/$which-scrolling.png"
-  row "$which" "Scrolling capture of a table of 61 rows, 2,684 points high" "$([ -n "$picture" ] && echo "$(sips -g pixelHeight "$picture" | awk '/pixelHeight/ { print $2 }') points high" || echo "no picture")"
-  ui key 53; alive; quit; pkill -x Safari; sleep 1
+  scrolled "$which" tall-table; row "$which" "Scrolling capture of a table of 61 rows, 2,684 points high" "$([ -n "$HIGH" ] && echo "$HIGH points high" || echo "no picture")"
+  scrolled "$which" article; row "$which" "Scrolling capture under a header that the page shines through" "$([ -n "$HIGH" ] && echo "shows the header $(headers "$OUT/$which-article.png") time(s)" || echo "no picture")"
+  pkill -x Safari; sleep 1
 }
 steps "0.5.9" "$1"
 steps "0.5.90" "$NEW"
