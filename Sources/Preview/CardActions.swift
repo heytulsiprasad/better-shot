@@ -195,6 +195,7 @@ extension PreviewOverlay {
                 guard let result = transform.apply(to: file)?.url else { throw CocoaError(.fileReadCorruptFile) }
                 turned.append((file, result))
             }
+            // The card's own file goes first. The save folder can refuse the change, and then nothing has changed yet.
             for (file, result) in turned {
                 try ScreenshotFileActions.replaceExistingExport(from: result, at: file,
                                                                 compressionQuality: BetterShotPreferences.compressionQuality)

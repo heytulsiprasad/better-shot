@@ -279,6 +279,17 @@ private func checkCardFiles(image: CGImage, _ fixture: CardFixture) async throws
         try await wait(for: "Refusing to turn ends") { overlay.busyItems.isEmpty }
         precondition(overlay.revisions[card] == 1, "An edited capture turns only in the editor")
         try FileManager.default.removeItem(at: document)
+
+        if actions.contains(.save) {
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: fixture.saves.path)
+            overlay.turn(card, .rotateLeft)
+            try await wait(for: "Turning without the save folder ends") { overlay.busyItems.isEmpty }
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fixture.saves.path)
+            for file in [card, original] {
+                precondition(ScreenshotImageLoader.imageSize(at: file) == CGSize(width: 1080, height: 1920),
+                             "A save folder that refuses the change leaves every copy as it was")
+            }
+        }
         overlay.clearAll()
     }
     AppPreferences.keepInDeckUntilSaved = false
