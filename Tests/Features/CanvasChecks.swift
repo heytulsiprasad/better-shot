@@ -584,6 +584,24 @@ private func checkPixels(capture: URL, picture: AnnoPicture, folder: URL) throws
                "The red screenshot must not show through where a redaction ends: \(x) \(gray)")
     }
 
+    // A weak redaction above a strong one must not show again what the strong one hides.
+    let bars = AnnoPicture(data: try png(width: 200, height: 200) { context in
+        for x in stride(from: 0, to: 200, by: 20) {
+            context.setFillColor(CGColor(gray: x % 40 == 0 ? 0 : 1, alpha: 1))
+            context.fill(CGRect(x: x, y: 0, width: 20, height: 200))
+        }
+    })
+    (cover.w, cover.h) = (200, 200)
+    let strong = AnnoShape(x: 1100, y: 700, kind: .redaction(cover))
+    cover.kind = .blur
+    cover.density = 0
+    add([AnnoShape(x: 1100, y: 700, kind: .image(ImageProps(w: 200, h: 200, picture: bars))),
+         strong, AnnoShape(x: 1100, y: 700, kind: .redaction(cover))], to: model)
+    let hidden = try export(model, to: folder.appendingPathComponent("hidden.png"))
+    for x in 1105..<1295 {
+        expect(isClose(hidden[x, 800], [128, 128, 128, 255], within: 20), "The bars show again: \(x) \(hidden[x, 800])")
+    }
+
     // The canvas draws what the export writes.
     add([photoCopy(of: photo), AnnoShape(x: 900, y: 300, kind: .arrow(ArrowProps(end: Vec(300, 200), bend: 60)))], to: model)
     model.engine.selectedIds = []
