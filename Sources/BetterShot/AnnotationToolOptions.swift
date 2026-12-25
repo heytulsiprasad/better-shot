@@ -89,7 +89,7 @@ struct AnnotationToolOptions: Codable, Equatable {
     /// Whether the next counter follows the highest one of the picture, or starts a series of its own.
     var counterContinues = true
 
-    var isBlurSecure = false
+    var isBlurRandom = false
     var isPixelateRandom = true
     var blackoutSwatch = AnnotationSwatch.black
 }
@@ -121,7 +121,7 @@ extension AnnoEditor {
             props.swatch = options.blackoutSwatch
         case .blur:
             props.kind = .blur
-            props.seed = options.isBlurSecure ? UUID() : nil
+            props.seed = options.isBlurRandom ? UUID() : nil
         default:
             props.kind = .pixelate
             props.seed = options.isPixelateRandom ? UUID() : nil

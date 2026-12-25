@@ -224,7 +224,7 @@ private func styledObjects() -> [(name: String, shape: AnnoShape)] {
         _ name: String, x: Double, y: Double, _ kind: AnnoShapeKind,
         rotation: Double = 0, opacity: Double = 1, shadow: Bool? = nil, mirrored: Bool? = nil
     ) {
-        var shape = AnnoShape(x: x, y: y, rotation: rotation, opacity: opacity, kind: kind)
+        var shape = AnnoShape(id: AnnoShapeID(name), x: x, y: y, rotation: rotation, opacity: opacity, kind: kind)
         shape.shadow = shadow
         shape.mirrored = mirrored
         objects.append((name, shape))
@@ -249,13 +249,13 @@ private func styledObjects() -> [(name: String, shape: AnnoShape)] {
         .redaction(RedactionProps(kind: kind, w: width, h: height, seed: seed, swatch: swatch))
     }
     add("smooth blur", x: 20, y: 152, redaction(.blur))
-    add("secure blur", x: 166, y: 152, redaction(.blur, seed: seed))
+    add("scrambled blur", x: 166, y: 152, redaction(.blur, seed: seed))
     add("plain blocks", x: 312, y: 152, redaction(.pixelate))
     add("random blocks", x: 458, y: 152, redaction(.pixelate, seed: seed))
     add("black out", x: 604, y: 152, redaction(.blackout))
     add("red black out", x: 750, y: 152, redaction(.blackout, swatch: .red))
     add("turned random blocks", x: 910, y: 160, redaction(.pixelate, seed: seed, height: 60), rotation: 0.15)
-    add("secure blur at the edge", x: 1050, y: 650, redaction(.blur, seed: seed, width: 200))
+    add("scrambled blur at the edge", x: 1050, y: 650, redaction(.blur, seed: seed, width: 200))
 
     func arrow(to end: Vec? = nil, _ change: (inout ArrowProps) -> Void = { _ in }) -> AnnoShapeKind {
         var props = ArrowProps()
@@ -402,22 +402,44 @@ private func drag(_ editor: AnnoEditor, through points: [Vec], shift: Bool = fal
 @MainActor
 private func checkRedactions(pictureURL: URL, directory: URL) throws {
     let area = CGRect(x: 100, y: 60, width: 200, height: 96)
-    func redacted(_ props: RedactionProps, of url: URL = pictureURL) throws -> Pixels {
+    let seed = UUID(uuidString: "5B0F2A9E-4C1D-4E7A-9B53-0D6C8A1F2E37")!
+    let random = RedactionProps(kind: .pixelate, seed: seed)
+    func shape(_ props: RedactionProps) -> AnnoShape {
         var props = props
         props.w = Double(area.width)
         props.h = Double(area.height)
-        let shape = AnnoShape(x: Double(area.minX), y: Double(area.minY), kind: .redaction(props))
-        return Pixels(try TestPage.export([shape], of: url, in: directory))
+        return AnnoShape(id: AnnoShapeID("one"), x: Double(area.minX), y: Double(area.minY), kind: .redaction(props))
     }
-    let block = RedactionImageProcessor.pixelBlockSize(for: CGFloat(RedactionProps().density))
-    let grid = RedactionScramble.grid(for: area.size, block: block)
-    let random = RedactionProps(kind: .pixelate, seed: UUID())
+    func redacted(_ props: RedactionProps, of url: URL = pictureURL) throws -> Pixels {
+        Pixels(try TestPage.export([shape(props)], of: url, in: directory))
+    }
 
     let plain = try redacted(RedactionProps(kind: .pixelate)), blocks = try redacted(random)
     expect(blocks.difference(from: plain, in: area).mean > 8, "Random blocks must not keep the averages of the picture")
-    expect(blocks.colors(in: area).count <= grid.columns * grid.rows, "Every random block has one color")
-    let smooth = try redacted(RedactionProps(kind: .blur)), secure = try redacted(RedactionProps(kind: .blur, seed: UUID()))
-    expect(secure.difference(from: smooth, in: area).mean > 5, "A secure blur must not keep the averages of the picture")
+    expect(blocks.colors(in: area).count <= 8, "Random blocks show \(blocks.colors(in: area).count) colors")
+    let smooth = try redacted(RedactionProps(kind: .blur)), scrambled = try redacted(RedactionProps(kind: .blur, seed: seed))
+    expect(scrambled.difference(from: smooth, in: area).mean > 5, "A scrambled blur must not keep the averages of the picture")
+
+    // Two exports with the same noise would cancel it, so every change of the object gives other noise.
+    for (name, change) in [
+        ("moved", { $0.x += 1 }), ("turned", { $0.rotation = 0.005 }), ("copied", { $0.id = AnnoShapeID("two") }),
+        ("resized", {
+            guard case var .redaction(props) = $0.kind else { return }
+            props.w += 1
+            $0.kind = .redaction(props)
+        }),
+        ("stronger", {
+            guard case var .redaction(props) = $0.kind else { return }
+            props.density += 0.01
+            $0.kind = .redaction(props)
+        }),
+    ] as [(String, (inout AnnoShape) -> Void)] {
+        var changed = shape(random)
+        change(&changed)
+        let other = Pixels(try TestPage.export([changed], of: pictureURL, in: directory))
+        let mean = other.difference(from: blocks, in: area.insetBy(dx: 4, dy: 4)).mean
+        expect(mean > 4, "A \(name) redaction keeps its noise: \(mean)")
+    }
 
     // A redaction over others works on what they leave, on the canvas as in the export.
     func redaction(_ kind: RedactionKind, _ area: CGRect, seed: UUID? = nil, rotation: Double = 0) -> AnnoShape {
@@ -447,7 +469,7 @@ private func checkRedactions(pictureURL: URL, directory: URL) throws {
     let transparentURL = directory.appendingPathComponent("tools-transparent.png")
     try TestPage.write(context.makeImage()!, to: transparentURL)
     let transparent = try redacted(random, of: transparentURL)
-    expect(transparent.colors(in: area).count <= grid.columns * grid.rows, "Random blocks must replace transparent pixels too")
+    expect(transparent.colors(in: area).count <= 8, "Random blocks must replace transparent pixels too")
 
     // A gray picture has no colors to work with, but it must not end as a black area.
     let gray = CGContext(
@@ -455,8 +477,8 @@ private func checkRedactions(pictureURL: URL, directory: URL) throws {
         space: CGColorSpace(name: CGColorSpace.genericGrayGamma2_2)!, bitmapInfo: CGImageAlphaInfo.none.rawValue
     )!
     gray.draw(TestPage.picture, in: CGRect(origin: .zero, size: TestPage.size))
-    let shape = AnnoShape(x: 100, y: 60, kind: .redaction(RedactionProps(kind: .pixelate, w: 200, h: 96, seed: UUID())))
-    expect(Pixels(TestPage.canvas([shape], over: gray.makeImage()!)).colors(in: area).count > 4, "Random blocks of a gray picture")
+    let grayColors = Pixels(TestPage.canvas([shape(random)], over: gray.makeImage()!)).colors(in: area)
+    expect(grayColors.count <= 8 && !grayColors.contains([0, 0, 0, 255]), "Random blocks of a gray picture: \(grayColors)")
 
     let translucent = AnnotationSwatch.custom(from: NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 0.2))
     for (swatch, color) in [(nil, [5, 5, 6, 255]), (translucent, [255, 0, 0, 255])] as [(AnnotationSwatch?, [Int])] {
@@ -766,7 +788,7 @@ private func checkRememberedStyles(pictureURL: URL) {
     expect(selected()?.redactionProps?.seed != nil, "An old redaction can get random blocks")
     model.selectTool(.blur)
     model.setRandomBlocks(true, for: .blur)
-    expect(draw(from: CGPoint(x: 700, y: 700), to: CGPoint(x: 800, y: 760))?.redactionProps?.seed != nil, "A secure blur")
+    expect(draw(from: CGPoint(x: 700, y: 700), to: CGPoint(x: 800, y: 760))?.redactionProps?.seed != nil, "A scrambled blur")
 
     // The letters stay where they are when a box appears around them.
     for wraps in [false, true] {
@@ -789,7 +811,7 @@ private func checkRememberedStyles(pictureURL: URL) {
     let remembered = model.toolOptions
     let reopened = TestPage.model(of: pictureURL, tool: .select)
     defer { reopened.releaseEditorResources() }
-    expect(reopened.toolOptions == remembered && remembered.markerWidth == 22 && remembered.isBlurSecure
+    expect(reopened.toolOptions == remembered && remembered.markerWidth == 22 && remembered.isBlurRandom
            && remembered.blackoutSwatch == .blue && remembered.markerSwatch == AnnotationSwatch.markers[2],
            "The styles of the tools are remembered, got \(reopened.toolOptions)")
 }

@@ -280,11 +280,16 @@ optional and nil keeps the old look. `checkAnnotationTools` in
 them, and compares the canvas with the export for every style.
 `HighlighterTextRecognizer` finds the lines of text once per picture, and
 `HighlighterSnap` puts a stroke on them. A highlighter stroke multiplies with the
-screenshot, so the canvas draws the screenshot under it first. Secure Blur and
-Random blocks store a seed with the object. `RedactionScramble` changes the blocks
-from that seed before anything else happens to them, so every zoom, preview, and
-export looks the same. Measure blocks and blurs in page units, never in the pixels
-of a preview. Draw a solid color when such a redaction fails.
+screenshot, so the canvas draws the screenshot under it first. A
+Scrambled blur and Random blocks store a seed with the object. `RedactionScramble`
+changes the blocks from that seed and the object's place, size, and strength before
+anything else happens to them. So every zoom, preview, and export looks the same,
+and a moved or copied object gets other noise: two pictures with the same noise
+would cancel it. It makes guessing the covered text harder, not impossible, and no
+label may promise more; only Black Out keeps nothing. `RedactionScrambleCheck`
+guesses covered numbers and fails when the right one comes out too often. Measure
+blocks and blurs in page units, never in the pixels of a preview. Draw a solid
+color when such a redaction fails.
 
 Recording capture starts at `RecordingCaptureEntry` and `ScreenRecordingManager`.
 Packages retain `screen.mov`, optional `camera.mov`, input/capture/edit metadata,

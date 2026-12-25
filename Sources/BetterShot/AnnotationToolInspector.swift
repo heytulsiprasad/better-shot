@@ -24,7 +24,7 @@ struct AnnotationToolInspector: View {
                         case .line, .arrow: arrowControls(isTapered: tool == .arrow && options.arrow.isTapered)
                         case .text: textControls
                         case .numberedCircle: counterControls(options)
-                        case .blur: blurControls(isSecure: options.isBlurSecure)
+                        case .blur: blurControls(isRandom: options.isBlurRandom)
                         case .pixelate: pixelateControls(isRandom: options.isPixelateRandom)
                         default: EmptyView()
                         }
@@ -227,21 +227,21 @@ struct AnnotationToolInspector: View {
     }
 
     @ViewBuilder
-    private func blurControls(isSecure: Bool) -> some View {
-        segments([false, true], \.isBlurSecure, title: { $0 ? "Secure" : "Smooth" }) {
+    private func blurControls(isRandom: Bool) -> some View {
+        segments([false, true], \.isBlurRandom, title: { $0 ? "Scrambled" : "Smooth" }) {
             model.setRandomBlocks($0, for: .blur)
         }
-        caption(isSecure
-            ? "Random blocks under the blur: the original can't be calculated back. Only Black out keeps nothing of it."
-            : "Somebody could calculate a smooth blur back. Use Secure for secrets.")
+        caption(isRandom
+            ? "The colors are changed at random, which makes guessing the text harder. Use Black Out for secrets."
+            : "Somebody could guess the text under it. Use Black Out for secrets.")
     }
 
     @ViewBuilder
     private func pixelateControls(isRandom: Bool) -> some View {
         switchRow("Random blocks", \.isPixelateRandom) { model.setRandomBlocks($0, for: .pixelate) }
         caption(isRandom
-            ? "The blocks are changed at random: the original can't be calculated back. Only Black out keeps nothing of it."
-            : "Somebody could guess the text under plain blocks. Use random blocks for secrets.")
+            ? "The blocks are changed at random, which makes guessing the text harder. Use Black Out for secrets."
+            : "Somebody could guess the text under it. Use Black Out for secrets.")
     }
 
     // MARK: - Building blocks

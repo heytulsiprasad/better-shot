@@ -374,7 +374,7 @@ enum AnnoShapeDrawing {
         target: Target
     ) -> ((CGContext) -> Void)? {
         if let props = shape.redactionProps, props.kind == .blackout || props.seed != nil {
-            return drawSecureRedaction(props, of: shape, in: context, target: target)
+            return drawReplacement(props, of: shape, in: context, target: target)
         }
         guard case let .redaction(props) = shape.kind, let sample = target.sample else { return nil }
 
@@ -461,9 +461,9 @@ enum AnnoShapeDrawing {
         return context
     }
 
-    /// The redactions that keep nothing of the original: one solid color, or blocks that are changed
-    /// at random before anything else happens to them.
-    private static func drawSecureRedaction(
+    /// The redactions that don't show the averages of the original: one solid color, or blocks that are
+    /// changed at random before anything else happens to them.
+    private static func drawReplacement(
         _ props: RedactionProps,
         of shape: AnnoShape,
         in context: CGContext,
@@ -479,7 +479,7 @@ enum AnnoShapeDrawing {
         let contextRegion = region.applying(target.transform)
         let hasBlocks = props.kind != .blackout && region.width >= 1 && region.height >= 1
         let blocks = hasBlocks
-            ? target.sample?(contextRegion).flatMap { scrambled($0, props: props, size: region.size) } : nil
+            ? target.sample?(contextRegion).flatMap { scrambled($0, of: shape, props: props, size: region.size) } : nil
 
         let paint = { (context: CGContext) in
             context.saveGState()
@@ -508,7 +508,7 @@ enum AnnoShapeDrawing {
     }
 
     /// - Parameter size: the size of the covered area in page units.
-    private static func scrambled(_ image: CGImage, props: RedactionProps, size: CGSize) -> CGImage? {
+    private static func scrambled(_ image: CGImage, of shape: AnnoShape, props: RedactionProps, size: CGSize) -> CGImage? {
         let density = RedactionImageProcessor.pixelBlockSize(for: CGFloat(props.density))
         let block = props.kind == .blur ? Swift.max(12, density) : density
         let (columns, rows) = RedactionScramble.grid(for: size, block: block)
@@ -517,9 +517,12 @@ enum AnnoShapeDrawing {
               let data = small.data else { return nil }
 
         let bytes = data.bindMemory(to: UInt8.self, capacity: columns * rows * 4)
-        var pixels = [UInt8](UnsafeBufferPointer(start: bytes, count: columns * rows * 4))
-        RedactionScramble.scramble(&pixels, columns: columns, rows: rows, seed: seed)
-        bytes.update(from: pixels, count: pixels.count)
+        let averages = [UInt8](UnsafeBufferPointer(start: bytes, count: columns * rows * 4))
+        // A copy, and every change of the object, gets noise of its own.
+        let geometry = [shape.x, shape.y, shape.rotation, props.w, props.h, props.density]
+        let key = "\(seed) \(shape.id.raw) \(geometry) \(shape.isMirrored)"
+        guard let changed = RedactionScramble.scrambled(averages, columns: columns, rows: rows, key: key) else { return nil }
+        bytes.update(from: changed, count: changed.count)
         guard let blocks = small.makeImage() else { return nil }
         guard props.kind == .blur else { return blocks }
 

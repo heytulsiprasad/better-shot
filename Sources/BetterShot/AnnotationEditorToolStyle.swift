@@ -40,7 +40,7 @@ extension AnnotationEditorModel {
         options.show(shape, strokeWidth: 0)
         // A highlight on text is as wide as its line, and an old redaction must not make new ones less safe.
         options.markerWidth = before.markerWidth
-        options.isBlurSecure = before.isBlurSecure
+        options.isBlurRandom = before.isBlurRandom
         options.isPixelateRandom = before.isPixelateRandom
         // Bending one arrow by hand must not bend all the next ones.
         options.arrow.isCurved = before.arrow.isCurved && [.standard, .curved].contains(options.arrow.style)
@@ -177,7 +177,7 @@ extension AnnotationEditorModel {
     // MARK: - Redactions
 
     func setRandomBlocks(_ isRandom: Bool, for kind: RedactionKind) {
-        setOption(kind == .blur ? \.isBlurSecure : \.isPixelateRandom, to: isRandom) { shape in
+        setOption(kind == .blur ? \.isBlurRandom : \.isPixelateRandom, to: isRandom) { shape in
             guard case var .redaction(props) = shape.kind, props.kind == kind else { return }
             props.seed = isRandom ? props.seed ?? UUID() : nil
             shape.kind = .redaction(props)
@@ -208,7 +208,7 @@ private extension AnnotationToolOptions {
             counterUsesLetters = props.usesLetters == true
         case let .redaction(props):
             switch props.kind {
-            case .blur: isBlurSecure = props.seed != nil
+            case .blur: isBlurRandom = props.seed != nil
             case .pixelate: isPixelateRandom = props.seed != nil
             case .blackout: blackoutSwatch = props.swatch ?? .black
             }
