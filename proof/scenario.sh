@@ -144,8 +144,16 @@ article = ("<style>body{margin:0;font:17px/1.5 -apple-system}header{position:sti
            "main{max-width:720px;margin:0 auto}</style><header>Harbor Journal</header><main>" + "".join(text() for _ in range(38)) + "</main>")
 banner = article + ("<div style='position:fixed;left:0;right:0;bottom:0;height:580px;box-sizing:border-box;padding:24px;background:#1d2433;color:#fff'><b>We value your privacy</b>"
                     + "".join("<p>" + " ".join(random.choices(words, k=60)) + ".</p>" for _ in range(3)) + "<button>Accept</button></div>")
+# A bar floats over this one after the first step, and twice more of the page comes 0.4 s after its gray boxes are in view.
+more = ["".join(text() for _ in range(6)), "".join(text() for _ in range(4)) + "<p><b>This is the end.</b></p>"]
+feed = ("<style>body{margin:0;font:17px/1.5 -apple-system}main,#boxes{max-width:720px;margin:0 auto}nav{position:fixed;top:12px;left:50%%;width:480px;margin-left:-240px;box-sizing:border-box;"
+        "padding:14px 22px;border-radius:26px;background:#ffffffcc;-webkit-backdrop-filter:blur(10px);box-shadow:0 1px 6px #0003;font-weight:600;opacity:0}"
+        "#boxes div{height:110px;margin:0 0 20px;background:#e4e6ea;border-radius:10px}</style><nav>Harbor Journal</nav><main id=page>%s</main><div id=boxes><div></div><div></div><div></div></div>"
+        "<script>const parts=%s;let waits=false;const bar=document.querySelector('nav'),page=document.getElementById('page'),boxes=document.getElementById('boxes');"
+        "function look(){bar.style.opacity=scrollY>10?1:0;if(waits||!parts.length||innerHeight+scrollY<boxes.offsetTop)return;waits=true;"
+        "setTimeout(()=>{page.insertAdjacentHTML('beforeend',parts.shift());if(!parts.length)boxes.remove();waits=false;look()},400)}addEventListener('scroll',look)</script>") % ("".join(text() for _ in range(12)), __import__("json").dumps(more))
 # The wide table is lower than the window, so that only the bar at the bottom appears.
-for name, page in (("wide-table", table(18, 60, "left")), ("tall-table", table(100, 10, "top")), ("article", article), ("banner", banner)):
+for name, page in (("wide-table", table(18, 60, "left")), ("tall-table", table(100, 10, "top")), ("article", article), ("banner", banner), ("feed", feed)):
     open("%s/%s.html" % (sys.argv[1], name), "w").write("<!doctype html><meta charset=utf-8><title>%s</title>" % name + page)
 PY
 }
@@ -207,6 +215,7 @@ scrolling() {
   show wide-table; scroll wide-table $((SX + 60)) $((SY + SH - 441)) 900 440 -60 0
   show tall-table; scroll tall-table $((SX + SW - 800)) "$(page_top)" 800 600 0 -60
   show article; scroll article $((SX + SW - 1100)) "$(page_top)" 1100 600 0 -60
+  show feed; scroll feed $((SX + SW - 1100)) "$(page_top)" 1100 600 0 -60
   show banner; banner
 }
 
