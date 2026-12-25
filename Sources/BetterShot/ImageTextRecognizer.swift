@@ -28,7 +28,7 @@ nonisolated enum ImageTextRecognizer {
     static func recognizeContent(at url: URL, options: Options = Options()) async throws -> String {
         let orientation = storedOrientation(of: url)
         async let barcodes = barcodePayloads(at: url, orientation: orientation)
-        var text = try await recognizeText(at: url, orientation: orientation, languages: options.languages)
+        var text = try await recognizeText(at: url, orientation: orientation, options: options)
         if options.joinsLines { text = RecognizedText.paragraphs(from: text) }
         return (try await barcodes + [text]).filter { !$0.isEmpty }.joined(separator: "\n")
     }
@@ -44,7 +44,8 @@ nonisolated enum ImageTextRecognizer {
     }
 
     /// Live Text runs in a system service with precompiled models; Vision's own models compile on first use.
-    private static func recognizeText(at url: URL, orientation: CGImagePropertyOrientation, languages: [String]) async throws -> String {
+    private static func recognizeText(at url: URL, orientation: CGImagePropertyOrientation, options: Options) async throws -> String {
+        let languages = options.languages
         if ImageAnalyzer.isSupported, let configuration = liveTextConfiguration(for: languages),
            let analysis = try? await analyzer.analyze(imageAt: url, orientation: orientation, configuration: configuration) {
             return analysis.transcript
@@ -54,7 +55,11 @@ nonisolated enum ImageTextRecognizer {
             request.automaticallyDetectsLanguage = languages.isEmpty
             if !languages.isEmpty { request.recognitionLanguages = languages }
             try VNImageRequestHandler(url: url, orientation: orientation).perform([request])
-            return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+            let lines = (request.results ?? []).compactMap { result in
+                result.topCandidates(1).first.map { (text: $0.string, box: result.boundingBox) }
+            }
+            // Vision reports no empty lines, and without them the end of a paragraph would be lost.
+            return options.joinsLines ? [RecognizedText.text(of: lines)] : lines.map { $0.text }
         }.joined(separator: "\n")
     }
 

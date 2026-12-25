@@ -1,8 +1,23 @@
+import CoreGraphics
 import Foundation
 
 /// Turns the lines that recognition finds into the text a person wants to paste.
 nonisolated enum RecognizedText {
     // MARK: - Paragraphs
+
+    /// The lines of a page from top to bottom, with an empty one wherever the page leaves room for a line. Boxes have
+    /// their origin at the lower left.
+    static func text(of lines: [(text: String, box: CGRect)]) -> String {
+        var result: [String] = []
+        for (index, line) in lines.enumerated() {
+            if index > 0 {
+                let above = lines[index - 1].box
+                if above.minY - line.box.maxY > min(above.height, line.box.height) { result.append("") }
+            }
+            result.append(line.text)
+        }
+        return result.joined(separator: "\n")
+    }
 
     /// Joins lines that only ended because their column was full. Blank lines, list items, headings, and
     /// the short last line of a paragraph keep their line break.
@@ -80,13 +95,21 @@ nonisolated enum RecognizedText {
     /// without a scheme, a path, or `www.` counts only when there is no other text.
     static func link(in text: String) -> URL? {
         guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return nil }
-        let text = String(text.prefix(20_000))
         let whole = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return detector.matches(in: text, range: NSRange(text.startIndex..., in: text)).lazy.compactMap { match -> URL? in
-            guard let url = match.url, let range = Range(match.range, in: text), linkLabel(for: url) != nil else { return nil }
-            let written = text[range]
-            return written.contains("/") || written.contains("@") || written.lowercased().hasPrefix("www.") || written == whole ? url : nil
-        }.first
+        // The detector would need a while for a long document, so it only gets the lines that can hold an address.
+        let isWWW = { (part: Substring) in part.range(of: "www.", options: .caseInsensitive) != nil }
+        let hasWWW = isWWW(whole[...])
+        for line in whole.split(whereSeparator: \.isNewline) {
+            guard line == whole || line.utf8.contains(where: { $0 == UInt8(ascii: "/") || $0 == UInt8(ascii: "@") })
+                || (hasWWW && isWWW(line)) else { continue }
+            let line = String(line)
+            for match in detector.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
+                guard let url = match.url, let range = Range(match.range, in: line), linkLabel(for: url) != nil else { continue }
+                let written = line[range]
+                if written.contains("/") || written.contains("@") || written.lowercased().hasPrefix("www.") || written == whole { return url }
+            }
+        }
+        return nil
     }
 
     /// What a person has to see before opening the link: the host, or the mail address. Nil for a link that
