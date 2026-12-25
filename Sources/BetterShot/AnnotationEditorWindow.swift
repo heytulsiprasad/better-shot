@@ -120,6 +120,8 @@ struct AnnotationEditorWindow: View {
                 configureCloseGuard()
                 closeGuard.attach(to: window)
                 closeGuard.refreshDocumentEdited()
+                // A new window gives the keyboard to its first slider, and arrow keys would change the style.
+                DispatchQueue.main.async { window?.makeFirstResponder(nil) }
             }
             .onChange(of: model.revision) { _, _ in
                 closeGuard.refreshDocumentEdited()
