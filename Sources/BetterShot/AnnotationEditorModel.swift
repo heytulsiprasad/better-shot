@@ -163,6 +163,7 @@ final class AnnotationEditorModel {
     }
 
     func load(url: URL) {
+        setOpen(true)
         removeOwnedImageFiles()
         applyAnnotationPreset()
         resetZoom()
@@ -225,6 +226,7 @@ final class AnnotationEditorModel {
     }
 
     func releaseEditorResources() {
+        setOpen(false)
         removeOwnedImageFiles()
         RedactionImageProcessor.removeAllCachedPreviewImages()
     }

@@ -160,7 +160,7 @@ enum AfterCaptureActions {
             catch { failure = ("Couldn't save recording", error) }
         }
         if actions.contains(.copy) {
-            do { try VideoFileActions.copyToClipboard(from: await RecordingDeliverable.resolve(for: url)) }
+            do { try VideoFileActions.copyToClipboard(from: await RecordingDeliverable.fileForOtherApps(of: url)) }
             catch { failure = failure ?? ("Couldn't copy recording", error) }
         }
         if actions.contains(.upload) { PreviewOverlay.shared.share(url) }

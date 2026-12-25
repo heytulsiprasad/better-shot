@@ -14,6 +14,7 @@ extension CaptureInfo {
     /// Reads the header of a picture or the track of a video. Nil when the file is neither.
     @MainActor
     static func load(from url: URL) async -> CaptureInfo? {
+        let url = RecordingDeliverable.finishedFilm(for: url) ?? url
         let bytes = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
         if let size = ScreenshotImageLoader.imageSize(at: url) {
             return CaptureInfo(width: Int(size.width), height: Int(size.height), fileExtension: url.pathExtension, byteCount: bytes)
@@ -28,17 +29,63 @@ extension CaptureInfo {
     }
 }
 
+/// Runs what may open a dialog or a menu. Inside a task it would stop every other task of the app until it is closed.
+func runOutsideTasks(_ work: @escaping @MainActor () -> Void) {
+    RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { work() } }
+}
+
 /// A dialog of a card or a pin needs the keyboard. Once it is closed, the app that had the keyboard gets it back.
 struct KeyboardLoan {
     private let owner = NSApp.isActive ? nil : NSWorkspace.shared.frontmostApplication
 
     init() { NSApp.activate(ignoringOtherApps: true) }
 
-    func giveBack() { owner?.activate() }
+    /// Whoever went to a third app meanwhile stays there. macOS lets another app come to the front only when the active
+    /// one makes way for it.
+    func giveBack() {
+        guard let owner, NSApp.isActive else { return }
+        NSApp.yieldActivation(to: owner)
+        owner.activate(from: .current)
+    }
 }
 
-/// The share menu of macOS. The keyboard goes back when nobody chooses a service. A chosen one may open its own window.
-private final class SharePicker: NSObject, NSSharingServicePickerDelegate {
+extension RecordingDeliverable {
+    /// The film that shows the present edits, when it is rendered. A movie outside a package is its own film.
+    static func finishedFilm(for mediaURL: URL) -> URL? {
+        guard !needsRender(for: mediaURL) else { return nil }
+        guard let session = session(for: mediaURL), VideoExportContainer(fileExtension: mediaURL.pathExtension) != nil else { return mediaURL }
+        return session.existingFinalURL ?? mediaURL
+    }
+
+    /// What a drag can take at once: the film, or the footage of a recording that nobody edited. Nil while the film of
+    /// an edited one is missing, because its footage would show what was cut away.
+    static func draggableFile(for mediaURL: URL) -> URL? {
+        finishedFilm(for: mediaURL) ?? (session(for: mediaURL)?.effectiveEditDocument() == nil ? mediaURL : nil)
+    }
+
+    /// The film for another app, under the name of the recording. The editor deletes its own film with the next change.
+    /// A picture, or a movie from elsewhere, is given as it is.
+    static func fileForOtherApps(of mediaURL: URL) async throws -> URL {
+        let film = try await resolve(for: mediaURL)
+        return session(for: mediaURL) == nil ? film : try ScreenshotFileActions.captureNamedFile(for: film, of: mediaURL)
+    }
+}
+
+extension AnnotationEditorModel {
+    private static let openModels = NSHashTable<AnnotationEditorModel>.weakObjects()
+
+    func setOpen(_ isOpen: Bool) {
+        if isOpen { Self.openModels.add(self) } else { Self.openModels.remove(self) }
+    }
+
+    /// Whether an image editor draws on this file. Its shapes keep the places that they have on the picture it loaded.
+    static func isEditing(_ file: URL) -> Bool {
+        openModels.allObjects.contains { [$0.sourceURL, $0.baseImageURL].contains { $0?.standardizedFileURL == file.standardizedFileURL } }
+    }
+}
+
+/// The share menu of macOS. The keyboard goes back when nobody chooses a service, or when the chosen one is done.
+private final class SharePicker: NSObject, NSSharingServicePickerDelegate, NSSharingServiceDelegate {
     private static var current: SharePicker?
     private let keyboard = KeyboardLoan()
 
@@ -50,14 +97,36 @@ private final class SharePicker: NSObject, NSSharingServicePickerDelegate {
     }
 
     func sharingServicePicker(_ sharingServicePicker: NSSharingServicePicker, didChoose service: NSSharingService?) {
-        if service == nil { keyboard.giveBack() }
+        if service == nil { finish() }
+    }
+
+    func sharingServicePicker(_ sharingServicePicker: NSSharingServicePicker,
+                              delegateFor sharingService: NSSharingService) -> NSSharingServiceDelegate? { self }
+
+    func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) { finish() }
+
+    func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: Error) { finish() }
+
+    private func finish() {
+        keyboard.giveBack()
         Self.current = nil
     }
 }
 
 extension ScreenshotFileActions {
-    /// Asks for a place and a name. False when nobody chose one.
-    static func saveAs(_ url: URL) async throws -> Bool {
+    /// How many pixels of a capture make one point. Its original says so when it comes from macOS.
+    /// One that does not say is as sharp as the screen, as far as anyone knows.
+    static func pixelsPerPoint(of url: URL, otherwise screenScale: CGFloat) -> CGFloat {
+        let original = DeckStaging.isStaged(url) ? DeckStaging.rawURL(for: url)
+            : HistoryStore.shared.record(matching: url).map { HistoryStore.shared.urlForRecord($0) } ?? url
+        guard let source = CGImageSourceCreateWithURL(original as CFURL, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let resolution = properties[kCGImagePropertyDPIWidth] as? CGFloat, resolution > 0 else { return screenScale }
+        return resolution / 72
+    }
+
+    /// Asks for a place and a name.
+    static func savePanel(for url: URL) -> NSSavePanel {
         let isVideo = PreviewOverlay.isVideo(url)
         let panel = NSSavePanel()
         if isVideo {
@@ -74,13 +143,18 @@ extension ScreenshotFileActions {
         }
         panel.directoryURL = BetterShotPreferences.exportDirectory
         panel.canCreateDirectories = true
+        return panel
+    }
+
+    /// False when nobody chose a place.
+    static func save(_ url: URL, with panel: NSSavePanel) async throws -> Bool {
         let keyboard = KeyboardLoan()
         let response: NSApplication.ModalResponse = await withCheckedContinuation { continuation in
             panel.begin { continuation.resume(returning: $0) }
         }
         keyboard.giveBack()
         guard response == .OK, let destination = panel.url else { return false }
-        if isVideo {
+        if PreviewOverlay.isVideo(url) {
             try await VideoFileActions.save(from: RecordingDeliverable.resolve(for: url), to: destination)
         } else {
             try save(from: url, to: destination)
@@ -91,10 +165,8 @@ extension ScreenshotFileActions {
 
 /// What the keys and the right-click menu of a card do beyond its tools.
 extension PreviewOverlay {
-    /// While a card shares or its file is in use, only Close works.
     func press(_ key: CardKey, for url: URL) {
-        guard items.contains(url),
-              key == .close || (transferStatus(for: url) == nil && busyItems[url] == nil) else { return }
+        guard takes(key, for: url) else { return }
         switch key {
         case .copy: copy(url)
         case .save: save(url)
@@ -119,10 +191,23 @@ extension PreviewOverlay {
 
     func saveAs(_ url: URL, inverted: Bool = false) {
         guard let file = retainedURL(for: url) else { return }
-        let closes = closes(after: .save, inverted: inverted)
+        let closes = closes(after: .save, inverted: inverted), panel = ScreenshotFileActions.savePanel(for: file)
         whileBusy(url, "Saving…", failure: "Couldn’t save capture") { [self] in
-            if try await ScreenshotFileActions.saveAs(file), closes { remove(url) }
+            if try await ScreenshotFileActions.save(file, with: panel), closes { remove(url) }
         }
+    }
+
+    /// What leaves the deck with a drag. An edited recording without its film stays, and gets the film for the next drag.
+    func dragItem(of url: URL) -> NSItemProvider? {
+        let file = DeckStaging.retain(url)
+        guard !DeckStaging.isStaged(file) else { return nil }
+        guard RecordingDeliverable.draggableFile(for: file) != nil else {
+            whileBusy(url, "Preparing…", failure: "Couldn’t prepare recording") { _ = try await RecordingDeliverable.resolve(for: file) }
+            // Nobody takes this type, so the drag that began ends without a file.
+            return NSItemProvider(item: NSData(), typeIdentifier: "com.bettershot.preparing")
+        }
+        closeAfterDrag(url)
+        return try? ScreenshotFileActions.dragItemProvider(for: file, of: url)
     }
 
     /// The apps that open this kind of file, the usual one first.
@@ -135,7 +220,7 @@ extension PreviewOverlay {
     func open(_ url: URL, with app: URL) {
         guard let file = retainedURL(for: url) else { return }
         whileBusy(url, "Opening…", failure: "Couldn’t open capture") {
-            _ = try await NSWorkspace.shared.open([RecordingDeliverable.resolve(for: file)], withApplicationAt: app,
+            _ = try await NSWorkspace.shared.open([RecordingDeliverable.fileForOtherApps(of: file)], withApplicationAt: app,
                                                   configuration: NSWorkspace.OpenConfiguration())
         }
     }
@@ -145,9 +230,13 @@ extension PreviewOverlay {
         guard let file = retainedURL(for: url) else { return }
         whileBusy(url, "Preparing…", failure: "Couldn’t share capture", keepsCard: true) { [self] in
             let named = try ScreenshotFileActions.captureNamedFile(for: await RecordingDeliverable.resolve(for: file), of: file)
-            guard let panel, let view = panel.contentView, let frame = frame(of: url) else { return }
-            SharePicker.show(named, relativeTo: view.convert(panel.convertFromScreen(frame), from: nil),
-                of: view, preferredEdge: position == .bottomLeft ? .maxX : .minX)
+            // The deck can be hidden, and the card closed, before the film of a recording is ready.
+            if isHidden, items.contains(url) { toggleVisibility() }
+            guard let panel, let view = panel.contentView, let frame = frame(of: url) else {
+                throw CocoaError(.fileReadUnknown, userInfo: [NSLocalizedDescriptionKey: "Its card is closed. Open the capture from History and share it again."])
+            }
+            let place = view.convert(panel.convertFromScreen(frame), from: nil), edge: NSRectEdge = position == .bottomLeft ? .maxX : .minX
+            runOutsideTasks { SharePicker.show(named, relativeTo: place, of: view, preferredEdge: edge) }
         }
     }
 
@@ -179,34 +268,45 @@ extension PreviewOverlay {
     /// Turns the picture, the untouched original, and every other copy that this capture has.
     func turn(_ url: URL, _ transform: AnnotationImageTransform) {
         whileBusy(url, "Updating…", failure: "Couldn’t change the image") { [self] in
-            guard !hasEdits(url) else {
-                throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "It has edits. Turn it in the editor instead."])
-            }
             var files = DeckStaging.isStaged(url) ? [url, DeckStaging.rawURL(for: url)] : [url]
             if let record = HistoryStore.shared.record(matching: DeckStaging.retainedURL(for: url) ?? url) {
                 files += MediaGalleryItem.item(for: record)?.ownFiles() ?? []
             }
-            var turned: [(file: URL, result: URL)] = []
-            defer { turned.forEach { try? FileManager.default.removeItem(at: $0.result) } }
-            // All of them are turned before the first one is replaced, so a file that nobody can read changes nothing.
-            for file in files where !turned.contains(where: { $0.file.standardizedFileURL == file.standardizedFileURL })
-                && FileManager.default.fileExists(atPath: file.path)
-                && UTType(filenameExtension: file.pathExtension)?.conforms(to: .image) == true {
-                guard let result = transform.apply(to: file)?.url else { throw CocoaError(.fileReadCorruptFile) }
-                turned.append((file, result))
-            }
-            // The card's own file goes first. The save folder can refuse the change, and then nothing has changed yet.
-            for (file, result) in turned {
-                try ScreenshotFileActions.replaceExistingExport(from: result, at: file,
-                                                                compressionQuality: BetterShotPreferences.compressionQuality)
-            }
-            reload(url)
+            let refusal = hasEdits(url) ? "It has edits. Turn it in the editor instead."
+                : files.contains(where: AnnotationEditorModel.isEditing) ? "It is open in the editor. Turn it there instead." : nil
+            if let refusal { throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: refusal]) }
+            let quality = BetterShotPreferences.compressionQuality
+            let picture = HistoryStore.ThumbnailSource(url: url, kind: .screenshot)
+            let size = max(cardSize.thumbnailSize.width, cardSize.thumbnailSize.height) * 2
+            let thumbnail = try await Task.detached { [files] in
+                try Self.turn(files, transform, compressionQuality: quality)
+                return HistoryStore.decodeThumbnail(picture, maxSize: size)
+            }.value
+            reload(url, thumbnail)
+        }
+    }
+
+    nonisolated private static func turn(_ files: [URL], _ transform: AnnotationImageTransform, compressionQuality: Double) throws {
+        var turned: [(file: URL, result: URL)] = []
+        defer { turned.forEach { try? FileManager.default.removeItem(at: $0.result) } }
+        // All of them are turned before the first one is replaced, so a file that nobody can read changes nothing.
+        for file in files where !turned.contains(where: { $0.file.standardizedFileURL == file.standardizedFileURL })
+            && FileManager.default.fileExists(atPath: file.path)
+            && UTType(filenameExtension: file.pathExtension)?.conforms(to: .image) == true {
+            guard let result = transform.apply(to: file)?.url else { throw CocoaError(.fileReadCorruptFile) }
+            turned.append((file, result))
+        }
+        // The card's own file goes first. The save folder can refuse the change, and then nothing has changed yet.
+        for (file, result) in turned {
+            try ScreenshotFileActions.replaceExistingExport(from: result, at: file, compressionQuality: compressionQuality)
         }
     }
 
     /// One pixel for each point, for places that show a Retina capture at twice its size.
     func copyAt1x(_ url: URL, inverted: Bool = false) {
-        let scale = pixelsPerPoint(of: url)
+        // The card can close afterwards, and the clipboard has only the small picture.
+        guard retainedURL(for: url) != nil else { return }
+        let scale = ScreenshotFileActions.pixelsPerPoint(of: url, otherwise: currentScreen?.backingScaleFactor ?? 1)
         guard scale > 1 else { return copy(url, inverted: inverted) }
         let closes = closes(after: .copy, inverted: inverted)
         whileBusy(url, "Preparing…", failure: "Copy Failed") { [self] in
@@ -216,18 +316,6 @@ extension PreviewOverlay {
             try ScreenshotFileActions.copyPNGToClipboard(from: small, of: url)
             finishCopy(of: url, closes: closes)
         }
-    }
-
-    /// The original says so when it comes from a Retina display. Otherwise the screen of the card is the best guess.
-    private func pixelsPerPoint(of url: URL) -> CGFloat {
-        let original = DeckStaging.isStaged(url) ? DeckStaging.rawURL(for: url)
-            : HistoryStore.shared.record(matching: url).map { HistoryStore.shared.urlForRecord($0) } ?? url
-        if let source = CGImageSourceCreateWithURL(original as CFURL, nil),
-           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-           let resolution = properties[kCGImagePropertyDPIWidth] as? CGFloat, resolution > 72 {
-            return resolution / 72
-        }
-        return currentScreen?.backingScaleFactor ?? 1
     }
 
     nonisolated private static func writePNG(of url: URL, scaledBy scale: CGFloat, to destinationURL: URL) throws {
@@ -260,8 +348,11 @@ extension PreviewOverlay {
             if let item = HistoryStore.shared.record(matching: file).flatMap({ MediaGalleryItem.item(for: $0) }) {
                 try item.deleteLocal(trash: trash)
             } else {
+                // A picture of one's own that was edited or shared here. Its shared link stays in the gallery.
+                let edits = ScreenshotHistoryStore.shared, entries = edits.items.filter { $0.url.standardizedFileURL == file.standardizedFileURL }
                 for owned in MediaGalleryItem.localFiles(for: file, kind: CaptureKind.resolved(for: file))
                 where FileManager.default.fileExists(atPath: owned.path) { try trash(owned) }
+                try edits.forgetLocalItems(ids: Set(entries.map(\.id)))
             }
             forget(url)
         } catch {

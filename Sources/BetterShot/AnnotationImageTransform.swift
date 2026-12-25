@@ -34,20 +34,25 @@ enum AnnotationImageTransform: CaseIterable {
         }
     }
 
-    func pixelSize(for size: CGSize) -> CGSize {
+    nonisolated func pixelSize(for size: CGSize) -> CGSize {
         switch self {
         case .rotateLeft, .rotateRight: CGSize(width: size.height, height: size.width)
         case .flipHorizontal, .flipVertical: size
         }
     }
 
-    func matrix(for size: CGSize) -> Mat {
+    nonisolated func affineTransform(for size: CGSize) -> CGAffineTransform {
         switch self {
-        case .rotateLeft: Mat(0, -1, 1, 0, 0, size.width)
-        case .rotateRight: Mat(0, 1, -1, 0, size.height, 0)
-        case .flipHorizontal: Mat(-1, 0, 0, 1, size.width, 0)
-        case .flipVertical: Mat(1, 0, 0, -1, 0, size.height)
+        case .rotateLeft: CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: size.width)
+        case .rotateRight: CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: size.height, ty: 0)
+        case .flipHorizontal: CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: size.width, ty: 0)
+        case .flipVertical: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: size.height)
         }
+    }
+
+    func matrix(for size: CGSize) -> Mat {
+        let transform = affineTransform(for: size)
+        return Mat(transform.a, transform.b, transform.c, transform.d, transform.tx, transform.ty)
     }
 
     func applying(to shape: AnnoShape, imageSize: CGSize) -> AnnoShape {
@@ -70,7 +75,8 @@ enum AnnotationImageTransform: CaseIterable {
     }
 
     /// Writes a private full-resolution PNG; never mutates the capture or stores EXIF rotation.
-    func apply(to url: URL) -> (url: URL, pixelSize: CGSize)? {
+    /// A large picture takes a while, so a caller can run it off the main actor.
+    nonisolated func apply(to url: URL) -> (url: URL, pixelSize: CGSize)? {
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
               let image = CGImageSourceCreateImageAtIndex(source, 0, options) else { return nil }
@@ -85,7 +91,7 @@ enum AnnotationImageTransform: CaseIterable {
         context.setBlendMode(.copy)
         context.translateBy(x: 0, y: outputSize.height)
         context.scaleBy(x: 1, y: -1)
-        context.concatenate(matrix(for: sourceSize).cgAffineTransform)
+        context.concatenate(affineTransform(for: sourceSize))
         context.translateBy(x: 0, y: sourceSize.height)
         context.scaleBy(x: 1, y: -1)
         context.draw(image, in: CGRect(origin: .zero, size: sourceSize))

@@ -26,9 +26,13 @@ final class PreviewOverlay {
     private var focusedActions: Set<URL> = []
     /// The card that has the keyboard, by itself or through one of its tools.
     @ObservationIgnored private var focusedCard: URL?
-    /// Where the pointer lay when a card came up, or when a key went to the app in front.
-    /// Until it moves, the keyboard is not meant for a card.
+    /// Where the pointer lay when a card came up or slid under it, or when a key went to the app in front.
+    /// Until it moves a few points away, the keyboard is not meant for a card.
     @ObservationIgnored private var idlePointer: NSPoint?
+    /// When a key last went to the app in front. Nothing else about such a key is kept.
+    @ObservationIgnored private var lastTyping: TimeInterval = 0
+    /// Checks put the pointer where they need it.
+    @ObservationIgnored var pointerLocation: () -> NSPoint = { NSEvent.mouseLocation }
     /// The key that a card took last. Its repeats go nowhere, or a long ⌘W would also close a window of the app in front.
     @ObservationIgnored private var claimedKey: Int64?
     @ObservationIgnored private var activeSwipe: CardSwipe?
@@ -40,6 +44,8 @@ final class PreviewOverlay {
     private(set) var shareStatuses: [URL: TransferStatus] = [:]
     private var shareIDs: [URL: UUID] = [:]
     private var shareTasks: [URL: Task<Void, Never>] = [:]
+    /// The untouched original of each capture that uploads. A closed card has given its own file away.
+    @ObservationIgnored private var sharedOriginals: [URL: URL] = [:]
     /// The share that the toast at the top of the screen shows. It can outlive its card.
     private(set) var toastURL: URL? {
         didSet {
@@ -83,7 +89,9 @@ final class PreviewOverlay {
         while items.count > Self.maxItems {
             // Keep active transfers and files in use in the deck; evict the oldest idle card.
             guard let evicted = items.first(where: { shareIDs[$0] == nil && busyItems[$0] == nil }) else { break }
-            remove(evicted)
+            close(evicted)
+            // This capture is nowhere else yet, so the deck is one card longer.
+            if items.contains(evicted) { break }
         }
         targetScreen = screen
 
@@ -110,10 +118,20 @@ final class PreviewOverlay {
         discardAfterViewUpdate([url])
     }
 
-    /// The capture itself is gone, so its upload ends with its card.
+    /// The capture itself is gone, so its upload and its card end, whichever of its files they go by.
+    /// A card with staged files stays, because those can make a new copy.
     func forget(_ url: URL) {
-        cancelShare(for: url)
-        remove(url)
+        let capture = Self.identity(of: url)
+        for (shared, original) in sharedOriginals where [shared, original].contains(where: { Self.identity(of: $0) == capture }) {
+            cancelShare(for: shared)
+        }
+        for card in items where Self.identity(of: card) == capture { remove(card) }
+    }
+
+    /// A recording is its package, and any file in it can have the card. The package may be gone from the disk already.
+    private static func identity(of url: URL) -> String {
+        let package = [url, url.deletingLastPathComponent()].first { $0.pathExtension == RecordingSession.directoryExtension }
+        return (package ?? url).standardizedFileURL.path
     }
 
     /// Closes the card, not the capture: one that only the deck has goes to History first.
@@ -169,7 +187,7 @@ final class PreviewOverlay {
             teardownPanel()
         }
         guard isPresented, !items.isEmpty else { return }
-        idlePointer = NSEvent.mouseLocation
+        idlePointer = pointerLocation()
         // Create on the final display to preserve hit testing across mixed DPI screens.
         if panel == nil { createPanel() }
         positionPanel()
@@ -280,7 +298,7 @@ final class PreviewOverlay {
         let closes = closes(after: .copy, inverted: inverted)
         if Self.isVideo(url) {
             whileBusy(url, "Preparing…", failure: "Copy Failed") { [self] in
-                try VideoFileActions.copyToClipboard(from: await RecordingDeliverable.resolve(for: url))
+                try VideoFileActions.copyToClipboard(from: await RecordingDeliverable.fileForOtherApps(of: url))
                 finishCopy(of: url, closes: closes)
             }
             return
@@ -314,9 +332,9 @@ final class PreviewOverlay {
     }
 
     /// The file of a card has new contents under the same name.
-    func reload(_ url: URL) {
-        thumbnails[url] = HistoryStore.decodeThumbnail(.init(url: url, kind: .screenshot),
-            maxSize: max(cardSize.thumbnailSize.width, cardSize.thumbnailSize.height) * 2)
+    func reload(_ url: URL, _ thumbnail: NSImage?) {
+        guard items.contains(url) else { return }
+        thumbnails[url] = thumbnail
         revisions[url, default: 0] += 1
     }
 
@@ -389,6 +407,7 @@ final class PreviewOverlay {
         let id = UUID()
         let closes = closes(after: .upload, inverted: inverted)
         cancelScheduledDismiss(for: url)
+        sharedOriginals[url] = HistoryStore.shared.record(matching: savedURL).map { HistoryStore.shared.urlForRecord($0) } ?? savedURL
         shareIDs[url] = id
         shareStatuses[url] = .working(stage: .processing, progress: nil)
         toastURL = url
@@ -430,7 +449,10 @@ final class PreviewOverlay {
     private func endShare(of url: URL) {
         shareIDs.removeValue(forKey: url)
         shareTasks.removeValue(forKey: url)
+        sharedOriginals.removeValue(forKey: url)
     }
+
+    func isSharing(_ url: URL) -> Bool { shareIDs[url] != nil }
 
     /// A failure brings the card back, because the capture still waits for its upload.
     private func failShare(of url: URL, _ headline: String, message: String) {
@@ -459,11 +481,12 @@ final class PreviewOverlay {
 
     /// Only this stops an upload. Closing its card does not.
     func cancelShare(for url: URL) {
-        shareTasks.removeValue(forKey: url)?.cancel()
-        if let id = shareIDs.removeValue(forKey: url) {
+        shareTasks[url]?.cancel()
+        if let id = shareIDs[url] {
             CloudUploader.shared.cancelUpload(for: id)
             shareStatuses.removeValue(forKey: url)
         }
+        endShare(of: url)
         if toastURL == url { dismissToast() }
         scheduleDismiss(for: url)
     }
@@ -547,6 +570,12 @@ final class PreviewOverlay {
         PreviewPanelPresenter.shared.openEditor(for: savedURL)
     }
 
+    /// The second click of a double click was not meant for this card: the first one closed another card in its place.
+    func click(_ tool: OverlayTool, on url: URL, event: NSEvent? = NSApp.currentEvent) {
+        if let event, event.type == .leftMouseUp, event.clickCount > 1 { return }
+        perform(tool, for: url, inverted: NSEvent.modifierFlags.contains(.option))
+    }
+
     /// `inverted` is a click with ⌥: the card closes when it would stay, and stays when it would close.
     func perform(_ tool: OverlayTool, for url: URL, inverted: Bool = false) {
         switch tool {
@@ -587,34 +616,58 @@ final class PreviewOverlay {
         geometry?.card(at: point).map { items[$0] }
     }
 
-    func updateHover(pointer: NSPoint = NSEvent.mouseLocation) {
-        let card = card(at: pointer)
+    func updateHover() {
+        let card = card(at: pointerLocation())
         if card != hoveredCard { hoveredCard = card }
     }
 
     /// Whether the card under the pointer takes this key before the app in front sees it.
-    func claimsKey(_ event: CGEvent, pointer: NSPoint = NSEvent.mouseLocation) -> Bool {
+    func claimsKey(_ event: CGEvent, at time: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-        guard event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return keyCode == claimedKey }
+        let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+        if isRepeat, keyCode == claimedKey { return true }
         claimedKey = nil
+        let pointer = pointerLocation()
         // Open menus, dialogs, and the shortcut recorder need these keys themselves.
-        guard AppPreferences.cardKeys, let url = card(at: pointer), pointer != idlePointer,
+        guard !isRepeat, AppPreferences.cardKeys, let url = card(at: pointer), hasMoved(to: pointer),
               NSWindow.windowNumber(at: pointer, belowWindowWithWindowNumber: 0) == panel?.windowNumber,
               NSApp.modalWindow == nil, RunLoop.main.currentMode != .eventTracking,
-              !ShortcutService.shared.isRecordingShortcut else { return false }
-        guard let key = NSEvent(cgEvent: event).flatMap({ CardKey($0) }) else {
+              !ShortcutService.shared.isRecordingShortcut,
+              let key = NSEvent(cgEvent: event).flatMap({ CardKey($0) }), takes(key, for: url),
+              key != .quickLook || mayTakeSpace(at: time) else {
             idlePointer = pointer
+            lastTyping = time
             return false
         }
         claimedKey = keyCode
-        Task { press(key, for: url) }
+        runOutsideTasks { [self] in
+            // The next card slides under the pointer now, and it may take the next key: ⌘W ⌘W closes two.
+            let idle = idlePointer
+            press(key, for: url)
+            idlePointer = idle
+        }
         return true
+    }
+
+    /// A trembling hand is not a decision.
+    private func hasMoved(to pointer: NSPoint) -> Bool {
+        idlePointer.map { hypot(pointer.x - $0.x, pointer.y - $0.y) >= 5 } ?? true
+    }
+
+    /// Space also ends a word in the app in front, and it presses a tool of the deck that has the keyboard.
+    private func mayTakeSpace(at time: TimeInterval) -> Bool {
+        time - lastTyping >= 1 && (panel?.isKeyWindow != true || focusedActions.isEmpty)
+    }
+
+    /// While a card shares or its file is in use, only Close works. Its other keys stay with the app in front.
+    func takes(_ key: CardKey, for url: URL) -> Bool {
+        items.contains(url) && (key == .close || (transferStatus(for: url) == nil && busyItems[url] == nil))
     }
 
     /// The same keys while the deck itself has the keyboard. Space goes to the focused control.
     func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard let key = CardKey(event), key != .quickLook,
-              let url = card(at: NSEvent.mouseLocation) ?? focusedCard ?? items.last else { return false }
+              let url = card(at: pointerLocation()) ?? focusedCard ?? items.last else { return false }
         if !event.isARepeat { press(key, for: url) }
         return true
     }
@@ -723,7 +776,9 @@ final class PreviewOverlay {
         }
 
         panel.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: panelSize), display: true)
+        let hovered = hoveredCard
         updateHover()
+        if hoveredCard != hovered { idlePointer = pointerLocation() }
         positionToast()
     }
 
@@ -922,17 +977,9 @@ struct PreviewCardView: View {
                         .clipped()
                         .contentShape(Rectangle())
                         .onTapGesture {
-                            openEditor()
+                            overlay.click(.edit, on: url)
                         }
-                        .onDrag {
-                            overlay.closeAfterDrag(url)
-                            let retainedURL = DeckStaging.retain(url)
-                            if !DeckStaging.isStaged(retainedURL),
-                               let provider = try? ScreenshotFileActions.dragItemProvider(for: retainedURL, of: url) {
-                                return provider
-                            }
-                            return NSItemProvider(object: image)
-                        }
+                        .onDrag { overlay.dragItem(of: url) ?? NSItemProvider(object: image) }
 
                     if isVideo {
                         Image(systemName: "play.circle.fill")
@@ -999,15 +1046,14 @@ struct PreviewCardView: View {
             overlay.press(.quickLook, for: url)
             return .handled
         }
-        .contextMenu {
-            if overlay.transferStatus(for: url) == nil { CardMenu(overlay: overlay, url: url, apps: apps) }
-        }
+        .contextMenu { CardMenu(overlay: overlay, url: url, apps: apps) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(isVideo ? "Recording preview" : "Screenshot preview")
         .task(id: url) { await loadThumbnail() }
         .task(id: isActive) {
             guard isActive else { return }
-            if info == nil { info = await CaptureInfo.load(from: url) }
+            // The film of a recording can be rendered, or drop out of date, while its card is up.
+            if info == nil || RecordingDeliverable.session(for: url) != nil { info = await CaptureInfo.load(from: url) }
             if apps.isEmpty { apps = PreviewOverlay.apps(toOpen: url) }
         }
         .disabled(overlay.busyItems[url] != nil)
@@ -1056,7 +1102,7 @@ struct PreviewCardView: View {
                 .allowsHitTesting(false)
             OverlayToolArrangement(scale: controlScale) { slot in
                 if let tool = OverlayToolLayout(data: layoutData).assignments[slot] {
-                    Button { overlay.perform(tool, for: url, inverted: NSEvent.modifierFlags.contains(.option)) } label: {
+                    Button { overlay.click(tool, on: url) } label: {
                         OverlayToolLabel(tool: tool, slot: slot, scale: controlScale)
                     }
                     .buttonStyle(.plain)

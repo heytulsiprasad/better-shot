@@ -58,7 +58,8 @@ subtitles and teleprompter speech tracking need macOS 26.
 - **Sharing:** browse everything in the Media Gallery, and share links through your own
   Cloudflare R2 bucket.
 
-Original captures and source recordings are never modified.
+Editing never changes the original capture or the source recording. Only Rotate and Flip on a
+preview card turn the original as well.
 
 <details>
 <summary>See the video editor</summary>

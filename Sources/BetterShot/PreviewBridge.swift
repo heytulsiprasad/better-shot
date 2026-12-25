@@ -17,7 +17,9 @@ final class ScreenshotPreviewStack {
         true
     }
 
-    func dismissRecordingSession(_ directoryURL: URL) {}
+    func dismissRecordingSession(_ directoryURL: URL) {
+        PreviewOverlay.shared.forget(directoryURL)
+    }
 }
 
 /// Layout constant from BetterShot's preview peek pill; the editors reserve

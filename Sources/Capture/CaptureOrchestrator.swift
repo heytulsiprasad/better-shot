@@ -216,30 +216,34 @@ final class CaptureOrchestrator {
         }
 
         let overlay = PreviewOverlay.shared
-        overlay.show(url: displayURL, on: captureScreen, thumbnail: thumbnail)
+        // A capture gets a card only when it keeps one. A full deck gives up its oldest card for it, and a hidden one comes back.
+        func showCard() { overlay.show(url: displayURL, on: captureScreen, thumbnail: thumbnail) }
         if saveFailed {
+            showCard()
             overlay.showSaveFailure(for: displayURL)
             return
         }
         var keepsCard = next.contains(.showOverlay) && !next.contains(.annotate)
         var uploadURL = displayURL
         if next.contains(.pin) || !keepsCard {
-            // Whatever leaves the deck needs its own copy. Without one the card stays, so nothing is lost.
+            // Whatever has no card needs its own copy. Without one it gets a card after all, so nothing is lost.
             let retainedURL = DeckStaging.retain(displayURL)
-            guard !DeckStaging.isStaged(retainedURL) else { return }
+            guard !DeckStaging.isStaged(retainedURL) else { return showCard() }
             if next.contains(.pin) { PinnedScreenshotController.shared.pin(url: retainedURL, on: captureScreen) }
             // An original that could not be prepared is not in History. Its card is the only way to it.
             if !next.contains(.annotate), HistoryStore.shared.record(matching: retainedURL) == nil { keepsCard = true }
-            if !keepsCard { uploadURL = retainedURL }
-        }
-        if next.contains(.annotate) {
-            overlay.openAnnotateEditor(for: displayURL)
-        } else if !keepsCard {
-            overlay.remove(displayURL)
-            // The toast of an upload takes the same place.
-            if next.contains(.save), !next.contains(.upload) {
-                ToastWindow.shared.show(message: "Screenshot saved!", on: captureScreen)
+            if !keepsCard {
+                uploadURL = retainedURL
+                DeckStaging.discard(displayURL)
             }
+        }
+        if keepsCard {
+            showCard()
+        } else if next.contains(.annotate) {
+            PreviewPanelPresenter.shared.openEditor(for: uploadURL)
+        } else if next.contains(.save), !next.contains(.upload) {
+            // The toast of an upload takes the same place.
+            ToastWindow.shared.show(message: "Screenshot saved!", on: captureScreen)
         }
         if next.contains(.upload) { overlay.share(uploadURL) }
     }
