@@ -107,12 +107,15 @@ enum RecordingSessionRenderer {
             width: canvasSize.width / CGFloat(recordingPointScale),
             height: canvasSize.height / CGFloat(recordingPointScale)
         )
-        let capture = PointerStreamSanitizer.sanitize(
-            session.loadPointerCapture() ?? PointerCaptureFile(),
-            options: PointerSanitizeOptions(
-                recordingSizeInPoints: recordingPointSize
-            )
-        ).sanitizedCapture
+        // Off the main actor, because the sidecar of a long recording is megabytes of JSON.
+        let capture = await Task.detached(priority: .userInitiated) {
+            PointerStreamSanitizer.sanitize(
+                session.loadPointerCapture() ?? PointerCaptureFile(),
+                options: PointerSanitizeOptions(
+                    recordingSizeInPoints: recordingPointSize
+                )
+            ).sanitizedCapture
+        }.value
         var style = document?.style.value ?? RecordingStudioDefaults.style
         // Selecting a camera means the default delivered recording includes
         // it; a saved Studio project that explicitly hid the bubble wins.
