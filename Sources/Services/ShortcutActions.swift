@@ -89,13 +89,7 @@ extension ShortcutService {
             panel.message = "Choose images or projects to annotate in BetterShot."
             NSApp.activate(ignoringOtherApps: true)
             if panel.runModal() == .OK {
-                for url in panel.urls {
-                    if url.pathExtension.lowercased() == AnnotationProjectPackage.pathExtension {
-                        AnnotationProjectFile.open(url)
-                    } else {
-                        PreviewPanelPresenter.shared.openEditor(for: url)
-                    }
-                }
+                for url in panel.urls { await OpenedFile.open(url) }
             }
         case .ocrFile:
             await FileTextRecognition.chooseFiles(on: screen)

@@ -29,14 +29,12 @@ enum AnnotationProjectFile {
     }
 
     /// Opens a project in an editor window. The project itself stays as it is.
-    static func open(_ url: URL) {
-        Task {
-            do {
-                PreviewPanelPresenter.shared.openEditor(for: try await unpack(url))
-            } catch {
-                ToastWindow.shared.show(isError: true, title: "Couldn’t open project",
-                    message: error.localizedDescription, systemIcon: "exclamationmark.triangle")
-            }
+    static func open(_ url: URL) async {
+        do {
+            PreviewPanelPresenter.shared.openEditor(for: try await unpack(url))
+        } catch {
+            ToastWindow.shared.show(isError: true, title: "Couldn’t open project",
+                message: error.localizedDescription, systemIcon: "exclamationmark.triangle")
         }
     }
 

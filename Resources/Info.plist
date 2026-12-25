@@ -37,6 +37,20 @@
     <array>
         <dict>
             <key>CFBundleTypeName</key>
+            <string>BetterShot Project</string>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Owner</string>
+            <key>LSTypeIsPackage</key>
+            <true/>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>com.bettershot.project</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
             <string>Image</string>
             <key>CFBundleTypeRole</key>
             <string>Editor</string>

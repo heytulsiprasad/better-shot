@@ -379,6 +379,14 @@ private func checkProjects(capture: URL, picture: AnnoPicture, folder: URL) asyn
     let text = String(decoding: json, as: UTF8.self)
     expect(!text.contains("Private.png") && !text.contains(folder.lastPathComponent), "No path of this Mac goes along")
 
+    // The way of a double click in Finder.
+    var handed: [URL] = []
+    let handler = PreviewPanelPresenter.shared.onAnnotate
+    PreviewPanelPresenter.shared.onAnnotate = { handed.append($0) }
+    await OpenedFile.open(project)
+    PreviewPanelPresenter.shared.onAnnotate = handler
+    expect(handed.map(\.lastPathComponent) == ["Plan.png"], "A project opens in the image editor, got \(handed)")
+
     let opened = try await AnnotationProjectFile.unpack(project)
     expect(opened.lastPathComponent == "Plan.png")
     let reopened = AnnotationEditorModel()
