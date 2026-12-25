@@ -63,7 +63,10 @@ submenu() {
   local try; ui move "$@"; SUB=""
   for try in $(seq 1 100); do
     SUB="$(ui windows BetterShot | awk -v main="$MX" -v row="$2" '$2 >= 100 && $5 > 60 && $3 != main && $4 <= row && $4 + $6 > row { print $3 + 60, $4 + 17; exit }')"
-    [ -n "$SUB" ] && { if [ "${STAGE:-}" = retina ]; then sleep 2; else sleep 0.6; fi; return; }; sleep 0.1
+    [ -n "$SUB" ] && { if [ "${STAGE:-}" = retina ]; then sleep 2; else sleep 0.6; fi; return; }
+    # Sometimes the menu misses the last movement, or it has closed.
+    [ $((try % 20)) = 0 ] && { ui windows BetterShot | awk -v main="$MX" '$2 >= 100 && $3 == main { n++ } END { exit !n }' || menu $(place 1); ui move $(($1 + try / 20 % 2 * 6)) "$2"; }
+    sleep 0.1
   done
   note "NO SUBMENU"; return 1
 }
@@ -185,7 +188,8 @@ recording() {
   local files cards try start; files=$(files); cards=$(cards)
   ui key 23 cmd,shift; ui wait BetterShot 500 100 > /dev/null; sleep 0.8; photo recording-options
   ui ax press BetterShot "Display - record the whole screen" || ui key 36      # with two displays this button is a menu, and Return takes this display
-  sleep 4; photo recording-runs; start=$(now); ui key 15 ctrl,opt
+  sleep 4; for try in $(seq 1 300); do ui ax tree BetterShot | grep -q 'Stop and save recording, 0[0-9]:0[1-9]' && break; sleep 0.2; done      # not while it is preparing
+  photo recording-runs; start=$(now); ui key 15 ctrl,opt
   for try in $(seq 1 600); do [ "$(files)" -gt "$files" ] && break; sleep 0.2; done; note "saved $(($(now) - start)) ms after Stop"
   check "a recording is saved and copied, and it gets a card" is 'echo "$(files) $(cards) $(ui clip | cut -c1-4)"' "$((files + 1)) $((cards + 1)) file"
   note "the recording: $(newest | sed 's/.*\.//'), clipboard: $(ui clip | head -1)"
