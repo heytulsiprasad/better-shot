@@ -8,7 +8,7 @@
 //   ui drag x1 y1 x2 y2 [mods] [ms to wait before letting go]
 //   ui scroll dx dy [mods] [events]           pixel scrolling, negative dy scrolls down
 //   ui swipe dx dy [events] [ms to rest]      two fingers on a trackpad, positive dx to the right and dy down, then they lift
-//   ui clip                                   what the clipboard holds: "image", or the text
+//   ui clip                                   what the clipboard holds: "image", "file mov", or the text
 //   ui front                                  the app in front, and the app that gets the keys
 //   ui windows [owner]                        on-screen windows: number level x y w h owner | title
 //   ui wait <owner> <min w> <min h> [ms] [max w]  waits for a window of that size, prints the milliseconds; fails after 10 s
@@ -188,7 +188,8 @@ case "swipe":
     fingers(4, 0, 0)
 case "clip":
     let board = NSPasteboard.general
-    print(board.availableType(from: [.png, .tiff]) != nil ? "image" : board.string(forType: .string) ?? "nothing")
+    let file = board.string(forType: .fileURL).flatMap(URL.init(string:))
+    print(board.availableType(from: [.png, .tiff]) != nil ? "image" : file.map { "file \($0.pathExtension)" } ?? board.string(forType: .string) ?? "nothing")
 case "windows":
     for (window, bounds) in windows(args.count > 2 ? args[2] : nil) {
         print(window[kCGWindowNumber as String] ?? 0, window[kCGWindowLayer as String] ?? 0, Int(bounds.minX), Int(bounds.minY), Int(bounds.width), Int(bounds.height),

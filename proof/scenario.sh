@@ -1,6 +1,7 @@
 #!/bin/bash
 # What a person does with preview cards and pins, in the real app: the table in Settings, the details on hover, the card keys
-# while TextEdit is in front, Quick Look, Trash, swipes, the right-click menu, and a pin with its opacity, lock, and way back.
+# while TextEdit is in front, Quick Look, Trash, swipes, the right-click menu, a pin with its opacity, lock, and way back, and
+# what comes after a recording.
 source proof/lib.sh
 read -r W H _ <<< "$(ui size)"; note "screen: $(ui size)"
 WRONG=0
@@ -121,9 +122,21 @@ pins() {
   cut
 }
 
+# --- A recording, with Save and Copy on in its column of the table
+recording() {
+  local before cards; before=$(files); cards=$(cards)
+  ui key 23 cmd,shift; sleep 1.2; ui ax press BetterShot "Display - record the whole screen"; sleep 4; ui key 15 ctrl,opt
+  for try in $(seq 1 80); do [ "$(files)" -gt "$before" ] && break; sleep 0.25; done; sleep 0.8
+  check "a recording is saved and copied, and it gets a card" \
+    [ "$(($(files) - before)) $(($(cards) - cards)) $(ui clip | cut -c1-4)" = "1 1 file" ]
+  note "the recording: $(newest | sed 's/.*\.//'), clipboard: $(ui clip)"
+  ui move $(place 1); sleep 1; corner recording-details; menu; photo recording-menu; ui key 53; sleep 0.4
+}
+
 fresh
-hotkey 14 1 6144; hotkey 53 32 6144; hotkey 54 4 6144      # ⌃⌥S Settings, ⌃⌥U Unlock Pins, ⌃⌥H Hide / Show All Pins
+hotkey 14 1 6144; hotkey 53 32 6144; hotkey 54 4 6144; hotkey 41 15 6144   # ⌃⌥S Settings, ⌃⌥U Unlock Pins, ⌃⌥H Hide / Show All Pins, ⌃⌥R Stop
 pref bs_overlayDismissDelay -float 16                      # Never, because pictures take longer than a card stays
+pref afterCapture.recording.save -bool true; pref afterCapture.recording.copy -bool true
 launch 4
 settings
 # TextEdit in the middle, a Finder window for files on the left, and TextEdit in front.
@@ -138,6 +151,7 @@ option_and_trash
 swipes
 menus
 pins
+recording
 note "TextEdit has: $(text | cut -c1-160)"
 ui windows BetterShot > "$OUT/windows.txt"; ui ax tree BetterShot 8 > "$OUT/tree.txt"
 alive
