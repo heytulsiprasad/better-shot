@@ -20,6 +20,7 @@ nonisolated struct RecordingAudioSource: Equatable, Sendable {
     /// The recorder writes the system sound first and the microphone after it. When it was asked for
     /// both and the file has one track, the microphone is the one with a single channel. The sound of
     /// an imported movie counts as a microphone, because a voice on one side is what needs help there.
+    /// A recording that was recovered after a crash no longer knows what it was asked for.
     static func sources(
         channelCounts: [Int], recordsSystemAudio: Bool, recordsMicrophone: Bool
     ) -> [Self] {
@@ -27,7 +28,8 @@ nonisolated struct RecordingAudioSource: Equatable, Sendable {
             let isSystemAudio = switch (recordsSystemAudio, recordsMicrophone) {
             case (true, true): channelCounts.count > 1 ? index == 0 : channels > 1
             case (true, false): true
-            default: false
+            case (false, true): false
+            case (false, false): channelCounts.count > 1 && index == 0
             }
             return Self(role: isSystemAudio ? .systemAudio : .microphone, channels: channels)
         }

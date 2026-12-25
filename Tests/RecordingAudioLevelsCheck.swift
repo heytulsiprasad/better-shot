@@ -14,7 +14,9 @@ struct RecordingAudioLevelsCheck {
         precondition(roles([1], system: false, microphone: true) == [.microphone])
         precondition(roles([1], system: true, microphone: true) == [.microphone], "the system sound left no track")
         precondition(roles([2], system: true, microphone: true) == [.systemAudio], "the microphone left no track")
-        precondition(roles([2, 2], system: false, microphone: false) == [.microphone, .microphone], "an imported movie")
+        precondition(roles([2, 2], system: false, microphone: true) == [.microphone, .microphone], "an imported movie")
+        precondition(roles([2, 1], system: false, microphone: false) == [.systemAudio, .microphone], "a recovered recording")
+        precondition(roles([2], system: false, microphone: false) == [.microphone])
         precondition(roles([], system: true, microphone: true).isEmpty)
 
         var levels = RecordingAudioLevels()

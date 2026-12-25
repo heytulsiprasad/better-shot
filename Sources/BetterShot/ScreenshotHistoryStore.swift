@@ -238,8 +238,10 @@ final class ScreenshotHistoryStore {
     /// Adds a Studio recording to history without copying its potentially huge
     /// screen master. History owns the package and reopens the complete project
     /// (camera, event sidecar, and project edits), not a detached movie.
+    /// A movie from elsewhere is no capture: it would push the oldest one out
+    /// of a limited history.
     @discardableResult
-    func importRecordingSession(_ session: RecordingSession) async -> URL {
+    func importRecordingSession(_ session: RecordingSession, isCapture: Bool = true) async -> URL {
         let standardizedPath = session.directoryURL.standardizedFileURL.path
         if let existing = items.first(where: { $0.recordingSessionPath == standardizedPath }) {
             return existing.url
@@ -282,7 +284,9 @@ final class ScreenshotHistoryStore {
         )
         items.insert(item, at: 0)
         saveMetadata()
-        HistoryStore.shared.referenceCapture(at: session.screenURL, kind: .recording, filename: displayName)
+        if isCapture {
+            HistoryStore.shared.referenceCapture(at: session.screenURL, kind: .recording, filename: displayName)
+        }
         return session.deliverableURL
     }
 

@@ -16,6 +16,8 @@ final class RecordingGIFConversion {
     private let toast = TransferToastPanel()
     private var task: Task<Void, Never>?
     private var hasReported = false
+    /// One after another, because their cards share one place on the screen.
+    private static var last: Task<Void, Never>?
 
     private init(session: RecordingSession, screen: NSScreen?, completion: @escaping (URL?) -> Void) {
         self.session = session
@@ -30,9 +32,11 @@ final class RecordingGIFConversion {
     }
 
     private func run() {
-        let dockProgressID = DockExportProgressCoordinator.shared.start()
-        show(progress: 0)
+        let previous = Self.last
         task = Task {
+            await previous?.value
+            let dockProgressID = DockExportProgressCoordinator.shared.start()
+            show(progress: 0)
             var gif: URL?
             do {
                 gif = try await RecordingSessionRenderer.makeGIF(
@@ -51,9 +55,11 @@ final class RecordingGIFConversion {
             }
             task = nil
             DockExportProgressCoordinator.shared.finish(dockProgressID)
+            session.updateProjectMetadata { $0.awaitsGIF = nil }
             if gif != nil || !hasReported { completion(gif) }
             hasReported = true
         }
+        Self.last = task
     }
 
     private func show(progress: Double) {

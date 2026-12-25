@@ -61,14 +61,23 @@ enum RecordingSessionRenderer {
         settings: RecordingGIFSettings,
         onProgress: @escaping @Sendable (Double) -> Void
     ) async throws -> URL {
-        let configuration = try await configuration(
-            for: session, document: session.effectiveEditDocument(), gif: settings)
+        let document = session.effectiveEditDocument()
+        let configuration = try await configuration(for: session, document: document, gif: settings)
         let temporaryURL = try await RecordingStudioExporter().export(configuration, progress: onProgress)
         defer { try? FileManager.default.removeItem(at: temporaryURL) }
         try Task.checkCancellation()
-        try? FileManager.default.removeItem(at: session.gifURL)
-        try FileManager.default.moveItem(at: temporaryURL, to: session.gifURL)
-        return session.gifURL
+        return try session.installGIF(
+            movingFrom: temporaryURL, madeWith: RecordingGIFStamp(settings: settings, document: document))
+    }
+
+    /// The GIF of a recording that was made as one. When the recording was edited since then, it is made again.
+    static func ensureGIF(
+        for session: RecordingSession,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> URL {
+        if let fresh = session.freshGIFURL { return fresh }
+        return try await makeGIF(
+            for: session, settings: session.loadGIFStamp()?.settings ?? AppPreferences.recordingGIF, onProgress: onProgress)
     }
 
     /// Everything the project draws and plays, as the studio shows it.
@@ -206,7 +215,9 @@ enum RecordingSessionRenderer {
             masks: document?.masks ?? [],
             timeline3D: Recording3DTimeline(shots: document?.shots3D ?? [], duration: clipTimeline.duration),
             gif: gif,
-            keystrokeLook: document?.keystrokeLook ?? AppPreferences.recordingKeystrokeLook,
+            // Like in the studio, a project without a look keeps the one from before it could be changed.
+            keystrokeLook: document == nil
+                ? AppPreferences.recordingKeystrokeLook : document?.keystrokeLook ?? KeystrokeCaptionLook(),
             audioSources: await RecordingAudioSource.load(
                 from: try await asset.loadTracks(withMediaType: .audio), manifest: manifest),
             audioLevels: document?.audioLevels ?? RecordingAudioLevels()

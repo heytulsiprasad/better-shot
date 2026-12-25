@@ -57,7 +57,7 @@ nonisolated final class RecordingGIFWriter: @unchecked Sendable {
         let rowBytes = CVPixelBufferGetBytesPerRow(buffer)
 
         var area = CGRect(x: 0, y: 0, width: width, height: height)
-        if let pending {
+        if pending != nil {
             let changed = shown.withUnsafeBytes { old in
                 old.baseAddress.flatMap {
                     RecordingGIFFile.changedArea(from: $0, oldRowBytes: width * 4,
@@ -65,11 +65,11 @@ nonisolated final class RecordingGIFWriter: @unchecked Sendable {
                                                  width: width, height: height)
                 }
             }
-            if changed == nil, pending.delay + delay <= RecordingGIFFile.maximumDelay {
-                self.pending?.delay += delay
+            guard let changed else {
+                pending?.delay += delay
                 return
             }
-            area = changed ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+            area = changed
             try writePending()
         } else {
             shown = [UInt8](repeating: 0, count: width * height * 4)
@@ -87,10 +87,16 @@ nonisolated final class RecordingGIFWriter: @unchecked Sendable {
         try file.close()
     }
 
+    /// A delay has an upper limit. A picture that stays longer is stored again.
     private func writePending() throws {
         guard let pending else { return }
-        try file.write(contentsOf: RecordingGIFFile.control(delay: min(pending.delay, RecordingGIFFile.maximumDelay)))
-        try file.write(contentsOf: pending.image)
+        var rest = pending.delay
+        repeat {
+            let delay = min(rest, RecordingGIFFile.maximumDelay)
+            try file.write(contentsOf: RecordingGIFFile.control(delay: delay))
+            try file.write(contentsOf: pending.image)
+            rest -= delay
+        } while rest > 0
         self.pending = nil
     }
 

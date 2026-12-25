@@ -65,7 +65,7 @@ enum RecordingImport {
     private static func importAndEdit(_ url: URL, screen: NSScreen?) async {
         do {
             let session = try await importMovie(at: url)
-            let historyURL = await ScreenshotHistoryStore.shared.importRecordingSession(session)
+            let historyURL = await ScreenshotHistoryStore.shared.importRecordingSession(session, isCapture: false)
             RecordingProjectStore.shared.reload()
             PreviewPanelPresenter.shared.onEditVideo?(historyURL)
         } catch {

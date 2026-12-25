@@ -52,8 +52,7 @@ enum RecordingDeliverable {
         return URL(fileURLWithPath: path)
     }
 
-    /// The GIF of a recording is a finished file of its own. It needs no render and must not take the
-    /// place of the video.
+    /// The GIF of a recording that was made as one. It has a saved file of its own, beside that of the video.
     private static func isGIF(_ url: URL) -> Bool {
         url.pathExtension.lowercased() == "gif"
     }
@@ -91,25 +90,30 @@ enum RecordingDeliverable {
     /// True when resolving will have to encode, so callers can show progress
     /// instead of appearing to hang.
     static func needsRender(for mediaURL: URL) -> Bool {
-        guard !isGIF(mediaURL), let session = session(for: mediaURL) else { return false }
-        return session.freshFinalURL(matching: session.effectiveEditDocument()) == nil
+        guard let session = session(for: mediaURL) else { return false }
+        return isGIF(mediaURL)
+            ? session.freshGIFURL == nil
+            : session.freshFinalURL(matching: session.effectiveEditDocument()) == nil
     }
 
     /// The file to actually give the user. Renders the flattened deliverable
     /// when one is needed and caches it in the session, so a second Save or a
     /// later upload is a plain copy.
     static func resolve(for mediaURL: URL) async throws -> URL {
-        guard !isGIF(mediaURL), let session = session(for: mediaURL) else { return mediaURL }
+        guard let session = session(for: mediaURL) else { return mediaURL }
         guard needsRender(for: mediaURL) else {
-            return try await RecordingSessionRenderer.ensureDeliverable(for: session)
+            return isGIF(mediaURL) ? mediaURL : try await RecordingSessionRenderer.ensureDeliverable(for: session)
         }
 
         let dockProgressID = DockExportProgressCoordinator.shared.start()
         defer { DockExportProgressCoordinator.shared.finish(dockProgressID) }
-        return try await RecordingSessionRenderer.ensureDeliverable(for: session) { progress in
+        let report: @Sendable (Double) -> Void = { progress in
             Task { @MainActor in
                 DockExportProgressCoordinator.shared.update(dockProgressID, progress: progress)
             }
         }
+        return isGIF(mediaURL)
+            ? try await RecordingSessionRenderer.ensureGIF(for: session, onProgress: report)
+            : try await RecordingSessionRenderer.ensureDeliverable(for: session, onProgress: report)
     }
 }

@@ -1,41 +1,59 @@
-import Foundation
+import AppKit
+import Carbon.HIToolbox
 import ScreenCaptureKit
 
 enum RecordingCaptureEntry {
+    /// The recording that still counts down.
+    private static var pending: Task<Void, Never>?
+
     static func recordFullscreen(_ display: SCDisplay, output: RecordingOutput = AppPreferences.recordingOutput) {
-        Task {
-            await CaptureCountdownPresenter.shared.runIfNeeded(
-                seconds: BetterShotPreferences.recordingStartDelaySeconds,
-                displayID: display.displayID
-            )
-            ScreenRecordingManager.shared.startRecording(
-                source: ScreenRecordingSource(kind: .fullscreen(display)), output: output)
-        }
+        start(ScreenRecordingSource(kind: .fullscreen(display)), output: output, countdownOn: display.displayID)
     }
 
     static func recordWindow(_ window: SCWindow, output: RecordingOutput = AppPreferences.recordingOutput) {
-        Task {
-            let displayID = ActiveDisplayResolver.activeDisplayID(preferPointer: true)
-            await CaptureCountdownPresenter.shared.runIfNeeded(
-                seconds: BetterShotPreferences.recordingStartDelaySeconds,
-                displayID: displayID
-            )
-            ScreenRecordingManager.shared.startRecording(
-                source: ScreenRecordingSource(kind: .window(window)), output: output)
-        }
+        start(ScreenRecordingSource(kind: .window(window)), output: output,
+              countdownOn: ActiveDisplayResolver.activeDisplayID(preferPointer: true))
     }
 
     static func recordArea(output: RecordingOutput = AppPreferences.recordingOutput) {
         RecordingAreaSelectionPresenter.shared.selectArea { display, rect in
-            Task {
-                await CaptureCountdownPresenter.shared.runIfNeeded(
-                    seconds: BetterShotPreferences.recordingStartDelaySeconds,
-                    displayID: display.displayID
-                )
-                ScreenRecordingManager.shared.startRecording(
-                    source: ScreenRecordingSource(kind: .area(display: display, rect: rect)), output: output
-                )
-            }
+            start(ScreenRecordingSource(kind: .area(display: display, rect: rect)), output: output,
+                  countdownOn: display.displayID)
         }
+    }
+
+    /// Counts down, then records. Until then `cancelStart` calls it off.
+    static func start(
+        _ source: ScreenRecordingSource, output: RecordingOutput = AppPreferences.recordingOutput,
+        countdownOn displayID: CGDirectDisplayID?
+    ) {
+        let previous = pending
+        previous?.cancel()
+        pending = Task {
+            await previous?.value
+            // For an area the bar is gone, so the countdown listens for Escape itself.
+            let escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                guard Int(event.keyCode) == kVK_Escape else { return event }
+                RecordingBarPresenter.shared.dismiss()
+                return nil
+            }
+            await CaptureCountdownPresenter.shared.runIfNeeded(
+                seconds: BetterShotPreferences.recordingStartDelaySeconds,
+                displayID: displayID
+            )
+            if let escape { NSEvent.removeMonitor(escape) }
+            guard !Task.isCancelled else { return }
+            pending = nil
+            ScreenRecordingManager.shared.startRecording(source: source, output: output)
+        }
+    }
+
+    /// Calls off a recording that still counts down. False when there is none.
+    @discardableResult
+    static func cancelStart() -> Bool {
+        guard let pending else { return false }
+        pending.cancel()
+        self.pending = nil
+        return true
     }
 }

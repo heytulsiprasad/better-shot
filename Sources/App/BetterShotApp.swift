@@ -64,7 +64,10 @@ struct BetterShotApp: App {
                 }
                 // The footage is in History, and in the editor when that is on, before its GIF is made.
                 await AfterCaptureActions.finishRecording(session, actions: actions.intersection([.openVideoEditor]), displayID: displayID)
+                let video = session.deliverableURL
                 RecordingGIFConversion.start(session, on: ActiveDisplayResolver.screen(for: displayID)) { gif in
+                    // A second try can succeed while the card of the video is still there.
+                    if gif != nil { PreviewOverlay.shared.remove(video) }
                     let rest = AfterCaptureActions.actions(onceMade: gif, from: actions)
                     Task { await AfterCaptureActions.finishRecording(session, actions: rest, displayID: displayID, media: gif) }
                 }
