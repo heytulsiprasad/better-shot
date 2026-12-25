@@ -19,4 +19,9 @@ __attribute__((constructor)) static void answerIconRequests(void) {
         Method method = class_getInstanceMethod([NSWorkspace class], NSSelectorFromString(name));
         if (method) method_setImplementation(method, reply);
     }
+    // Recent items and some menus make their icons this way. An initializer hands over a reference of its own.
+    Method initializer = class_getInstanceMethod([NSImage class], NSSelectorFromString(@"_initWithIconRef:"));
+    if (initializer) method_setImplementation(initializer, imp_implementationWithBlock(^const void *(__unsafe_unretained id image, void *icon) {
+        return CFBridgingRetain(answer());
+    }));
 }
