@@ -77,7 +77,10 @@ final class RecordingStudioModel {
 
     var style = RecordingStudioDefaults.style {
         didSet {
-            if isLoaded, oldValue.cursor != style.cursor { rebuildPointerTimeline() }
+            // How a click is marked does not change the path of the pointer.
+            var previousCursor = oldValue.cursor
+            previousCursor.pressLook = style.cursor.pressLook
+            if isLoaded, previousCursor != style.cursor { rebuildPointerTimeline() }
             scheduleProjectSave()
         }
     }
@@ -105,6 +108,19 @@ final class RecordingStudioModel {
     var keystrokePlacement: RecordingKeystrokePlacement = .bottomCenter {
         didSet { scheduleProjectSave() }
     }
+    var keystrokeLook = KeystrokeCaptionLook() {
+        didSet { scheduleProjectSave() }
+    }
+    /// How loud the recorded tracks play, here and in every export.
+    var audioLevels = RecordingAudioLevels() {
+        didSet {
+            guard audioLevels != oldValue else { return }
+            applyAudioLevels()
+            scheduleProjectSave(renderChanged: false)
+        }
+    }
+    /// What the recorded audio tracks hold, in the order of `screenAudioTracks`.
+    private(set) var audioSources: [RecordingAudioSource] = []
     var showsSubtitles = true {
         didSet { scheduleProjectSave() }
     }
@@ -209,12 +225,15 @@ final class RecordingStudioModel {
     private var exportTask: Task<Void, Never>?
     /// Whether the last export was a Save updating the recording's saved file, so Retry repeats it and closing waits for it.
     private(set) var exportReplacesSavedFile = false
+    /// The options of the last export when it was a GIF, for Retry.
+    private var exportedGIF: RecordingGIFSettings?
     private var audioExportTask: Task<Void, Never>?
     private var replacementAudioTask: Task<Void, Never>?
     /// The screen movie's video track, kept from load so the player item
     /// can be rebuilt synchronously when an imported soundtrack means the
     /// composition has to be assembled track by track.
     private var screenVideoTrack: AVAssetTrack?
+    private var screenAudioTracks: [AVAssetTrack] = []
     private var shareTask: Task<Void, Never>?
     private var transcriptionTask: Task<Void, Never>?
     private var projectSaveTask: Task<Void, Never>?
@@ -281,7 +300,9 @@ final class RecordingStudioModel {
                     videoSize = naturalSize
                 }
             }
-            hasRecordedAudio = tracks.contains { $0.mediaType == .audio }
+            screenAudioTracks = tracks.filter { $0.mediaType == .audio }
+            hasRecordedAudio = !screenAudioTracks.isEmpty
+            audioSources = await RecordingAudioSource.load(from: screenAudioTracks, manifest: manifest)
         } catch {
             loadError = "Could not open the recording: \(error.localizedDescription)"
             return
@@ -336,6 +357,7 @@ final class RecordingStudioModel {
         } else {
             style = RecordingStudioDefaults.style
             style.camera.isVisible = hasCameraVideo
+            keystrokeLook = AppPreferences.recordingKeystrokeLook
             if session == nil {
                 zoomEnabled = false
             } else {
@@ -419,6 +441,8 @@ final class RecordingStudioModel {
         showsClickEffects = document.showsClickEffects ?? showsClickEffects
         showsKeystrokes = document.showsKeystrokes ?? true
         keystrokePlacement = document.keystrokePlacement ?? .bottomCenter
+        keystrokeLook = document.keystrokeLook ?? KeystrokeCaptionLook()
+        audioLevels = document.audioLevels ?? RecordingAudioLevels()
         showsSubtitles = document.showsSubtitles ?? true
         subtitleCues = document.subtitleCues ?? []
         subtitleTimeline = SubtitleTimeline(cues: subtitleCues)
@@ -790,6 +814,7 @@ final class RecordingStudioModel {
         }
 
         screenPlayer.replaceCurrentItem(with: AVPlayerItem(asset: playbackAsset))
+        applyAudioLevels()
         screenPlayer.actionAtItemEnd = .pause
         currentTime = min(max(editorTime, 0), duration)
         movePlayers(to: currentTime)
@@ -797,6 +822,15 @@ final class RecordingStudioModel {
             installEndObserver()
         }
         updatePreviewMaskComposition()
+    }
+
+    /// The levels belong to the recorded tracks. An imported soundtrack plays as it is.
+    private func applyAudioLevels() {
+        guard let item = screenPlayer.currentItem else { return }
+        let tracks: [AVAssetTrack] = (item.asset as? AVComposition)?.tracks(withMediaType: .audio) ?? screenAudioTracks
+        item.audioMix = replacementAudio == nil
+            ? RecordingAudioMix.make(tracks: tracks, sources: audioSources, levels: audioLevels)
+            : nil
     }
 
     func setLayoutPreset(_ preset: RecordingLayoutPreset) {
@@ -1351,7 +1385,9 @@ final class RecordingStudioModel {
             audioExportFormat: audioExportFormat,
             crop: RecordingVideoCrop.isUnit(cropRect) ? nil : cropRect,
             masks: maskSegments.isEmpty ? nil : maskSegments,
-            shots3D: shots3D
+            shots3D: shots3D,
+            keystrokeLook: keystrokeLook,
+            audioLevels: audioLevels
         )
     }
 
@@ -1853,7 +1889,14 @@ final class RecordingStudioModel {
                               includeBubble: hasCameraVideo, preview: true)
     }
 
-    private func makeExportConfiguration(preview: Bool = false) -> RecordingStudioExporter.Configuration {
+    /// The size of an export before its resolution is applied.
+    var exportCanvasSize: CGSize {
+        exportAspect == .original ? croppedVideoSize : exportAspect.canvasSize(for: croppedVideoSize)
+    }
+
+    private func makeExportConfiguration(
+        preview: Bool = false, gif: RecordingGIFSettings? = nil
+    ) -> RecordingStudioExporter.Configuration {
         let reframe = preview ? previewReframe : makeReframeTrack(crop: cropRect)
         let exportVideoSize = croppedVideoSize
         let fitContentAspect: CGFloat? =
@@ -1875,9 +1918,7 @@ final class RecordingStudioModel {
             karaokeTimeline: showsSubtitles && hasSubtitles && !karaokeTimeline.isEmpty
                 ? karaokeTimeline
                 : nil,
-            canvasSize: exportAspect == .original
-                ? exportVideoSize
-                : exportAspect.canvasSize(for: exportVideoSize),
+            canvasSize: exportCanvasSize,
             clipTimeline: clipTimeline,
             exportSettings: exportSettings,
             audioReplacementURL: replacementAudio?.url,
@@ -1885,7 +1926,11 @@ final class RecordingStudioModel {
             fitContentAspect: fitContentAspect,
             crop: cropRect,
             masks: maskSegments,
-            timeline3D: timeline3D
+            timeline3D: timeline3D,
+            gif: gif,
+            keystrokeLook: keystrokeLook,
+            audioSources: audioSources,
+            audioLevels: audioLevels
         )
     }
 
@@ -2356,8 +2401,13 @@ final class RecordingStudioModel {
         export(replacingExport: false)
     }
 
+    /// Writes a new GIF with every edit in it. The project's own video and its saved file stay as they are.
+    func export(gif: RecordingGIFSettings) {
+        export(replacingExport: false, gif: gif)
+    }
+
     func retryExport() {
-        export(replacingExport: exportReplacesSavedFile)
+        export(replacingExport: exportReplacesSavedFile, gif: exportedGIF)
     }
 
     /// Waits for a running export, so closing after Save does not cancel the update to the saved file, and returns false when it failed.
@@ -2368,18 +2418,19 @@ final class RecordingStudioModel {
         return true
     }
 
-    private func export(replacingExport: Bool) {
+    private func export(replacingExport: Bool, gif: RecordingGIFSettings? = nil) {
         // One render at a time: the share pipeline uses the same exporter,
         // so a second encode would just fight it for the media engine.
         guard !exportState.isExporting, !shareState.isBusy, isLoaded else { return }
         pause()
         exportReplacesSavedFile = replacingExport
+        exportedGIF = gif
         let session = session
 
         // A fresh deliverable (e.g. right after a share) is byte-identical
         // to what this render would produce - same configuration builds
         // both - so exporting becomes a plain copy into the save folder.
-        if let cached = freshDeliverableURL {
+        if gif == nil, let cached = freshDeliverableURL {
             exportState = .exporting(progress: 0.98)
             let suggestedFileName = makeExportFileName()
             exportTask = Task { [weak self] in
@@ -2400,8 +2451,10 @@ final class RecordingStudioModel {
 
         exportState = .exporting(progress: 0)
 
-        let configuration = makeExportConfiguration()
-        let suggestedFileName = makeExportFileName()
+        let configuration = makeExportConfiguration(gif: gif)
+        let suggestedFileName = gif == nil
+            ? makeExportFileName()
+            : recordingFileName(extension: RecordingGIFFile.fileExtension)
         let renderedDocument = currentDocument()
 
         let dockProgressID = DockExportProgressCoordinator.shared.start()
@@ -2419,11 +2472,17 @@ final class RecordingStudioModel {
                 }
                 defer { try? FileManager.default.removeItem(at: temporaryURL) }
                 try Task.checkCancellation()
-                let deliverableURL = try session?.installFinalVideo(
-                    movingFrom: temporaryURL, renderedFrom: renderedDocument
-                ) ?? temporaryURL
-                let savedURL = try await RecordingDeliverable.save(
-                    deliverableURL, named: suggestedFileName, for: session, replacingExport: replacingExport)
+                let savedURL: URL
+                if gif != nil {
+                    savedURL = try await VideoFileActions.saveToDefaultLocation(
+                        from: temporaryURL, suggestedFileName: suggestedFileName)
+                } else {
+                    let deliverableURL = try session?.installFinalVideo(
+                        movingFrom: temporaryURL, renderedFrom: renderedDocument
+                    ) ?? temporaryURL
+                    savedURL = try await RecordingDeliverable.save(
+                        deliverableURL, named: suggestedFileName, for: session, replacingExport: replacingExport)
+                }
                 DockExportProgressCoordinator.shared.finish(dockProgressID)
                 if !replacingExport {
                     RecordingExportNotifier.notifySuccess(fileURL: savedURL)
@@ -2484,7 +2543,9 @@ final class RecordingStudioModel {
             screenURL: screenURL,
             clipTimeline: clipTimeline,
             replacementURL: replacementAudio?.url,
-            format: audioExportFormat
+            format: audioExportFormat,
+            sources: audioSources,
+            levels: audioLevels
         )
         let suggestedFileName = makeAudioExportFileName()
         let dockProgressID = DockExportProgressCoordinator.shared.start()

@@ -40,6 +40,45 @@ enum RecordingSessionRenderer {
         }
         if let existing = session.freshFinalURL(matching: editDocument) { return existing }
 
+        let configuration = try await configuration(for: session, document: editDocument)
+        let temporaryURL = try await RecordingStudioExporter().export(configuration) { progress in
+            onProgress?(progress)
+        }
+        do {
+            return try session.installFinalVideo(
+                movingFrom: temporaryURL,
+                renderedFrom: editDocument
+            )
+        } catch {
+            try? FileManager.default.removeItem(at: temporaryURL)
+            throw error
+        }
+    }
+
+    /// Writes the recording as a GIF beside its footage, which stays, so the choice can be undone.
+    static func makeGIF(
+        for session: RecordingSession,
+        settings: RecordingGIFSettings,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> URL {
+        let configuration = try await configuration(
+            for: session, document: session.effectiveEditDocument(), gif: settings)
+        let temporaryURL = try await RecordingStudioExporter().export(configuration, progress: onProgress)
+        defer { try? FileManager.default.removeItem(at: temporaryURL) }
+        try Task.checkCancellation()
+        try? FileManager.default.removeItem(at: session.gifURL)
+        try FileManager.default.moveItem(at: temporaryURL, to: session.gifURL)
+        return session.gifURL
+    }
+
+    /// Everything the project draws and plays, as the studio shows it.
+    private static func configuration(
+        for session: RecordingSession,
+        document: RecordingEditDocument?,
+        gif: RecordingGIFSettings? = nil
+    ) async throws -> RecordingStudioExporter.Configuration {
+        let manifest = session.loadCaptureManifest()
+        let pointerSynthesized = manifest?.pointerSynthesized == true
         let asset = AVURLAsset(url: session.screenURL)
         let duration = try await asset.load(.duration).seconds
         guard duration.isFinite, duration > 0 else {
@@ -65,7 +104,6 @@ enum RecordingSessionRenderer {
                 recordingSizeInPoints: recordingPointSize
             )
         ).sanitizedCapture
-        let document = editDocument
         var style = document?.style.value ?? RecordingStudioDefaults.style
         // Selecting a camera means the default delivered recording includes
         // it; a saved Studio project that explicitly hid the bubble wins.
@@ -137,7 +175,7 @@ enum RecordingSessionRenderer {
                 ? videoSize.width / videoSize.height
                 : nil
 
-        let configuration = RecordingStudioExporter.Configuration(
+        return RecordingStudioExporter.Configuration(
             screenURL: session.screenURL,
             cameraURL: session.hasCamera ? session.cameraURL : nil,
             cameraOffset: manifest?.cameraLeadIn ?? 0,
@@ -166,21 +204,13 @@ enum RecordingSessionRenderer {
             fitContentAspect: fitContentAspect,
             crop: crop,
             masks: document?.masks ?? [],
-            timeline3D: Recording3DTimeline(shots: document?.shots3D ?? [], duration: clipTimeline.duration)
+            timeline3D: Recording3DTimeline(shots: document?.shots3D ?? [], duration: clipTimeline.duration),
+            gif: gif,
+            keystrokeLook: document?.keystrokeLook ?? AppPreferences.recordingKeystrokeLook,
+            audioSources: await RecordingAudioSource.load(
+                from: try await asset.loadTracks(withMediaType: .audio), manifest: manifest),
+            audioLevels: document?.audioLevels ?? RecordingAudioLevels()
         )
-
-        let temporaryURL = try await RecordingStudioExporter().export(configuration) { progress in
-            onProgress?(progress)
-        }
-        do {
-            return try session.installFinalVideo(
-                movingFrom: temporaryURL,
-                renderedFrom: editDocument
-            )
-        } catch {
-            try? FileManager.default.removeItem(at: temporaryURL)
-            throw error
-        }
     }
 
     static func presentFailure(_ error: Error) {

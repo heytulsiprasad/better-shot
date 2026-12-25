@@ -17,7 +17,7 @@ enum RecordingDeliverable {
     private static var saveTasks: [URL: Task<URL, Error>] = [:]
 
     static func saveToDefaultLocation(for mediaURL: URL) async throws -> URL {
-        let key = (session(for: mediaURL)?.directoryURL ?? mediaURL).standardizedFileURL
+        let key = (isGIF(mediaURL) ? mediaURL : session(for: mediaURL)?.directoryURL ?? mediaURL).standardizedFileURL
         if let task = saveTasks[key] { return try await task.value }
         let task = Task {
             let deliverable = try await resolve(for: mediaURL)
@@ -34,19 +34,28 @@ enum RecordingDeliverable {
     /// Writes over the recording's saved file, in that file's format, when `replacingExport` finds one.
     /// Otherwise writes a new file to the save folder, which later saves replace.
     static func save(_ deliverable: URL, named fileName: String, for session: RecordingSession?, replacingExport: Bool) async throws -> URL {
-        if replacingExport, let session, let existing = exportURL(for: session) {
+        let path = isGIF(deliverable) ? \RecordingProjectMetadata.gifExportPath : \RecordingProjectMetadata.exportPath
+        if replacingExport, let session, let existing = exportURL(for: session, at: path) {
             try await VideoFileActions.save(from: deliverable, to: existing)
             return existing
         }
         let savedURL = try await VideoFileActions.saveToDefaultLocation(from: deliverable, suggestedFileName: fileName)
-        session?.updateProjectMetadata { $0.exportPath = savedURL.path }
+        session?.updateProjectMetadata { $0[keyPath: path] = savedURL.path }
         return savedURL
     }
 
     /// The file the recording was last saved or exported to, while it is still there.
-    static func exportURL(for session: RecordingSession) -> URL? {
-        guard let path = session.loadProjectMetadata()?.exportPath, FileManager.default.fileExists(atPath: path) else { return nil }
+    static func exportURL(
+        for session: RecordingSession, at path: KeyPath<RecordingProjectMetadata, String?> = \.exportPath
+    ) -> URL? {
+        guard let path = session.loadProjectMetadata()?[keyPath: path], FileManager.default.fileExists(atPath: path) else { return nil }
         return URL(fileURLWithPath: path)
+    }
+
+    /// The GIF of a recording is a finished file of its own. It needs no render and must not take the
+    /// place of the video.
+    private static func isGIF(_ url: URL) -> Bool {
+        url.pathExtension.lowercased() == "gif"
     }
 
     /// The recording's name, carrying `pathExtension`. It is rendered from the
@@ -82,7 +91,7 @@ enum RecordingDeliverable {
     /// True when resolving will have to encode, so callers can show progress
     /// instead of appearing to hang.
     static func needsRender(for mediaURL: URL) -> Bool {
-        guard let session = session(for: mediaURL) else { return false }
+        guard !isGIF(mediaURL), let session = session(for: mediaURL) else { return false }
         return session.freshFinalURL(matching: session.effectiveEditDocument()) == nil
     }
 
@@ -90,7 +99,7 @@ enum RecordingDeliverable {
     /// when one is needed and caches it in the session, so a second Save or a
     /// later upload is a plain copy.
     static func resolve(for mediaURL: URL) async throws -> URL {
-        guard let session = session(for: mediaURL) else { return mediaURL }
+        guard !isGIF(mediaURL), let session = session(for: mediaURL) else { return mediaURL }
         guard needsRender(for: mediaURL) else {
             return try await RecordingSessionRenderer.ensureDeliverable(for: session)
         }

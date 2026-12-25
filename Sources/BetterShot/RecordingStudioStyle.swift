@@ -103,6 +103,9 @@ struct RecordingEditDocument: Codable, Equatable {
     var crop: [Double]?
     var masks: [RecordingMaskSegment]?
     var shots3D: [Recording3DShot]?
+    /// Nil in projects from before these could be changed, which keep the old look and sound.
+    var keystrokeLook: KeystrokeCaptionLook?
+    var audioLevels: RecordingAudioLevels?
 
     private enum CodingKeys: String, CodingKey {
         case formatVersion
@@ -130,6 +133,8 @@ struct RecordingEditDocument: Codable, Equatable {
         case crop
         case masks
         case shots3D
+        case keystrokeLook
+        case audioLevels
     }
 
     init(
@@ -153,9 +158,13 @@ struct RecordingEditDocument: Codable, Equatable {
         audioExportFormat: RecordingAudioFormat? = nil,
         crop: CGRect? = nil,
         masks: [RecordingMaskSegment]? = nil,
-        shots3D: [Recording3DShot]? = nil
+        shots3D: [Recording3DShot]? = nil,
+        keystrokeLook: KeystrokeCaptionLook = KeystrokeCaptionLook(),
+        audioLevels: RecordingAudioLevels = RecordingAudioLevels()
     ) {
         self.shots3D = shots3D?.isEmpty == false ? shots3D : nil
+        self.keystrokeLook = keystrokeLook == KeystrokeCaptionLook() ? nil : keystrokeLook
+        self.audioLevels = audioLevels == RecordingAudioLevels() ? nil : audioLevels
         self.style = StoredRecordingStudioStyle(style)
         self.zoomEnabled = zoomEnabled
         self.zoomCues = zoomCues
@@ -274,6 +283,8 @@ struct RecordingEditDocument: Codable, Equatable {
         crop = try container.decodeIfPresent([Double].self, forKey: .crop)
         masks = try container.decodeIfPresent([RecordingMaskSegment].self, forKey: .masks)
         shots3D = try container.decodeIfPresent([Recording3DShot].self, forKey: .shots3D)
+        keystrokeLook = try container.decodeIfPresent(KeystrokeCaptionLook.self, forKey: .keystrokeLook)
+        audioLevels = try container.decodeIfPresent(RecordingAudioLevels.self, forKey: .audioLevels)
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -306,6 +317,8 @@ struct RecordingEditDocument: Codable, Equatable {
         try container.encodeIfPresent(crop, forKey: .crop)
         try container.encodeIfPresent(masks, forKey: .masks)
         try container.encodeIfPresent(shots3D, forKey: .shots3D)
+        try container.encodeIfPresent(keystrokeLook, forKey: .keystrokeLook)
+        try container.encodeIfPresent(audioLevels, forKey: .audioLevels)
     }
 }
 
@@ -420,12 +433,14 @@ struct RecordingStudioStyle: Equatable {
 enum RecordingStudioDefaults {
     static var style: RecordingStudioStyle {
         let config = AppPreferences.defaultBeautifierConfig
-        return RecordingStudioStyle(
+        var style = RecordingStudioStyle(
             background: config.annotationStyle,
             padding: config.padding,
             cornerRadius: config.cornerRadius,
             shadow: config.shadowStrength
         )
+        style.cursor.pressLook = AppPreferences.recordingPressLook
+        return style
     }
 }
 

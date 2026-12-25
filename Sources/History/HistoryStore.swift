@@ -197,9 +197,10 @@ final class HistoryStore {
                     kind: .screenshot), maxSize: maxSize) {
                 return poster
             }
-            return videoThumbnail(url: source.url, maxSize: maxSize)
+            if let thumbnail = videoThumbnail(url: source.url, maxSize: maxSize) { return thumbnail }
         }
 
+        // Also the way to the first picture of a recording's GIF.
         guard let imageSource = CGImageSourceCreateWithURL(source.url as CFURL, nil) else { return nil }
 
         let options: [CFString: Any] = [

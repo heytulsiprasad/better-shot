@@ -50,6 +50,8 @@ nonisolated struct RecordingSession: Sendable, Equatable {
             .appending(".\(container.fileExtension)")
         return directoryURL.appendingPathComponent(fileName)
     }
+    /// The copy a recording made as a GIF was converted to, beside the footage it came from.
+    var gifURL: URL { finalURL.deletingPathExtension().appendingPathExtension(RecordingGIFFile.fileExtension) }
     var pointerCaptureURL: URL { directoryURL.appendingPathComponent(Self.pointerCaptureFileName) }
     var captureManifestURL: URL { directoryURL.appendingPathComponent(Self.captureManifestFileName) }
     var editDocumentURL: URL { directoryURL.appendingPathComponent(Self.editDocumentFileName) }
@@ -160,6 +162,7 @@ nonisolated struct RecordingSession: Sendable, Equatable {
         guard isSessionDirectory(parent) else { return nil }
         let session = Self(directoryURL: parent)
         return url.lastPathComponent == screenFileName
+            || session.gifURL.standardizedFileURL == url.standardizedFileURL
             || VideoExportContainer.allCases.contains { session.finalURL(for: $0).standardizedFileURL == url.standardizedFileURL }
             ? parent : nil
     }
