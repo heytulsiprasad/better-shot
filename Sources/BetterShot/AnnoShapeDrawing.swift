@@ -28,6 +28,8 @@ enum AnnoShapeDrawing {
         /// canvas hands back a crop of the screenshot, while the exporter snapshots the composed
         /// context so a blur picks up the background behind a transparent screenshot too.
         var sample: ((CGRect) -> CGImage?)?
+        /// The part of the page that `sample` can read, nil for all of it.
+        var sampleLimit: CGRect?
         /// Clip applied to the spotlight layer, so it follows a rounded screenshot frame.
         var spotlightClip: CGPath?
         /// True for the canvas, whose `NSView` is flipped, false for the export bitmap. Core
@@ -157,6 +159,7 @@ enum AnnoShapeDrawing {
 
         context.saveGState()
         context.beginTransparencyLayer(in: bounds.cgRect.applying(target.transform), auxiliaryInfo: nil)
+        layer.sampleLimit = bounds.cgRect
         drawShape(shape, document: document, in: context, target: target)
         for (index, redaction) in redactions.enumerated() {
             let below = redactions[..<index].filter { other in
@@ -184,10 +187,12 @@ enum AnnoShapeDrawing {
         of shape: AnnoShape,
         under rect: CGRect,
         covered: [(redaction: AnnoShape, sample: CGImage?)],
+    private static let maximumSamplePixels: CGFloat = 67_108_864
+
         document: AnnoDocument,
         target: Target
     ) -> CGImage? {
-        let unitsPerPixel = hypot(target.transform.a, target.transform.b)
+        var unitsPerPixel = hypot(target.transform.a, target.transform.b)
         guard unitsPerPixel > 0, rect.width > 0, rect.height > 0 else { return nil }
         let width = Swift.max(1, (rect.width / unitsPerPixel).rounded())
         let height = Swift.max(1, (rect.height / unitsPerPixel).rounded())
@@ -196,6 +201,8 @@ enum AnnoShapeDrawing {
             width: Int(width),
             height: Int(height),
             bitsPerComponent: 8,
+        // A picture can be enlarged beyond any bitmap. A redaction made from fewer pixels is only coarser.
+        unitsPerPixel = Swift.max(unitsPerPixel, (rect.width * rect.height / maximumSamplePixels).squareRoot())
             bytesPerRow: 0,
             space: CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
@@ -315,7 +322,9 @@ enum AnnoShapeDrawing {
         // it actually covers rather than smearing along the screen axes.
         let localRect = CGRect(x: 0, y: 0, width: props.w, height: props.h)
         let full = shape.pageTransform.cgAffineTransform.concatenating(target.transform)
-        let contextBounds = localRect.applying(full).integral
+        var contextBounds = localRect.applying(full)
+        if let limit = target.sampleLimit { contextBounds = contextBounds.intersection(limit.applying(target.transform)) }
+        contextBounds = contextBounds.integral
         guard contextBounds.width >= 1, contextBounds.height >= 1 else { return }
 
         guard let sampled = sample(contextBounds) else { return }
