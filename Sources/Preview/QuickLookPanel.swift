@@ -19,14 +19,15 @@ final class QuickLookPanel: NSPanel {
         let panel = QuickLookPanel(
             contentRect: NSRect(origin: .zero, size: size(for: info, on: screen)),
             styleMask: [.titled, .closable, .resizable, .nonactivatingPanel], backing: .buffered, defer: false)
+        let file = RecordingDeliverable.finishedFilm(for: url) ?? url
         panel.url = url
-        panel.title = ScreenshotFileActions.captureFileName(for: url, extension: url.pathExtension)
+        panel.title = ScreenshotFileActions.captureFileName(for: url, extension: file.pathExtension)
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         preview.autostarts = true
-        preview.previewItem = url as NSURL
+        preview.previewItem = file as NSURL
         panel.contentView = preview
         PreviewWindowCaptureExclusion.shared.register(window: panel)
         let frame = panel.frame

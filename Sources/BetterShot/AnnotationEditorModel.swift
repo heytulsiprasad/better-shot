@@ -215,6 +215,7 @@ final class AnnotationEditorModel {
     }
 
     func load(url: URL) {
+        setOpen(true)
         // An opened project lies in a folder of its own, with the picture as it was before any redaction.
         // The folder goes with the editor.
         let projectFolder = AnnotationProjectFile.workingFolder(of: url)
@@ -345,6 +346,7 @@ final class AnnotationEditorModel {
     }
 
     func releaseEditorResources() {
+        setOpen(false)
         dropImageChange()
         removeOwnedImageFiles()
         RedactionImageProcessor.removeAllCachedPreviewImages()

@@ -361,7 +361,8 @@ enum ScreenshotFileActions {
 
     /// Drags a file named after the capture; an image-data flavor would make Finder drop `name.jpg.jpeg`.
     static func dragItemProvider(for url: URL, of captureURL: URL) throws -> NSItemProvider {
-        try NSItemProvider(object: captureNamedFile(for: url, of: captureURL) as NSURL)
+        guard let file = RecordingDeliverable.draggableFile(for: url) else { throw CocoaError(.fileNoSuchFile) }
+        return try NSItemProvider(object: captureNamedFile(for: file, of: captureURL) as NSURL)
     }
 
     /// The same file under the capture's name, for another app. It stays when the capture's own file goes.

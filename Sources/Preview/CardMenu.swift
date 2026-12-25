@@ -13,6 +13,17 @@ struct CardMenu: View {
     private var isInverted: Bool { NSEvent.modifierFlags.contains(.option) }
 
     var body: some View {
+        if !overlay.isSharing(url) { fileActions }
+        Group {
+            Button("Show in Finder") { overlay.revealInFinder(url) }
+            Button("Close") { overlay.close(url) }
+            Button("Move to Trash…", role: .destructive) { overlay.askToTrash(url) }
+        }
+    }
+
+    /// Everything that has to wait until an upload has read the file.
+    @ViewBuilder
+    private var fileActions: some View {
         Group {
             Button("Copy") { overlay.copy(url, inverted: isInverted) }
             Button("Save") { overlay.save(url, inverted: isInverted) }
@@ -38,11 +49,6 @@ struct CardMenu: View {
             .disabled(overlay.hasEdits(url))
             Button("Copy at 1x") { overlay.copyAt1x(url, inverted: isInverted) }
             Divider()
-        }
-        Group {
-            Button("Show in Finder") { overlay.revealInFinder(url) }
-            Button("Close") { overlay.close(url) }
-            Button("Move to Trash…", role: .destructive) { overlay.askToTrash(url) }
         }
     }
 

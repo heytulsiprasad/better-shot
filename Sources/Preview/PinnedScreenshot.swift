@@ -8,6 +8,14 @@ enum PinnedMedia {
     case image(NSImage)
     case video(player: AVQueuePlayer, looper: AVPlayerLooper, size: CGSize)
 
+    /// A picture as large as it was on its screen. `screenScale` counts for one that does not state its resolution.
+    static func picture(_ data: Data, of url: URL, screenScale: CGFloat) -> Self? {
+        guard let image = NSImage(data: data) else { return nil }
+        let pixels = Self.image(image).pixelSize, scale = ScreenshotFileActions.pixelsPerPoint(of: url, otherwise: screenScale)
+        image.size = CGSize(width: pixels.width / scale, height: pixels.height / scale)
+        return .image(image)
+    }
+
     var size: CGSize {
         switch self {
         case .image(let image): image.size
@@ -29,7 +37,13 @@ final class PinnedScreenshotController {
     static let shared = PinnedScreenshotController()
     private var panels: [PinPanel] = []
     private(set) var isHidden = false
-    private init() {}
+
+    private init() {
+        // A display can go away and leave its pins where nobody can see them.
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { Self.shared.panels.forEach { $0.comeBackToScreen() } }
+        }
+    }
 
     var pins: [Pin] { panels.map { $0.pin } }
     var hasPinnedWindows: Bool { !panels.isEmpty }
@@ -41,8 +55,9 @@ final class PinnedScreenshotController {
     func pin(url: URL, on preferredScreen: NSScreen? = nil) {
         let isVideo = UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true
         guard isVideo else {
-            if let data = try? Data(contentsOf: url), let image = NSImage(data: data) {
-                show(Pin(.image(image), url: url, data: data), on: preferredScreen)
+            let scale = (preferredScreen ?? NSScreen.main)?.backingScaleFactor ?? 1
+            if let data = try? Data(contentsOf: url), let picture = PinnedMedia.picture(data, of: url, screenScale: scale) {
+                show(Pin(picture, url: url, data: data), on: preferredScreen)
             }
             return
         }
@@ -134,6 +149,9 @@ final class Pin {
 
     var isVideo: Bool { data == nil }
 
+    /// The footage of an edited recording would show what was cut away, so its pin waits for the film.
+    var canDrag: Bool { !isVideo || RecordingDeliverable.draggableFile(for: url) != nil }
+
     /// Where the capture is now. Saving and editing move it to another file.
     var captureURL: URL {
         HistoryStore.shared.records.first { $0.id == recordID }.map { HistoryStore.shared.displayURLForRecord($0) } ?? url
@@ -141,7 +159,10 @@ final class Pin {
 
     /// A file for another app: what the pin shows, with the name of the capture.
     func file() throws -> URL {
-        guard let data else { return try ScreenshotFileActions.captureNamedFile(for: url, of: url) }
+        guard let data else {
+            guard let film = RecordingDeliverable.draggableFile(for: url) else { throw CocoaError(.fileNoSuchFile) }
+            return try ScreenshotFileActions.captureNamedFile(for: film, of: url)
+        }
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("BetterShot-Pin", isDirectory: true)
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -153,7 +174,7 @@ final class Pin {
 
     func copy() {
         run("Copy Failed") { [self] in
-            if isVideo { try VideoFileActions.copyToClipboard(from: await RecordingDeliverable.resolve(for: url)) }
+            if isVideo { try VideoFileActions.copyToClipboard(from: await RecordingDeliverable.fileForOtherApps(of: url)) }
             else { try ScreenshotFileActions.copyImageToClipboard(from: file()) }
             ToastWindow.shared.show(title: "Copied", message: "\(isVideo ? "Recording" : "Screenshot") copied to clipboard",
                 systemIcon: "doc.on.doc", on: panel?.screen)
@@ -161,7 +182,8 @@ final class Pin {
     }
 
     func saveAs() {
-        run("Couldn’t save capture") { [self] in _ = try await ScreenshotFileActions.saveAs(isVideo ? url : file()) }
+        let panel = ScreenshotFileActions.savePanel(for: isVideo ? url : URL(fileURLWithPath: name))
+        run("Couldn’t save capture") { [self] in _ = try await ScreenshotFileActions.save(isVideo ? url : file(), with: panel) }
     }
 
     func recognizeText() {
@@ -259,6 +281,7 @@ private final class PinPanel: NSPanel {
     let pin: Pin
     /// Only a click takes the keyboard. Moving a pin leaves it with the app in front.
     private var takesKeyboard = false
+    private var scrollsOpacity = false
     override var canBecomeKey: Bool { takesKeyboard }
 
     init(pin: Pin) {
@@ -287,7 +310,15 @@ private final class PinPanel: NSPanel {
 
     func setVisible(_ visible: Bool) {
         if case .video(let player, _, _) = pin.media { visible ? player.play() : player.pause() }
+        if visible { comeBackToScreen() }
         visible ? orderFront(nil) : orderOut(nil)
+    }
+
+    private static func isOnScreen(_ frame: NSRect) -> Bool { NSScreen.screens.contains { $0.frame.intersects(frame) } }
+
+    func comeBackToScreen() {
+        guard !Self.isOnScreen(frame), let place = NSScreen.main?.visibleFrame else { return }
+        setFrameOrigin(NSPoint(x: place.midX - frame.width / 2, y: place.midY - frame.height / 2))
     }
 
     /// Ordering a panel out is the only way to give the keyboard back to the app in front.
@@ -300,13 +331,16 @@ private final class PinPanel: NSPanel {
     override func sendEvent(_ event: NSEvent) {
         switch event.type {
         case .scrollWheel:
-            pin.scroll(by: event.deltaY, changesOpacity: event.modifierFlags.contains(.option))
+            // The momentum after a gesture goes on with what the fingers did, also when ⌥ is up by then.
+            if event.momentumPhase.isEmpty { scrollsOpacity = event.modifierFlags.contains(.option) }
+            pin.scroll(by: event.deltaY, changesOpacity: scrollsOpacity)
         case .otherMouseDown where event.buttonNumber == 2:
             PinnedScreenshotController.shared.close(pin)
         case .keyDown where event.modifierFlags.isDisjoint(with: [.command, .control, .option]):
             let escape: UInt16 = 53
             if let step = PinGeometry.step(keyCode: event.keyCode, isLarge: event.modifierFlags.contains(.shift)) {
-                setFrameOrigin(NSPoint(x: frame.minX + step.dx, y: frame.minY + step.dy))
+                let next = frame.offsetBy(dx: step.dx, dy: step.dy)
+                if Self.isOnScreen(next) { setFrameOrigin(next.origin) }
             } else if event.keyCode == escape {
                 returnKeyboard()
             } else {
@@ -390,7 +424,7 @@ struct PinnedScreenshotView: View {
             .overlay(alignment: .topLeading) {
                 if pin.isLocked {
                     mark("lock.fill").accessibilityLabel("Locked")
-                } else if isHovered {
+                } else if isHovered, pin.canDrag {
                     mark("arrow.up.doc.fill")
                         .overlay { PinDragHandle(pin: pin) }
                         .accessibilityLabel("Drag as file")

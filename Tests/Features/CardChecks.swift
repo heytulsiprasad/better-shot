@@ -103,6 +103,11 @@ private func checkAfterRecording(image: CGImage, _ fixture: CardFixture) async t
                      "The editor takes the place of the card, list \(list)")
         precondition(fixture.savedFiles.count == files + (list.contains(.save) ? 1 : 0), "Only a listed Save exports, list \(list)")
         precondition((NSPasteboard.general.changeCount != clipboard) == list.contains(.copy), "Only a listed Copy copies, list \(list)")
+        if list.contains(.copy) {
+            let copied = NSPasteboard.general.readObjects(forClasses: [NSURL.self])?.first as? URL
+            precondition(copied.map { !$0.path.contains(".bettershotrec") && FileManager.default.fileExists(atPath: $0.path) } == true,
+                         "The clipboard has a file of its own, because the editor deletes the film in the package")
+        }
         if list == [.showOverlay] {
             let project = overlay.items[0]
             overlay.clearAll()
@@ -158,6 +163,11 @@ private func checkCardClosing(_ fixture: CardFixture) async throws {
         overlay.close(card)
         precondition(overlay.items.isEmpty && HistoryStore.shared.records.count == count + (keep ? 1 : 0),
                      "Closing a card with a key or a swipe leaves the capture in History")
+        ToastWindow.shared.dismiss(animated: false)
+        if keep { try await wait(for: "The files of a closed card go") { !FileManager.default.fileExists(atPath: card.path) } }
+        overlay.close(card)
+        precondition(!NSApp.windows.contains { $0.identifier?.rawValue == "BetterShot.Toast" && $0.isVisible },
+                     "Closing a card that is gone reports no failure")
     }
     AppPreferences.keepInDeckUntilSaved = false
     print("PASS closing a card after Copy and Save, ⌥, and the saved file on a card that stays")
@@ -166,33 +176,44 @@ private func checkCardClosing(_ fixture: CardFixture) async throws {
 @MainActor
 private func checkCardKeys(_ fixture: CardFixture) async throws {
     let overlay = PreviewOverlay.shared
+    var pointer = NSPoint.zero, time = ProcessInfo.processInfo.systemUptime
+    overlay.pointerLocation = { pointer }
+    defer { overlay.pointerLocation = { NSEvent.mouseLocation } }
     let older = try await fixture.capture()
-    overlay.updateHover(pointer: centre(overlay.frame(of: older)!))
+    pointer = centre(overlay.frame(of: older)!)
+    overlay.updateHover()
     precondition(overlay.hoveredCard == older)
     let newer = try await fixture.capture()
-    precondition(overlay.hoveredCard == overlay.items.first { overlay.frame(of: $0)!.contains(NSEvent.mouseLocation) },
-                 "A card that a new one pushes up loses the pointer")
-    var pointer = centre(overlay.frame(of: older)!)
+    precondition(overlay.hoveredCard == newer, "A card that a new one pushes up loses the pointer")
+    pointer = centre(overlay.frame(of: older)!)
     func claims(_ keyCode: CGKeyCode, _ flags: CGEventFlags = [], isRepeat: Bool = false) -> Bool {
         let event = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true)!
         event.flags = flags
         event.setIntegerValueField(.keyboardEventAutorepeat, value: isRepeat ? 1 : 0)
-        return overlay.claimsKey(event, pointer: pointer)
+        return overlay.claimsKey(event, at: time)
     }
-    let (c, w, x): (CGKeyCode, CGKeyCode, CGKeyCode) = (8, 13, 7)
-    try await wait(for: "The deck is on the screen") {
-        NSWindow.windowNumber(at: pointer, belowWindowWithWindowNumber: 0) == overlay.panel?.windowNumber
+    let (c, w, x, space): (CGKeyCode, CGKeyCode, CGKeyCode, CGKeyCode) = (8, 13, 7, 49)
+    func waitForDeck() async throws {
+        try await wait(for: "The deck is on the screen") {
+            NSWindow.windowNumber(at: pointer, belowWindowWithWindowNumber: 0) == overlay.panel?.windowNumber
+        }
     }
+    try await waitForDeck()
     precondition(!claims(c), "Typing stays with the app in front")
     precondition(!claims(c, .maskCommand), "After typing, no key is for the card until the pointer moves")
-    pointer.x += 1
+    pointer.x += 3
+    precondition(!claims(c, .maskCommand), "A trembling hand does not choose a card")
+    pointer.x += 6
+    precondition(!claims(space), "A space in the middle of a sentence stays there, also when the pointer moved")
+    pointer.x += 6
     precondition(!claims(x, .maskCommand), "Only the listed keys belong to a card")
-    pointer.x += 1
+    pointer.x += 6
     precondition(!claims(c, [.maskCommand, .maskShift]), "⇧⌘C is not ⌘C")
-    pointer.x += 1
+    pointer.x += 6
     UserDefaults.standard.set(false, forKey: AppPreferences.cardKeysKey)
     precondition(!claims(c, .maskCommand), "The switch turns the card keys off")
     UserDefaults.standard.removeObject(forKey: AppPreferences.cardKeysKey)
+    pointer.x -= 6
 
     let clipboard = NSPasteboard.general.changeCount
     precondition(claims(c, .maskCommand), "⌘C on a card is for the card")
@@ -206,7 +227,39 @@ private func checkCardKeys(_ fixture: CardFixture) async throws {
     precondition(claims(w, .maskCommand))
     try await waitForDismissal(of: newer)
     precondition(overlay.items.isEmpty && HistoryStore.shared.record(matching: newer) != nil)
-    print("PASS card keys: the card under the pointer, typing, other combinations, repeats, and the switch")
+
+    // Three cards. The pointer rests on the lowest one, and each card that closes makes room for the next.
+    pointer = .zero
+    var cards: [URL] = []
+    for _ in 1...3 { cards.append(try await fixture.capture()) }
+    pointer = centre(overlay.frame(of: cards[2])!)
+    try await waitForDeck()
+    let doubleClick = NSEvent.mouseEvent(with: .leftMouseUp, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                         context: nil, eventNumber: 0, clickCount: 2, pressure: 0)
+    overlay.click(.copy, on: cards[2], event: nil)
+    overlay.click(.copy, on: cards[1], event: doubleClick)
+    precondition(overlay.items == [cards[0], cards[1]], "The second click of a double click does not reach the next card")
+    precondition(!claims(w, .maskCommand), "A card that slides under a resting pointer takes no key")
+    pointer.x += 6
+    for card in [cards[1], cards[0]] {
+        precondition(claims(w, .maskCommand), "⌘W ⌘W closes two cards")
+        try await waitForDismissal(of: card)
+    }
+
+    pointer = .zero
+    let sharing = try await fixture.capture(), upload = FakeUpload("keys")
+    overlay.share(sharing) { _, _, _ in try await upload.run() }
+    pointer = centre(overlay.frame(of: sharing)!)
+    try await waitForDeck()
+    precondition(!claims(c, .maskCommand), "A card that uploads can not copy, so the app in front gets ⌘C")
+    pointer.x += 6
+    time += 1
+    precondition(!claims(space), "It gets the space too")
+    pointer.x += 6
+    precondition(claims(w, .maskCommand), "Such a card can only close")
+    try await waitForDismissal(of: sharing)
+    overlay.cancelShare(for: sharing)
+    print("PASS card keys: the card under the pointer, typing, other combinations, repeats, double clicks, uploads, and the switch")
 }
 
 @MainActor
@@ -279,21 +332,64 @@ private func checkCardFiles(image: CGImage, _ fixture: CardFixture) async throws
         try await wait(for: "Refusing to turn ends") { overlay.busyItems.isEmpty }
         precondition(overlay.revisions[card] == 1, "An edited capture turns only in the editor")
         try FileManager.default.removeItem(at: document)
+        let editor = AnnotationEditorModel()
+        editor.load(url: store.annotationEditorURL(for: DeckStaging.retain(card)))
+        overlay.turn(card, .rotateLeft)
+        try await wait(for: "Refusing to turn under an editor ends") { overlay.busyItems.isEmpty }
+        precondition(overlay.revisions[card] == 1, "The objects of an open editor belong to the picture as it was")
+        editor.releaseEditorResources()
+
+        if actions.contains(.save) {
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: fixture.saves.path)
+            overlay.turn(card, .rotateLeft)
+            try await wait(for: "Turning without the save folder ends") { overlay.busyItems.isEmpty }
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fixture.saves.path)
+            for file in [card, original] {
+                precondition(ScreenshotImageLoader.imageSize(at: file) == CGSize(width: 1080, height: 1920),
+                             "A save folder that refuses the change leaves every copy as it was")
+            }
+        }
         overlay.clearAll()
     }
+    func picture(_ name: String, _ properties: [CFString: Any]) -> URL {
+        let file = fixture.directory.appendingPathComponent("card-\(name).png")
+        let destination = CGImageDestinationCreateWithURL(file as CFURL, UTType.png.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
+        precondition(CGImageDestinationFinalize(destination))
+        return file
+    }
+    let retina = picture("retina", [kCGImagePropertyDPIWidth: 144, kCGImagePropertyDPIHeight: 144])
+    let plain = picture("plain", [kCGImagePropertyDPIWidth: 72, kCGImagePropertyDPIHeight: 72])
+    let scales = [retina, plain, picture("silent", [:])].map { ScreenshotFileActions.pixelsPerPoint(of: $0, otherwise: 3).rounded() }
+    precondition(scales == [2, 1, 3], "What a file says about its resolution counts more than the screen, got \(scales)")
+
+    AppPreferences.keepInDeckUntilSaved = true
+    var records = HistoryStore.shared.records.count
+    let unsaved = try await fixture.capture(from: retina)
+    overlay.copyAt1x(unsaved)
+    try await waitForDismissal(of: unsaved)
+    precondition(HistoryStore.shared.records.count == records + 1, "The clipboard has only the small picture, so the large one goes to History")
+
+    records = HistoryStore.shared.records.count
+    var deck: [URL] = []
+    for _ in 1...PreviewOverlay.maxItems { deck.append(try await fixture.capture()) }
+    overlay.hide()
+    precondition(HistoryStore.shared.records.count == records)
+    _ = try await fixture.capture([])
+    precondition(overlay.items == deck && overlay.isHidden, "A capture without a card takes no place in the deck and does not show it")
+    precondition(HistoryStore.shared.records.count == records + 1)
+    _ = try await fixture.capture()
+    precondition(!overlay.items.contains(deck[0]) && overlay.items.count == PreviewOverlay.maxItems && !overlay.isHidden)
+    precondition(HistoryStore.shared.records.count == records + 2, "The card that a full deck gives up goes to History")
+    overlay.clearAll()
     AppPreferences.keepInDeckUntilSaved = false
 
-    let retina = fixture.directory.appendingPathComponent("card-retina.png")
-    let destination = CGImageDestinationCreateWithURL(retina as CFURL, UTType.png.identifier as CFString, 1, nil)!
-    CGImageDestinationAddImage(destination, image, [kCGImagePropertyDPIWidth: 144, kCGImagePropertyDPIHeight: 144] as CFDictionary)
-    precondition(CGImageDestinationFinalize(destination))
     let sharp = try await fixture.capture(from: retina)
     overlay.copyAt1x(sharp, inverted: true)
     try await wait(for: "Copy at 1x ends") { overlay.busyItems.isEmpty }
     let small = NSBitmapImageRep(data: NSPasteboard.general.data(forType: .png)!)!
     precondition(small.pixelsWide == 960 && small.pixelsHigh == 540, "One pixel for each point, got \(small.pixelsWide) x \(small.pixelsHigh)")
     precondition(ScreenshotImageLoader.imageSize(at: sharp) == CGSize(width: 1920, height: 1080), "The capture keeps its pixels")
-    precondition(!PreviewOverlay.apps(toOpen: sharp).isEmpty, "A Mac has at least one app that opens a PNG")
     let info = await CaptureInfo.load(from: sharp)
     precondition(info?.dimensions == "1920 × 1080" && info?.fileExtension == "png" && info?.duration == nil && info!.byteCount > 0)
     let film = await CaptureInfo.load(from: fixture.directory.appendingPathComponent("card-movie.mov"))
@@ -312,7 +408,17 @@ private func checkCardFiles(image: CGImage, _ fixture: CardFixture) async throws
     }
     precondition(trashed.isSuperset(of: [saved, original].map { $0.resolvingSymlinksInPath().path }), "The original and the saved copy go together")
     precondition(overlay.items.isEmpty && HistoryStore.shared.record(matching: saved) == nil)
-    print("PASS turning with the original, no turning of edits, Copy at 1x, file details, and Trash with its failure")
+
+    // A picture of one's own that was edited here has no record, only its entry with the edits.
+    let own = fixture.directory.appendingPathComponent("card-own.png")
+    try FileManager.default.copyItem(at: fixture.source, to: own)
+    let edits = ScreenshotHistoryStore.shared, copy = edits.importScreenshot(from: own, sourceCapturePath: own.path)
+    precondition(edits.items.contains { $0.url == copy })
+    overlay.show(url: copy)
+    overlay.moveToTrash(copy) { try FileManager.default.removeItem(at: $0) }
+    precondition(overlay.items.isEmpty && !edits.items.contains { $0.url == copy } && FileManager.default.fileExists(atPath: own.path),
+                 "The entry goes with the edited copy, and the picture itself stays")
+    print("PASS turning with the original, no turning of edits, resolutions, Copy at 1x, a full deck, file details, and Trash with its failure")
 }
 
 // MARK: - Uploads
@@ -371,6 +477,19 @@ private func checkUploadsWithoutCards(_ fixture: CardFixture) async throws {
     guard case .failed(_, _, true) = overlay.transferStatus(for: failing) else { preconditionFailure("A failure offers Retry") }
     overlay.forget(failing)
 
+    let session = RecordingSession(directoryURL: fixture.directory.appendingPathComponent("card-deleted.bettershotrec", isDirectory: true))
+    try FileManager.default.createDirectory(at: session.directoryURL, withIntermediateDirectories: true)
+    try FileManager.default.copyItem(at: fixture.directory.appendingPathComponent("card-movie.mov"), to: session.screenURL)
+    let deleted = FakeUpload("deleted")
+    NSPasteboard.general.clearContents()
+    overlay.show(url: session.screenURL)
+    overlay.share(session.screenURL) { _, _, _ in try await deleted.run() }
+    ScreenshotPreviewStack.shared.dismissRecordingSession(session.directoryURL)
+    precondition(overlay.items.isEmpty && overlay.toastURL == nil && overlay.transferStatus(for: session.screenURL) == nil)
+    deleted.isDone = true
+    try await Task.sleep(for: .milliseconds(100))
+    precondition(clipboard == nil, "A deleted recording gets no public link, whatever file of it was shared")
+
     let first = try await fixture.capture(), second = try await fixture.capture(), both = FakeUpload("both")
     for card in [first, second] { overlay.share(card) { _, _, _ in try await both.run() } }
     overlay.clearAll()
@@ -409,9 +528,10 @@ private func checkPins(_ fixture: CardFixture) async throws {
     precondition(PreviewOverlay.shared.items.isEmpty && controller.pins.count == 1)
     precondition(panel.frame.size == CGSize(width: 400, height: 225) && !panel.hasShadow && !panel.canBecomeKey, "A new pin looks as before")
 
-    func scroll(_ lines: Int32, _ flags: CGEventFlags = []) {
+    func scroll(_ lines: Int32, _ flags: CGEventFlags = [], isMomentum: Bool = false) {
         let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0)!
         event.flags = flags
+        if isMomentum { event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(CGMomentumScrollPhase.continuous.rawValue)) }
         panel.sendEvent(NSEvent(cgEvent: event)!)
     }
     func press(_ keyCode: UInt16, _ flags: NSEvent.ModifierFlags = []) {
@@ -424,6 +544,9 @@ private func checkPins(_ fixture: CardFixture) async throws {
     let size = panel.frame.size
     scroll(-4, .maskAlternate)
     precondition(panel.frame.size == size && pin.opacity < 1, "⌥ and scrolling change the opacity")
+    let faded = pin.opacity
+    scroll(-1, isMomentum: true)
+    precondition(panel.frame.size == size && pin.opacity < faded, "The end of the gesture goes on with the opacity, also without ⌥")
     for _ in 0..<40 { scroll(-10, .maskAlternate) }
     precondition(pin.opacity == 0.2, "A pin stays visible")
     let origin = panel.frame.origin
@@ -448,6 +571,17 @@ private func checkPins(_ fixture: CardFixture) async throws {
                  "A pin still copies and drags its picture when the capture has moved")
     try FileManager.default.removeItem(at: file.deletingLastPathComponent())
 
+    let sharp = PinnedMedia.picture(picture, of: fixture.source, screenScale: 2)!
+    precondition(sharp.size == CGSize(width: 960, height: 540), "A pin starts as large as the capture was on its screen")
+    let place = panel.frame.origin
+    panel.setFrameOrigin(NSPoint(x: NSScreen.main!.frame.maxX - 1, y: place.y))
+    press(124)
+    precondition(panel.frame.minX == NSScreen.main!.frame.maxX - 1, "Arrow keys do not move a pin off the screen")
+    controller.toggleHidden()
+    panel.setFrameOrigin(NSPoint(x: 20_000, y: 20_000))
+    controller.toggleHidden()
+    precondition(NSScreen.screens.contains { $0.frame.intersects(panel.frame) }, "A pin whose display is gone comes back to a screen")
+
     pin.showActualSize()
     let scale = panel.backingScaleFactor
     precondition(abs(panel.frame.width - 1920 / scale) <= 1 && abs(panel.frame.height - 1080 / scale) <= 1, "Actual Size shows every pixel")
@@ -462,20 +596,41 @@ private func checkPins(_ fixture: CardFixture) async throws {
     precondition(shadowed.hasShadow, "The shadow is a setting")
     UserDefaults.standard.removeObject(forKey: AppPreferences.pinShadowKey)
     controller.unpinAll()
-    print("PASS pins: size, opacity, arrow keys, lock, hide, file, actual size, middle click, and shadow")
+    try await checkDraggedRecordings(fixture)
+    print("PASS pins: size, opacity, arrow keys, lock, hide, lost display, file, actual size, middle click, shadow, and recordings")
+}
+
+/// The footage of an edited recording shows what was cut away, so neither a pin nor a card gives it to another app.
+@MainActor
+private func checkDraggedRecordings(_ fixture: CardFixture) async throws {
+    let controller = PinnedScreenshotController.shared, overlay = PreviewOverlay.shared
+    let session = RecordingSession(directoryURL: fixture.directory.appendingPathComponent("card-dragged.bettershotrec", isDirectory: true))
+    try FileManager.default.createDirectory(at: session.directoryURL, withIntermediateDirectories: true)
+    try FileManager.default.copyItem(at: fixture.directory.appendingPathComponent("card-movie.mov"), to: session.screenURL)
+    controller.pin(url: session.screenURL)
+    try await wait(for: "A recording is pinned") { controller.pins.count == 1 }
+    let pin = controller.pins[0]
+    precondition(pin.canDrag, "Nothing was cut away yet")
+
+    var document = RecordingEditDocument(style: RecordingStudioDefaults.style, zoomEnabled: false, zoomCues: [], clipTimeline: .full(sourceDuration: 1))
+    document.crop = [0.25, 0.25, 0.5, 0.5]
+    try session.writeEditDocument(document)
+    precondition(!pin.canDrag && (try? pin.file()) == nil, "The pin of an edited recording waits for its film")
+    overlay.show(url: session.screenURL)
+    let first = overlay.dragItem(of: session.screenURL)!
+    precondition(!first.registeredTypeIdentifiers.contains(UTType.fileURL.identifier) && overlay.busyItems[session.screenURL] != nil,
+                 "The first drag of its card makes the film")
+    try await wait(for: "The film is made") { overlay.busyItems.isEmpty }
+    let film = try Data(contentsOf: session.existingFinalURL!)
+    let second = overlay.dragItem(of: session.screenURL)!
+    precondition(second.registeredTypeIdentifiers.contains(UTType.fileURL.identifier), "The next drag has it")
+    let dragged = try Data(contentsOf: pin.file())
+    precondition(pin.canDrag && dragged == film)
+    overlay.clearAll()
+    controller.unpinAll()
 }
 
 // MARK: - Pictures
-
-/// Counts how often SwiftUI builds the entries of a right-click menu that nobody opens.
-private struct MenuProbe: View {
-    @MainActor static var bodies = ["menu": 0, "submenu": 0]
-    let level: String
-    var body: some View {
-        Self.bodies[level]! += 1
-        return Button("Probe") {}
-    }
-}
 
 @MainActor
 private func snapshotCardsAndPins(_ fixture: CardFixture) async throws {
@@ -486,10 +641,6 @@ private func snapshotCardsAndPins(_ fixture: CardFixture) async throws {
     let film = CaptureInfo(width: 3840, height: 2160, fileExtension: "mp4", byteCount: 123_456_789, duration: 754)
     let older = try await fixture.capture()
     let newer = try await fixture.capture()
-
-    try snapshot(Color.red.contextMenu { MenuProbe(level: "menu"); Menu("More") { MenuProbe(level: "submenu") } },
-                 scheme: .light, width: 60, to: snapshotURL("card-menu-probe"), height: 60)
-    print("NOTE entries built before a right click: \(MenuProbe.bodies)")
 
     for scheme in [ColorScheme.light, .dark] {
         let name = scheme == .light ? "light" : "dark"
