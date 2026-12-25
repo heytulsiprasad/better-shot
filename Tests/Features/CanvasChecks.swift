@@ -751,13 +751,6 @@ private func snapshotCanvas(capture: URL, picture: AnnoPicture, folder: URL) asy
     growing.updateCrop(handle: .topRight, toNormalized: CGPoint(x: 1.2, y: -0.25))
     growing.updateCropExtent()
 
-    let seeThrough = openEditor(capture)
-    defer { seeThrough.releaseEditorResources() }
-    seeThrough.combine(photo, on: .right, keepingSize: true)
-    // The canvas looks for transparent parts in the background.
-    for _ in 0..<100 where !seeThrough.hasTransparency { try await Task.sleep(for: .milliseconds(50)) }
-    expect(seeThrough.hasTransparency, "Transparent parts show the checkerboard")
-
     let uneven = openEditor(capture)
     defer { uneven.releaseEditorResources() }
     uneven.autoBalance()
@@ -771,8 +764,16 @@ private func snapshotCanvas(capture: URL, picture: AnnoPicture, folder: URL) asy
         try snapshot(editor, scheme: scheme, width: 980, to: snapshotURL("canvas-objects-compact-\(name)"))
         try snapshot(AnnotationEditorWindow(url: .constant(nil), model: growing),
                      scheme: scheme, width: 1280, to: snapshotURL("canvas-crop-beyond-\(name)"))
+        // A window that closes takes the files of its editor along, so every picture needs an editor of its own.
+        let seeThrough = openEditor(capture)
+        seeThrough.combine(photo, on: .right, keepingSize: true)
+        // The canvas looks for transparent parts in the background.
+        for _ in 0..<100 where !seeThrough.hasTransparency { try await Task.sleep(for: .milliseconds(50)) }
+        expect(seeThrough.hasTransparency, "Transparent parts show the checkerboard")
         try snapshot(AnnotationEditorWindow(url: .constant(nil), model: seeThrough),
                      scheme: scheme, width: 1280, to: snapshotURL("canvas-transparent-\(name)"))
+        let shown = try Shown(snapshotURL("canvas-transparent-\(name)")), scale = shown.pixels.width / 1280
+        expect(Set(shown[400 * scale, 400 * scale].prefix(3)).count > 1, "The picture stands above the checkerboard")
         try snapshot(AnnotationEditorWindow(url: .constant(nil), model: uneven),
                      scheme: scheme, width: 1280, to: snapshotURL("canvas-balance-\(name)"), height: 1000)
         try snapshot(
