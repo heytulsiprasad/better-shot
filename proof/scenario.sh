@@ -66,7 +66,7 @@ keyboard() {
 
 # What the pull request shows: draw an area, move it with the arrow keys, set an edge with the magnifier, type a width, take it.
 demo() {
-  part film; fresh; ui wallpaper "$PWD/Resources/Onboarding/coast.png"; pad 360 220 980 560; launch 4
+  part film; fresh; wallpaper; pad 360 220 980 560; launch 4
   ui type "Harbor walk, Saturday: meet at the pier at nine, bring the map and the blue jacket."; ui move 900 900
   film selector 26
   ui key 21 cmd,shift; ui wait BetterShot 1900 1000 4000 > /dev/null; sleep 0.8

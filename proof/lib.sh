@@ -44,6 +44,14 @@ pad() {
   "$WORK/Pad" "$WORK/pad.txt" "$@" >> "$OUT/pad.log" 2>&1 & PAD_PID=$!
   note "pad after $(ui wait Pad 100 100) ms, $(ui front)"
 }
+# The desktop picture, and a look whether it is there: the Dock that shows it has only just started. A photo is full of detail, a plain desktop is not.
+wallpaper() {
+  local try; for try in 1 2 3 4 5 6; do
+    ui wallpaper "$PWD/Resources/Onboarding/coast.png"; sleep 1.5
+    screencapture -x -R 60,700,300,200 "$WORK/look.png"; sips -Z 300 "$WORK/look.png" > /dev/null
+    [ "$(wc -c < "$WORK/look.png")" -gt 80000 ] && { note "desktop picture after $try"; return; }
+  done; note "NO DESKTOP PICTURE"
+}
 shot() { screencapture -x "$OUT/$1.png"; }                       # the whole screen
 shotrect() { screencapture -x -R "$2,$3,$4,$5" "$OUT/$1.png"; }  # name x y width height
 film() { FILM="$1"; if [ "${STAGE:-}" = retina ]; then sleep 0 & else screencapture -v -V "$2" -x "$WORK/$FILM.mov" & fi; FILM_PID=$!; sleep 2; }  # name seconds, starts in the background
