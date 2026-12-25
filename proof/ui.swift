@@ -80,6 +80,10 @@ func frame(_ element: AXUIElement) -> CGRect {
 }
 func children(_ element: AXUIElement) -> [AXUIElement] {
     var all = attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    // Asking the Apple menu for its entries fills it. Once an app has opened a file it has recent items, whose icons
+    // come from the icon service, and that never answers on these machines: the app would hang for ever.
+    if let first = all.first, attribute(element, kAXRoleAttribute) as? String == kAXMenuBarRole,
+       attribute(first, kAXTitleAttribute) as? String == "Apple" { all.removeFirst() }
     // A menu bar extra is not among the application's children.
     if let extras = attribute(element, "AXExtrasMenuBar") { all.append(extras as! AXUIElement) }
     return all

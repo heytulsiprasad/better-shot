@@ -14,9 +14,15 @@ static NSImage *answer(void) {
     return icon;
 }
 __attribute__((constructor)) static void answerIconRequests(void) {
+    setvbuf(stdout, NULL, _IONBF, 0); // What the app prints reaches app.log at once, also when it is killed later.
     IMP reply = imp_implementationWithBlock(^NSImage *(id workspace, id request) { return answer(); });
     for (NSString *name in @[@"iconForFile:", @"iconForFiles:", @"iconForFileType:", @"iconForContentType:", @"_iconForURL:"]) {
         Method method = class_getInstanceMethod([NSWorkspace class], NSSelectorFromString(name));
         if (method) method_setImplementation(method, reply);
     }
+    // Recent items and some menus make their icons this way. An initializer hands over a reference of its own.
+    Method initializer = class_getInstanceMethod([NSImage class], NSSelectorFromString(@"_initWithIconRef:"));
+    if (initializer) method_setImplementation(initializer, imp_implementationWithBlock(^const void *(__unsafe_unretained id image, void *icon) {
+        return CFBridgingRetain(answer());
+    }));
 }

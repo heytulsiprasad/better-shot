@@ -1,0 +1,58 @@
+name: Live proof of an old library
+# An install of 0.3.7 with 2,261 captures meets the merged app, the stock 0.5.9, and the merged app again. This branch is never merged.
+on:
+  push:
+    branches: ["proof/library"]
+concurrency:
+  group: library-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build ${{ matrix.app }}
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        include:
+          - { app: merged, ref: proof/merged }
+          - { app: stock, ref: 0e005e9ce4bcf0c35f6672367e659039bbb85f90 }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}" }
+      - run: git log -1 --format='%H %s'
+      - id: tree
+        run: echo "key=app-tree-$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - id: app
+        uses: actions/cache@v4
+        with: { path: dd/Build/Products/Debug/BetterShot.app, key: "${{ steps.tree.outputs.key }}" }
+      - name: Build
+        if: steps.app.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.45.4/xcodegen.zip
+          echo "090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"; export PATH="$RUNNER_TEMP/xcodegen/bin:$PATH"
+          make generate
+          xcodebuild -quiet -project BetterShot.xcodeproj -scheme BetterShot -configuration Debug -derivedDataPath dd \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= COMPILER_INDEX_STORE_ENABLE=NO build
+      - run: ditto -c -k --keepParent dd/Build/Products/Debug/BetterShot.app "$RUNNER_TEMP/${{ matrix.app }}.zip"
+      - uses: actions/upload-artifact@v4
+        with: { name: "app-${{ matrix.app }}", path: "${{ runner.temp }}/${{ matrix.app }}.zip", retention-days: 5 }
+  library:
+    needs: build
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: apps, pattern: "app-*", merge-multiple: true }
+      - uses: actions/checkout@v4
+        with: { ref: "proof/retina", path: "stage" }
+      - run: |
+          for app in merged stock; do mkdir -p "$RUNNER_TEMP/$app"; ditto -x -k "apps/$app.zip" "$RUNNER_TEMP/$app"; done
+          clang -fobjc-arc -framework Cocoa stage/proof/retina.m -o "$RUNNER_TEMP/retina" && "$RUNNER_TEMP/retina" paint
+      - run: APP="$RUNNER_TEMP/merged/BetterShot.app" bash proof/library.sh "$RUNNER_TEMP/stock/BetterShot.app"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "live-library", path: evidence, retention-days: 5 }
