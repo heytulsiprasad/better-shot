@@ -45,5 +45,6 @@ jobs:
         run: |
           app=".build/Build/Products/Release/BetterShot.app"
           test -d "$app" || { echo "::error::$app was not produced"; exit 1; }
-          lipo "$app/Contents/MacOS/BetterShot" -verify_arch arm64 x86_64
-          echo "Built $app"
+          archs=$(lipo -archs "$app/Contents/MacOS/BetterShot")
+          [[ $archs == *arm64* && $archs == *x86_64* ]] || { echo "::error::the app is for $archs only"; exit 1; }
+          echo "Built $app for $archs"
