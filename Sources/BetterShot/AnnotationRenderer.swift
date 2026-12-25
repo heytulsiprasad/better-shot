@@ -160,7 +160,10 @@ enum AnnotationRenderer {
         if let cacheKey, pngCache.object(forKey: cacheKey) == nil,
            cacheKey == pngCacheKey(sourceURL: sourceURL, shapes: shapes, background: backgroundSettings),
            let data = try? Data(contentsOf: stagingURL), data.count <= 32 * 1024 * 1024 {
-            pngCache.setObject(data as NSData, forKey: cacheKey, cost: data.count)
+            // The key reads the settings too. When they changed in between, it stands for another picture.
+            if finish == AppPreferences.captureFinish(for: sourceURL) {
+                pngCache.setObject(data as NSData, forKey: cacheKey, cost: data.count)
+            }
         }
         if FileManager.default.fileExists(atPath: destinationURL.path) {
             _ = try FileManager.default.replaceItemAt(destinationURL, withItemAt: stagingURL)
