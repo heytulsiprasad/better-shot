@@ -106,6 +106,7 @@ quick_look() {
 option_and_trash() {
   local before; nudge
   ui click $(ui ax center BetterShot "Copy") opt; sleep 1; check "⌥ and Copy keep the card" is 'echo "$(ui clip) $(cards)"' "image 1"
+  typing "a click on a card leaves the keyboard with the app in front"
   before=$(files); nudge; ui key 51 cmd; sleep 1.2; photo trash-question; ui key 53; sleep 1
   check "Escape keeps the capture" is 'echo "$(files) $(cards)"' "$before 1"
   nudge; ui key 51 cmd; sleep 1; ui ax press BetterShot "Move to Trash"
@@ -133,7 +134,7 @@ menus() {
   read -r x y <<< "$(ui windows BetterShot | awk -v main="$MX" '$2 >= 100 && $5 > 60 && $3 != main { print $3 + 60, $4 + 17; exit }')"
   ui click "$x" "$y"; check "Rotate Left turns the saved file" is size "$(echo "$before" | awk '{ print $2, $1 }')"
   sleep 0.8; corner card-turned
-  read -r x y <<< "$(place 1)"; ui drag "$x" $((y - 34)) 640 740 "" 700       # between the buttons, onto the text of the app in front
+  read -r x y <<< "$(place 1)"; ui drag "$x" $((y - 34)) 640 740 "" 1500      # between the buttons, onto the text of the app in front
   check "a card that is dragged out gives its file, and closes" is 'echo "$(dropped) $(cards)"' "1 0"
 }
 
@@ -158,17 +159,25 @@ pins() {
   size=$(typed); ui click 900 570; sleep 0.4; ui type "x"; sleep 0.4
   check "Unlock Pins makes the pin take clicks again" is 'echo "$(typed) $(infront)"' "$size front=Pad"; ui key 53
   ui key 4 ctrl,opt; check "the shortcut hides the pin" is pin ""; ui key 4 ctrl,opt; check "and shows it" is 'pin | wc -w | tr -d " "' 4
-  size=$(dropped); read -r x2 y2 _ <<< "$(pin)"; ui move 900 560; sleep 0.4; ui drag $((x2 + 13)) $((y2 + 13)) 640 740 "" 700
+  size=$(dropped); read -r x2 y2 _ <<< "$(pin)"; ui move 900 560; sleep 0.4; ui drag $((x2 + 13)) $((y2 + 13)) 640 740 "" 1500
   check "the handle drags the pin out as a file" is dropped $((size + 1)); photo pin-dropped
   ui middle 900 560; check "a middle click closes the pin" is pin ""
   wait "$FILM_PID"
+}
+
+# A pin that has the keyboard, a dialog of it, and then the app in front again.
+pin_dialog() {
+  local before; capture; nudge; ui key 35 cmd; sleep 1; ui move 900 560; ui click 900 560; sleep 0.4; menu 900 560
+  before=$(others); ui click $(item 1 0); LIMIT=15; check "Save As of a pin opens" appeared "$before"; LIMIT=4; sleep 1.5; photo pin-save-as; ui key 53; sleep 1
+  typing "the app in front has the keyboard again after a dialog of a pin"; ui middle 900 560
 }
 
 # --- A recording, with Copy and Save on in its column of the table
 recording() {
   local files cards try start; files=$(files); cards=$(cards)
   ui key 23 cmd,shift; ui wait BetterShot 500 100 > /dev/null; sleep 0.8; photo recording-options
-  ui ax press BetterShot "Display - record the whole screen"; sleep 4; photo recording-runs; start=$(now); ui key 15 ctrl,opt
+  ui ax press BetterShot "Display - record the whole screen" || ui key 36      # with two displays this button is a menu, and Return takes this display
+  sleep 4; photo recording-runs; start=$(now); ui key 15 ctrl,opt
   for try in $(seq 1 200); do [ "$(files)" -gt "$files" ] && break; sleep 0.2; done; note "saved $(($(now) - start)) ms after Stop"
   check "a recording is saved and copied, and it gets a card" is 'echo "$(files) $(cards) $(ui clip | cut -c1-4)"' "$((files + 1)) $((cards + 1)) file"
   note "the recording: $(newest | sed 's/.*\.//'), clipboard: $(ui clip | head -1)"
@@ -200,6 +209,7 @@ option_and_trash
 swipes
 menus
 pins
+pin_dialog
 dialogs before
 recording
 dialogs after

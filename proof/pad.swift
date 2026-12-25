@@ -23,9 +23,32 @@ final class FileBox: NSView, NSDraggingSource {
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
 }
 
+/// Says what a drag brings, and writes the path of a file that lands here, also of one that is only promised.
+final class Field: NSTextView {
+    /// Everything that a program could offer, so that no drag goes by unseen.
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+        super.acceptableDragTypes + (NSFilePromiseReceiver.readableDraggedTypes + ["public.data", "public.item", "public.content", "public.url", "public.file-url", "public.image", "public.png"])
+            .map { NSPasteboard.PasteboardType($0) }
+    }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let answer = super.draggingEntered(sender)
+        print("drag enters with", (sender.draggingPasteboard.types ?? []).map(\.rawValue), "mask", sender.draggingSourceOperationMask.rawValue, "answer", answer.rawValue); fflush(stdout)
+        return answer
+    }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let board = sender.draggingPasteboard
+        print("drop: url", board.string(forType: .fileURL) ?? "nil", "objects", board.readObjects(forClasses: [NSURL.self]) ?? [],
+              "promises", (board.readObjects(forClasses: [NSFilePromiseReceiver.self]) ?? []).count)
+        let answer = super.performDragOperation(sender)
+        print("answer", answer, "text now", string.suffix(120)); fflush(stdout)
+        return answer
+    }
+    override func draggingExited(_ sender: NSDraggingInfo?) { print("drag leaves"); fflush(stdout); super.draggingExited(sender) }
+}
+
 final class Pad: NSObject, NSApplicationDelegate, NSTextViewDelegate {
     var window: NSWindow!
-    let text = NSTextView()
+    let text = Field()
     func applicationDidFinishLaunching(_ notification: Notification) {
         let top = NSScreen.screens[0].frame.maxY
         window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
