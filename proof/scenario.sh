@@ -57,7 +57,11 @@ reveal() {
   done
 }
 settings() { link settings; ui wait BetterShot 780 600 > /dev/null; sleep 1; press BetterShot AXStaticText General; sleep 0.7; }
-close() { ui key 13 cmd; ui gone BetterShot "$1" "$2" 4000 > /dev/null || { note "A WINDOW IS STILL OPEN"; shot "still-open-$SECONDS"; }; }
+close() {
+  local answer; ui key 13 cmd; ui gone BetterShot "$1" "$2" 2500 > /dev/null && return
+  for answer in "Delete and Close" "Discard Changes"; do ui ax press BetterShot "$answer" > /dev/null && break; done   # what was never saved asks
+  ui gone BetterShot "$1" "$2" 6000 > /dev/null || { note "A WINDOW IS STILL OPEN"; shot "still-open-$SECONDS"; }
+}
 count() { note "$1: $(ls "$LIBRARY" | grep -c '\.png$') pictures in the library, $(ls "$SAVES" | wc -l | tr -d ' ') saved files, $(ls ~/.Trash 2>/dev/null | wc -l | tr -d ' ') files in the Trash"; }
 
 # --- the storage is invented, and nothing here uploads
@@ -138,13 +142,22 @@ section "5 sharing is off, and the limit by age"; roll 05-age-limit 28
 link "capture/region?$area&action=upload"; toast 05-sharing-is-off
 settings; reveal AXPopUpButton "Remove captures older than"; press BetterShot AXPopUpButton "Remove captures older than"; sleep 0.8; shot 05-age-choices
 press BetterShot AXMenuItem "1 month"; sleep 2; shot 05-age-question
-press BetterShot AXButton "Remove Older Captures"; sleep 3; shot 05-age-limit-on; count "after the age limit"
+press BetterShot AXButton "Remove Older Captures"; sleep 3; shot 05-age-limit-on; count "after the age limit"; close 780 600
 wait "$FILM_PID"; alive
 
 section "6 what the person with the link and the password sees"
-python3 -m http.server 8123 --bind 127.0.0.1 --directory proof/files > /dev/null 2>&1 & server=$!
-open -a Safari http://127.0.0.1:8123/capture.html; ui wait Safari 500 400 15000 > /dev/null; sleep 4; shot 06-password-page
-ui type abcd-efgh-jkmn-pqrs; ui key 36; sleep 6; shot 06-password-page-open
+# By itself this server asks the network for its own name, and macOS then wants a permission from a person.
+python3 - > /dev/null 2>&1 <<'PY' & server=$!
+import functools, http.server, socketserver
+class Server(http.server.ThreadingHTTPServer):
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "localhost", 8123
+Server(("127.0.0.1", 8123), functools.partial(http.server.SimpleHTTPRequestHandler, directory="proof/files")).serve_forever()
+PY
+open -a Safari http://127.0.0.1:8123/capture.html; ui wait Safari 500 400 15000 > /dev/null
+for _ in $(seq 30); do ui ax center Safari "This capture has a password" > /dev/null && break; sleep 1; done; sleep 1; shot 06-password-page
+ui type abcd-efgh-jkmn-pqrs; ui key 36; for _ in $(seq 20); do ui ax center Safari "This capture has a password" > /dev/null || break; sleep 1; done; sleep 2; shot 06-password-page-open
 kill $server; ui key 13 cmd
 
 section "7 links and files that start the app"
