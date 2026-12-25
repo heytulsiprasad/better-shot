@@ -11,33 +11,49 @@ jobs:
   kit:
     name: Retina display
     runs-on: macos-26-intel
-    timeout-minutes: 8
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
       - run: |
           mkdir -p evidence
-          clang -fobjc-arc -framework Cocoa proof/retina.m -o retina
-          swiftc -O proof/ui.swift -o ui & swiftc -O proof/pad.swift -o Pad; wait
+          printf '#!/usr/bin/perl\nalarm shift; exec @ARGV;\n' > within; chmod +x within
+          clang -fobjc-arc -framework Cocoa proof/retina.m -o retina & swiftc -O proof/ui.swift -o ui & swiftc -O proof/pad.swift -o Pad & 
           cat > screens.swift <<'S'
           import AppKit
-          for s in NSScreen.screens { print(s.localizedName, s.frame, "scale", s.backingScaleFactor, "main", s == NSScreen.main, s.colorSpace?.localizedName ?? "") }
+          for s in NSScreen.screens { print(s.localizedName, s.frame, "scale", s.backingScaleFactor, s.colorSpace?.localizedName ?? "") }
           S
-          swiftc screens.swift -o screens
-          ./screens
-          ./retina > evidence/retina.txt 2>&1 & 
-          for i in $(seq 1 40); do grep -q "ready\|no " evidence/retina.txt && break; sleep 0.5; done
-          cat evidence/retina.txt; ./screens
-          screencapture -x evidence/main.png; sips -g pixelWidth -g pixelHeight -g dpiWidth evidence/main.png
-          ./Pad evidence/pad.txt 200 200 600 400 proof/ui.swift & sleep 3
-          ./ui click 400 300; ./ui type "Typed on a Retina display."; sleep 1
-          screencapture -x evidence/pad.png; screencapture -x -R 200,200,600,400 evidence/part.png
-          sips -g pixelWidth -g pixelHeight evidence/part.png; cat evidence/pad.txt
-          screencapture -v -V 3 -x evidence/film.mov; ls -la evidence
-          kill -0 %1 && echo "the display is still there"
-        timeout-minutes: 5
+          swiftc screens.swift -o screens; wait
+          ./within 10 ./screens | tee evidence/1-before.txt
+        timeout-minutes: 2
+      - run: |
+          nohup ./retina > evidence/2-retina.txt 2>&1 &
+          sleep 8; cat evidence/2-retina.txt
+        timeout-minutes: 1
       - uses: actions/upload-artifact@v4
         if: always()
-        with:
-          name: kit
-          path: evidence
-          retention-days: 5
+        timeout-minutes: 1
+        with: { name: a, path: evidence, retention-days: 5 }
+      - run: |
+          ./within 15 ./screens 2>&1 | tee evidence/3-after.txt
+        timeout-minutes: 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        timeout-minutes: 1
+        with: { name: b, path: evidence, retention-days: 5 }
+      - run: |
+          ./within 15 screencapture -x evidence/4-main.png; sips -g pixelWidth -g pixelHeight -g dpiWidth evidence/4-main.png
+        timeout-minutes: 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        timeout-minutes: 1
+        with: { name: c, path: evidence, retention-days: 5 }
+      - run: |
+          nohup ./Pad evidence/pad.txt 200 200 600 400 proof/ui.swift > /dev/null 2>&1 & sleep 3
+          ./within 10 ./ui click 400 300; ./within 10 ./ui type "Typed on a Retina display."; sleep 1
+          ./within 15 screencapture -x -R 200,200,600,400 evidence/5-part.png; sips -g pixelWidth -g pixelHeight evidence/5-part.png; cat evidence/pad.txt
+          ./within 20 screencapture -v -V 3 -x evidence/6-film.mov; ls -la evidence; pgrep -l retina
+        timeout-minutes: 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        timeout-minutes: 1
+        with: { name: d, path: evidence, retention-days: 5 }
