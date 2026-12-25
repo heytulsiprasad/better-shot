@@ -560,6 +560,7 @@ private func checkPixels(capture: URL, picture: AnnoPicture, folder: URL) throws
     let joined = try export(model, to: folder.appendingPathComponent("joined.png"))
     expect(joined[300, 500] == red && joined[2219, 500] == blue && joined[10, 5] == clear)
     expect(joined[0, 540] == black && joined[2, 540] == [255, 255, 255, 255] && joined[4, 540] == black)
+    expect(AnnotationPixels(model.previewCGImage!)?.bytes == joined.pixels.bytes, "The canvas shows the joined picture")
     model.undo()
 
     // A picture among the objects, with a redaction over a part of it and of the screenshot.

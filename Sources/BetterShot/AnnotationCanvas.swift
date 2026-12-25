@@ -401,11 +401,7 @@ struct AnnotationCanvas: View {
             if model.hasTransparency, !model.backgroundSettings.requiresCanvasLayout {
                 // As large as the viewport and cut to the picture, which can be far larger when zoomed.
                 TransparencyGrid()
-                    .mask {
-                        UnevenRoundedRectangle(cornerRadii: clipCorners, style: .continuous)
-                            .frame(width: imageFrame.width, height: imageFrame.height)
-                            .position(x: imageFrame.midX, y: imageFrame.midY)
-                    }
+                    .clipShape(Path(roundedRect: imageFrame, cornerRadii: clipCorners))
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
