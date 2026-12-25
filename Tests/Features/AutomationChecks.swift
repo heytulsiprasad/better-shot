@@ -164,8 +164,9 @@ private func checkServices(source: URL, folder: URL) async throws {
     precondition(messages.count == 3 && messages.allSatisfy { provider.responds(to: NSSelectorFromString("\($0):userData:error:")) },
                  "Every service in Info.plist needs its method, got \(messages)")
     let documentTypes = plist["CFBundleDocumentTypes"] as! [[String: Any]]
-    precondition(!documentTypes.isEmpty && documentTypes.allSatisfy { $0["LSHandlerRank"] as? String == "Alternate" },
-                 "BetterShot must not become the default app for any file")
+    let isOwn = { (type: [String: Any]) in type["LSItemContentTypes"] as? [String] == [AnnotationProjectFile.contentType.identifier] }
+    precondition(documentTypes.count == 3 && documentTypes.allSatisfy { $0["LSHandlerRank"] as? String == (isOwn($0) ? "Owner" : "Alternate") },
+                 "BetterShot must not become the default app for any file but its own projects")
 
     let pasteboard = NSPasteboard.withUniqueName()
     defer { pasteboard.releaseGlobally() }

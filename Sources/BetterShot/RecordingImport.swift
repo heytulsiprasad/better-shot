@@ -40,8 +40,9 @@ enum RecordingImport {
         if panel.runModal() == .OK, let url = panel.url { open(url) }
     }
 
-    /// Opens a copy of the movie in the recording editor.
-    static func open(_ url: URL) {
+    /// Opens a copy of the movie in the recording editor. The task ends when it is open, or could not be opened.
+    @discardableResult
+    static func open(_ url: URL) -> Task<Void, Never> {
         let screen = ActiveDisplayResolver.activeScreen(preferPointer: true)
         let toast = TransferToastPanel()
         let task = Task { await importAndEdit(url, screen: screen) }
@@ -57,7 +58,7 @@ enum RecordingImport {
                 }
             ), on: screen)
         }
-        Task {
+        return Task {
             await task.value
             card.cancel()
             toast.hide()

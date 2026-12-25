@@ -18,6 +18,6 @@ enum OpenedFile {
         }
         let isInLibrary = RecordingSession.sessionDirectory(containing: url) != nil
             || ScreenshotHistoryStore.shared.items.contains { $0.url.standardizedFileURL == url.standardizedFileURL }
-        isInLibrary ? PreviewPanelPresenter.shared.onEditVideo?(url) : RecordingImport.open(url)
+        if isInLibrary { PreviewPanelPresenter.shared.onEditVideo?(url) } else { await RecordingImport.open(url).value }
     }
 }
