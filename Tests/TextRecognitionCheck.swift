@@ -99,10 +99,6 @@ enum TextRecognitionCheck {
         let paragraph = try await ImageTextRecognizer.recognizeContent(at: paragraphImage, options: .init(joinsLines: true))
         assert(paragraph == paragraphLines.joined(separator: " "), "wrapped lines become one paragraph, got \(paragraph.debugDescription)")
 
-        let chosen = Array(ImageAnalyzer.supportedTextRecognitionLanguages.prefix(2))
-        assert(!chosen.isEmpty && ImageTextRecognizer.liveTextConfiguration(for: chosen)?.locales == chosen, "Live Text gets the languages \(chosen)")
-        assert(ImageTextRecognizer.liveTextConfiguration(for: chosen + ["tlh"]) == nil, "Live Text must not read a language it does not know")
-        assert(ImageTextRecognizer.supportedLanguages.contains("de-DE"), "got \(ImageTextRecognizer.supportedLanguages)")
         let german = try await ImageTextRecognizer.recognizeContent(at: germanImage, options: .init(languages: ["de-DE", "en-US"]))
         assert(german.contains("Grüße") && german.contains("München"), "chosen languages are used, got \(german.debugDescription)")
 
@@ -114,6 +110,12 @@ enum TextRecognitionCheck {
 
         heartbeat.cancel()
         assert(longestMainActorStall < 0.5, "recognition must not block the main actor, stalled \(longestMainActorStall)s")
+
+        // The lists of languages load on the main actor, so they come after the measurement.
+        let chosen = Array(ImageAnalyzer.supportedTextRecognitionLanguages.prefix(2))
+        assert(!chosen.isEmpty && ImageTextRecognizer.liveTextConfiguration(for: chosen)?.locales == chosen, "Live Text gets the languages \(chosen)")
+        assert(ImageTextRecognizer.liveTextConfiguration(for: chosen + ["tlh"]) == nil, "Live Text must not read a language it does not know")
+        assert(ImageTextRecognizer.supportedLanguages.contains("de-DE"), "got \(ImageTextRecognizer.supportedLanguages)")
         print("TextRecognitionCheck: Latin, CJK, Cyrillic, barcode, blank, sideways, paragraph, chosen language, and missing files; macOS alone \(String(format: "%.2f", systemStart))s, first scan \(String(format: "%.2f", firstScan))s, main actor stall \(String(format: "%.2f", longestMainActorStall))s")
     }
 }
