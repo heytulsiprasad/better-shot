@@ -6,21 +6,19 @@ permissions:
   contents: read
 jobs:
   ocr:
-    name: Clocks
+    name: Cold start, ${{ matrix.app }}
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [with the repair, without the repair]
     runs-on: macos-26-intel
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          mkdir -p "$RUNNER_TEMP/o" && cd "$RUNNER_TEMP/o"; R="$GITHUB_WORKSPACE"; T=x86_64-apple-macos14.0
-          mkdir both new; cp $R/proof/both.swift both/TextRecognitionCheck.swift; cp $R/proof/new.swift new/TextRecognitionCheck.swift
-          for v in both new; do swiftc -swift-version 6 -enable-actor-data-race-checks -target $T -o $v.bin $v/TextRecognitionCheck.swift $R/Sources/BetterShot/ImageTextRecognizer.swift $R/Sources/BetterShot/RecognizedText.swift; done
-          for i in 1 2 3 4 5 6; do echo "== both $i"; ./both.bin 2>&1 | cut -c1-300; done
-          for i in 1 2 3 4; do yes > /dev/null & done
-          for i in 7 8 9 10; do echo "== both with a busy Mac $i"; ./both.bin 2>&1 | cut -c1-300; done
-          for i in 1 2 3; do echo "== new with a busy Mac $i"; ./new.bin 2>&1 | tail -1 | cut -c1-300; done
-          killall yes; for i in 4 5 6; do echo "== new $i"; ./new.bin 2>&1 | tail -1 | cut -c1-300; done
-          cd $R; D=$(cat Tests/ScrollShiftCheck.sources | tr '\n' ' ')
-          time swiftc -swift-version 6 -enable-actor-data-race-checks -target $T -o $RUNNER_TEMP/o/slow Tests/ScrollShiftCheck.swift $D
-          time swiftc -O -assert-config Debug -swift-version 6 -enable-actor-data-race-checks -target $T -o $RUNNER_TEMP/o/fast Tests/ScrollShiftCheck.swift $D
-          time $RUNNER_TEMP/o/fast; time $RUNNER_TEMP/o/slow
+      - env:
+          APP: ${{ matrix.app }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/o" && cp proof/TextRecognitionCheck.swift proof/ImageTextRecognizer.swift proof/RecognizedText.swift "$RUNNER_TEMP/o" && cd "$RUNNER_TEMP/o"
+          [ "$APP" = "without the repair" ] && sed -i '' '/^    @concurrent$/d' ImageTextRecognizer.swift; grep -c "@concurrent" ImageTextRecognizer.swift
+          swiftc -swift-version 6 -enable-actor-data-race-checks -enable-upcoming-feature NonisolatedNonsendingByDefault -target x86_64-apple-macos14.0 -o check *.swift
+          for i in 1 2 3; do echo "== $APP, run $i"; BETTERSHOT_TESTING=1 ./check 2>&1 | cut -c1-500; done; true
