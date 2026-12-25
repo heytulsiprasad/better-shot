@@ -863,7 +863,8 @@ extension AnnotationEditorModel {
     /// same size relative to the picture. An uneven scale acts along the image's axes, so a turned
     /// shape gets the lengths and the angle that its sides have afterwards.
     private func scaleShapeContents(_ shape: inout AnnoShape, sx: Double, sy: Double) {
-        let uniform = (sx + sy) / 2
+        // The mean that uneven steps add up with, so a size that is taken back gives back every width.
+        let uniform = (sx * sy).squareRoot()
         var sx = sx, sy = sy
         if sx != sy, shape.rotation != 0 {
             let c = cos(shape.rotation), s = sin(shape.rotation)
