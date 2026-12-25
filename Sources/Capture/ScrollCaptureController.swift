@@ -275,10 +275,10 @@ final class ScrollCaptureController {
                 : ScrollFrameAnalyzer.headerRows(current: frame, previous: previous, shift: offset, rightMarginPx: excludedRight)
             // The strip before has this header too, and it can be new there. Then the page comes back.
             let uncovered = [CGRect(x: 0, y: 0, width: frame.width, height: header),
-                             CGRect(x: bar.lowerBound, y: header, width: bar.count, height: kept - header)]
+                             CGRect(x: bar.lowerBound, y: header, width: bar.count, height: kept - header + Self.shadowRows(frame))]
                 .compactMap { part in covered?.cropping(to: part).map { ($0, part.origin) } }
             let top = existing.height + offset - frame.height
-            return (Self.mergedImage(existing: existing, currentFrame: frame, offsetPx: offset, headerHeight: kept, uncovered: uncovered), header,
+            return (Self.mergedImage(existing: existing, currentFrame: frame, offsetPx: offset, headerHeight: kept, bar: bar, uncovered: uncovered), header,
                     Self.picture(rows: min(frame.height / 5, frame.height - offset), of: [(existing, CGPoint(x: 0, y: -top))]
                                  + uncovered.map { ($0, CGPoint(x: $1.x, y: $1.y - CGFloat(offset))) }))
         }
@@ -323,9 +323,12 @@ final class ScrollCaptureController {
         return context.makeImage()
     }
 
+    /// The shadow of a bar fades out so slowly that its last rows look like the page. The strip before has them without it.
+    nonisolated private static func shadowRows(_ frame: CGImage) -> Int { frame.height / 40 }
+
     /// Appends `offsetPx` rows and redraws everything below the pinned header from the newer frame, so content that faded or loaded in late is kept settled.
-    /// `uncovered` goes to the top of the strip before.
-    nonisolated static func mergedImage(existing: CGImage, currentFrame: CGImage, offsetPx: Int, headerHeight: Int = 0,
+    /// Below `bar`, the columns of the header, its shadow is left out. `uncovered` goes to the top of the strip before.
+    nonisolated static func mergedImage(existing: CGImage, currentFrame: CGImage, offsetPx: Int, headerHeight: Int = 0, bar: Range<Int> = 0..<0,
                                         uncovered: [(image: CGImage, place: CGPoint)] = []) -> CGImage? {
         // A header that was taken too high must leave no gap after a longer step.
         let header = max(0, min(headerHeight, currentFrame.height - offsetPx))
@@ -334,8 +337,10 @@ final class ScrollCaptureController {
               let body = currentFrame.cropping(to: CGRect(x: 0, y: header, width: currentFrame.width,
                                                           height: currentFrame.height - header)) else { return nil }
         let top = CGFloat(existing.height - currentFrame.height)
+        let start = CGPoint(x: 0, y: top + CGFloat(offsetPx + header))
+        let shadow = CGRect(x: bar.lowerBound, y: Int(start.y), width: bar.count, height: shadowRows(currentFrame))
         return picture(rows: existing.height + offsetPx, of: [(existing, .zero)] + uncovered.map { ($0, CGPoint(x: $1.x, y: $1.y + top)) }
-                       + [(body, CGPoint(x: 0, y: top + CGFloat(offsetPx + header)))])
+                       + [(body, start)] + [existing.cropping(to: shadow)].compactMap { $0.map { ($0, shadow.origin) } })
     }
 
     /// Draws parts of a page over each other. The place of a part is its upper left corner, and it can be outside of the picture.

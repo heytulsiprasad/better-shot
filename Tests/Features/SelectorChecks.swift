@@ -645,6 +645,8 @@ private func checkScrollDirections(page: CGImage) async throws {
         context.fill(CGRect(x: 12, y: 120, width: 48, height: 160))
         context.setFillColor(CGColor(gray: 0, alpha: 1))
         for letter in 0..<8 { context.fill(CGRect(x: 28, y: 132 + letter * 17, width: 14, height: 9)) }
+        context.setFillColor(CGColor(gray: 0, alpha: 0.008))  // Its shadow ends too softly to look like a part of it.
+        context.fill(CGRect(x: 60, y: 116, width: 8, height: 168))
     }
     let open = await capture([view(page, at: 0) { _ in }] + [150, 330, 500, 500].map { view(page, at: $0, floating) })
     expect(open.map(rgba) == rgba(ScrollCaptureController.turned(page.cropping(to: CGRect(x: 0, y: 0, width: 1140, height: 400))!)!),

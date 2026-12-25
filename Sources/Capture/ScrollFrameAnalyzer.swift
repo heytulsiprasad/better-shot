@@ -411,9 +411,10 @@ nonisolated enum ScrollFrameAnalyzer {
             if sum > most, row - kept < a.height / 16 || sum - most > seen / 8 { (kept, most, seen) = (row + 1, sum, 0) }
             if seen > 0, row - kept >= a.height / 8 { break }
         }
+        guard kept > 0 else { return (0, 0, 0..<0) }
         header = min(header, kept)
         let bar = bands.indices.filter { bands[$0][header..<kept].reduce(0, +) > 0 }
-        guard let first = bar.first, let last = bar.last else { return (header, kept, 0..<0) }
+        guard let first = bar.first, let last = bar.last else { return (header, kept, 0..<a.width) }
         // It can begin and end within the next band.
         return (header, kept, max(0, first - 1) * a.width / 64..<min(64, last + 2) * a.width / 64)
     }
