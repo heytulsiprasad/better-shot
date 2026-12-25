@@ -12,6 +12,9 @@ struct AnnotationPictureDrop: DropDelegate {
     }
 
     static let types: [UTType] = [.fileURL, .image]
+    /// The drag that was dropped last, by the count of its pasteboard. One more move can be reported after
+    /// the drop, which would bring back the hint for good.
+    private static var droppedDrag: Int?
 
     let model: AnnotationEditorModel
     let imageFrame: CGRect
@@ -25,7 +28,7 @@ struct AnnotationPictureDrop: DropDelegate {
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        target = place(for: info)
+        target = NSPasteboard(name: .drag).changeCount == Self.droppedDrag ? nil : place(for: info)
         return DropProposal(operation: .copy)
     }
 
@@ -35,11 +38,13 @@ struct AnnotationPictureDrop: DropDelegate {
 
     func performDrop(info: DropInfo) -> Bool {
         let place = self.place(for: info)
+        let pasteboard = NSPasteboard(name: .drag)
+        Self.droppedDrag = pasteboard.changeCount
         target = nil
         model.updateViewport(imageFrame: imageFrame)
         let point = model.engine.screenToPage(Vec(projection.unproject(info.location)))
         do {
-            guard let picture = try AnnotationEditorModel.picture(on: NSPasteboard(name: .drag)) else { return false }
+            guard let picture = try AnnotationEditorModel.picture(on: pasteboard) else { return false }
             // The drag ends first, because a large picture takes a while to draw.
             Task {
                 if let side = place.side {
@@ -96,7 +101,6 @@ struct AnnotationPictureDropHint: View {
         .frame(width: imageFrame.width, height: imageFrame.height)
         .position(x: imageFrame.midX, y: imageFrame.midY)
         .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 
     private var title: String {
