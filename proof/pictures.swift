@@ -1,5 +1,21 @@
-// Draws the pictures for scenario.sh into the folder that is given. Nothing in them is real.
+// What scenario.sh needs besides ui.swift.
+//   pictures draw <folder>     draws the pictures into the folder. Nothing in them is real.
+//   pictures copy <file>       copies the file, as the Finder does
+//   pictures icon <file>...    asks for the icons of the files, and prints the milliseconds
 import AppKit
+
+let args = CommandLine.arguments
+switch args[1] {
+case "copy":
+    NSPasteboard.general.clearContents()
+    exit(NSPasteboard.general.setString(URL(fileURLWithPath: args[2]).absoluteString, forType: .fileURL) ? 0 : 1)
+case "icon":
+    let start = Date()
+    for file in args.dropFirst(2) { _ = NSWorkspace.shared.icon(forFile: file).tiffRepresentation }
+    print(Int(-start.timeIntervalSinceNow * 1_000))
+    exit(0)
+default: break
+}
 
 func color(_ hex: Int, _ alpha: CGFloat = 1) -> NSColor {
     NSColor(srgbRed: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: alpha)
@@ -19,7 +35,7 @@ func picture(_ name: String, _ width: Int, _ height: Int, _ draw: () -> Void) {
     NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
     draw()
     try! NSBitmapImageRep(cgImage: context.makeImage()!).representation(using: .png, properties: [:])!
-        .write(to: URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent(name))
+        .write(to: URL(fileURLWithPath: args[2]).appendingPathComponent(name))
 }
 
 picture("Report.png", 1600, 1000) {

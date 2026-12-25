@@ -15,6 +15,7 @@
 //   ui ax tree <app name> [depth]             accessibility tree with roles, names, frames
 //   ui ax press <app name> <name>             presses the first element with that title, description, or help text
 //   ui ax center <app name> <name>            x y of that element, for click, drag, or move
+//   ui ax image <app name>                    x y w h of the largest picture in the window in front
 import AppKit
 
 let args = CommandLine.arguments
@@ -222,6 +223,17 @@ case "ax":
         if args[2] == "center" { print(Int(frame(element).midX), Int(frame(element).midY)); break }
         let result = AXUIElementPerformAction(element, kAXPressAction as CFString)
         guard result == .success else { print("press failed: \(result.rawValue)"); exit(5) }
+    case "image":
+        guard let window = attribute(app, kAXFocusedWindowAttribute) ?? (attribute(app, kAXWindowsAttribute) as? [AXUIElement])?.first else {
+            print("no window"); exit(4)
+        }
+        var queue = [window as! AXUIElement], best = CGRect.zero
+        while !queue.isEmpty {
+            let element = queue.removeFirst(), box = frame(element)
+            if attribute(element, kAXRoleAttribute) as? String == kAXImageRole, box.width * box.height > best.width * best.height { best = box }
+            queue.append(contentsOf: children(element))
+        }
+        print(best.minX, best.minY, best.width, best.height)
     default: exit(2)
     }
 default:
