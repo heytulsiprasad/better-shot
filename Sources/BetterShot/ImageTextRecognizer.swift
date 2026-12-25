@@ -33,14 +33,21 @@ nonisolated enum ImageTextRecognizer {
         return (try await barcodes + [text]).filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
+    /// What Live Text gets, or nil when it does not support a chosen language. Without a choice it is not even
+    /// asked for its languages, so the first scan waits for nothing else.
+    static func liveTextConfiguration(for languages: [String]) -> ImageAnalyzer.Configuration? {
+        var configuration = ImageAnalyzer.Configuration(.text)
+        guard !languages.isEmpty else { return configuration }
+        guard Set(languages).isSubset(of: ImageAnalyzer.supportedTextRecognitionLanguages) else { return nil }
+        configuration.locales = languages
+        return configuration
+    }
+
     /// Live Text runs in a system service with precompiled models; Vision's own models compile on first use.
     private static func recognizeText(at url: URL, orientation: CGImagePropertyOrientation, languages: [String]) async throws -> String {
-        if ImageAnalyzer.isSupported, Set(languages).isSubset(of: ImageAnalyzer.supportedTextRecognitionLanguages) {
-            var configuration = ImageAnalyzer.Configuration(.text)
-            if !languages.isEmpty { configuration.locales = languages }
-            if let analysis = try? await analyzer.analyze(imageAt: url, orientation: orientation, configuration: configuration) {
-                return analysis.transcript
-            }
+        if ImageAnalyzer.isSupported, let configuration = liveTextConfiguration(for: languages),
+           let analysis = try? await analyzer.analyze(imageAt: url, orientation: orientation, configuration: configuration) {
+            return analysis.transcript
         }
         return try await perform {
             let request = VNRecognizeTextRequest()
