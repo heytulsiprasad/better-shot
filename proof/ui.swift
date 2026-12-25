@@ -50,12 +50,21 @@ func holding(_ flags: CGEventFlags, _ body: () -> Void) {
 func mouse(_ type: CGEventType, _ point: CGPoint, _ button: CGMouseButton = .left) -> CGEvent? {
     CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button)
 }
+// A slow Mac works through the events long after they were sent.
+func arrive(at point: CGPoint) {
+    for _ in 0..<60 {
+        let now = CGEvent(source: nil)!.location
+        if abs(now.x - point.x) < 2, abs(now.y - point.y) < 2 { return }
+        usleep(50_000)
+    }
+}
 func glide(to: CGPoint, as type: CGEventType = .mouseMoved, flags: CGEventFlags = [], steps: Int = 30) {
     let from = CGEvent(source: nil)!.location
     for step in 1...steps {
         let t = CGFloat(step) / CGFloat(steps)
         post(mouse(type, CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t)), flags, wait: 14_000)
     }
+    arrive(at: to)
 }
 func click(_ point: CGPoint, down: CGEventType, up: CGEventType, button: CGMouseButton = .left, count: Int64 = 1, flags: CGEventFlags = []) {
     for number in 1...count {

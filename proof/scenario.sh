@@ -8,10 +8,14 @@ defaults write com.apple.dock autohide -bool true; killall Dock     # room for t
 seek() { local try at; for try in 1 2 3 4 5 6 7 8; do at=$(ui ax center BetterShot "$1") && { echo "$at"; return; }; sleep 0.5; done; return 1; }
 press() { ui ax press BetterShot "$1" || note "could not press: $1"; sleep 0.3; }
 choose() {
-  local at; at=$(seek "$1") || { note "no menu: $1"; return; }
-  ui click $at; sleep 0.5
-  at=$(seek "$2") || { note "no entry: $2"; ui key 53; return; }
-  ui click $at; sleep 0.4
+  local at try
+  for try in 1 2 3; do                                              # a slow Mac loses a click now and then
+    at=$(seek "$1") || continue
+    ui click $at; sleep 0.5
+    at=$(seek "$2") && { ui click $at; sleep 0.4; return; }
+    [ -z "$(ui windows BetterShot | awk '$2 >= 100')" ] || { ui key 53; sleep 0.5; }
+  done
+  note "WRONG  no menu or no entry: $1, $2"
 }
 # The switch at the right end of a row. The background has a shadow too, further down.
 switch() {
@@ -25,9 +29,12 @@ tap() { ui click $(at "$1" "$2"); sleep 0.25; }
 part() { read -r px py <<< "$(at "$2" "$3")"; shotrect "$1" "$px" "$py" $(awk -v w="$4" -v h="$5" -v s="$SCALE" 'BEGIN { printf "%d %d", w * s, h * s }'); }
 # On a slow Mac the letters come before the field, and then they are the keys of tools.
 write() {
-  local try; tap "$1" "$2"
-  for try in $(seq 1 40); do case "$(ui ax focus BetterShot)" in AXText*) break ;; esac; sleep 0.25; done
-  [ "$try" -lt 40 ] || note "NO FIELD FOR: $3"
+  local try
+  for try in $(seq 1 40); do
+    [ $((try % 13)) = 1 ] && tap "$1" "$2"
+    case "$(ui ax focus BetterShot)" in AXText*) break ;; esac; sleep 0.25
+  done
+  [ "$try" -lt 40 ] || note "WRONG  no field for: $3"
   ui type "$3"; ui key 53; sleep 0.2
 }
 keyboard() { note "the keyboard belongs to: $(ui ax focus BetterShot)"; }
