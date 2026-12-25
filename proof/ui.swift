@@ -11,6 +11,7 @@
 //   ui wait <owner> <min w> <min h> [ms] [max w]  waits for a window of that size, prints the milliseconds; fails after 10 s
 //   ui gone <owner> <min w> <min h> [ms]      waits until no window of that size is left
 //   ui answers <app name>                     fails when the app has not answered for 3 s, which means that it is stuck
+//   ui place <app name> x y w h               moves the window in front to that place and prints its frame
 //   ui ax tree <app name> [depth]             accessibility tree with roles, names, frames
 //   ui ax press <app name> <name>             presses the first element with that title, description, or help text
 //   ui ax center <app name> <name>            x y of that element, for click, drag, or move
@@ -188,6 +189,19 @@ case "answers":
     AXUIElementSetMessagingTimeout(app, 3)
     var role: CFTypeRef?
     exit(AXUIElementCopyAttributeValue(app, kAXRoleAttribute as CFString, &role) == .success ? 0 : 6)
+case "place":
+    let app = application(args[2])
+    guard let window = attribute(app, kAXFocusedWindowAttribute) ?? (attribute(app, kAXWindowsAttribute) as? [AXUIElement])?.first else {
+        print("no window"); exit(4)
+    }
+    var origin = CGPoint(x: number(3), y: number(4)), size = CGSize(width: number(5), height: number(6))
+    let position = AXValueCreate(.cgPoint, &origin)!, extent = AXValueCreate(.cgSize, &size)!
+    // Twice, because a window that is too large for its present place does not take the whole size at first.
+    for _ in 1...2 {
+        AXUIElementSetAttributeValue(window as! AXUIElement, kAXPositionAttribute as CFString, position)
+        AXUIElementSetAttributeValue(window as! AXUIElement, kAXSizeAttribute as CFString, extent)
+    }
+    print(frame(window as! AXUIElement))
 case "ax":
     let app = application(args[3])
     switch args[2] {
