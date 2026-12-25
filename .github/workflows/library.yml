@@ -8,6 +8,9 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: read
+# The checkout action of GitHub hung for 20 and 45 minutes on these Macs. A fetch with a time limit tries again.
+env:
+  GET: 'get() { for i in 1 2 3 4; do rm -rf "$2"; git init -q "$2"; perl -e "alarm 60; exec @ARGV" git -C "$2" fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$1" && git -C "$2" checkout -q FETCH_HEAD && return; echo "again: $1"; done; return 1; }'
 jobs:
   build:
     name: Build ${{ matrix.app }}
@@ -19,9 +22,8 @@ jobs:
           - { app: merged, ref: proof/merged }
           - { app: stock, ref: 0e005e9ce4bcf0c35f6672367e659039bbb85f90 }
     steps:
-      - uses: actions/checkout@v4
-        with: { ref: "${{ matrix.ref }}" }
-      - run: git log -1 --format='%H %s'
+      - run: |
+          eval "$GET"; get "${{ matrix.ref }}" app && cp -R app/. . && rm -rf app && git log -1 --format='%H %s'
       - id: tree
         run: echo "key=app-release-$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
       - id: app
@@ -48,11 +50,10 @@ jobs:
     runs-on: macos-26-intel
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - run: |
+          eval "$GET"; get "$GITHUB_SHA" here && cp -R here/. . && rm -rf here && get proof/retina stage
       - uses: actions/download-artifact@v4
         with: { path: apps, pattern: "app-*", merge-multiple: true }
-      - uses: actions/checkout@v4
-        with: { ref: "proof/retina", path: "stage" }
       - run: |
           for app in merged stock; do mkdir -p "$RUNNER_TEMP/$app"; ditto -x -k "apps/$app.zip" "$RUNNER_TEMP/$app"; done
           clang -fobjc-arc -framework Cocoa stage/proof/retina.m -o "$RUNNER_TEMP/retina" && "$RUNNER_TEMP/retina" paint
@@ -65,11 +66,10 @@ jobs:
     runs-on: macos-26-intel
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - run: |
+          eval "$GET"; get "$GITHUB_SHA" here && cp -R here/. . && rm -rf here && get proof/retina stage
       - uses: actions/download-artifact@v4
         with: { path: apps, pattern: "app-*", merge-multiple: true }
-      - uses: actions/checkout@v4
-        with: { ref: "proof/retina", path: "stage" }
       - run: |
           limit() { perl -e 'alarm shift; exec @ARGV' "$@" || true; }
           agent="gui/$UID/com.apple.iconservices.iconservicesagent"
