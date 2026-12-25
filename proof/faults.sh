@@ -33,7 +33,7 @@ PY
 top_of_page() { local try top; for try in 1 2 3 4 5; do read -r _ top _ <<< "$(ui ax place Safari AXWebArea)"; [ -n "$top" ] && break; sleep 2; done; echo "${top:-93}"; }
 
 steps() {                                                                     # name, app
-  local which=$1 letters windows top last picture try; APP="$2"
+  local which=$1 letters windows top high last picture try; APP="$2"
   fresh; pref bs_overlayDismissDelay -float 16
   hotkey 26 1 768; hotkey 40 0 6144; hotkey 41 15 6144                       # ⌘⇧S scrolling capture, ⌃⌥A record an area, ⌃⌥R stop
   launch 5; ui move 500 500; ui key 20 cmd,shift; ui wait BetterShot 100 100 > /dev/null; sleep 2.5; part "$which-new-card" 1440 680 480 400
@@ -44,8 +44,8 @@ steps() {                                                                     # 
   row "$which" "Copy on a card, then \"hello\" typed in the app in front" "$(($(typed) - letters)) of 5 letters arrive"
   kill "$PAD_PID"; PAD_PID=""; quit; launch 4
 
-  ui key 21 cmd,shift; ui wait BetterShot 1900 1000 4000 > /dev/null; sleep 0.7; ui key 53 cmd; try=$(ui gone BetterShot 1900 1000 2500)
-  case "$try" in not*) try="stays open";; *) try="closes it";; esac; row "$which" "Escape in the area selector while ⌘ is held" "$try"
+  ui key 21 cmd,shift; ui wait BetterShot 1900 1000 4000 > /dev/null; sleep 0.7; ui key 53 cmd,shift; try=$(ui gone BetterShot 1900 1000 2500)
+  case "$try" in not*) try="stays open";; *) try="closes it";; esac; row "$which" "Escape in the area selector while ⌘⇧ are still down" "$try"
   for try in 1 2 3 4; do ui windows BetterShot | awk '$5 >= 1900 && $6 >= 1000 { f = 1 } END { exit !f }' || break; ui key 53; sleep 1; done
 
   open -a "$APP" "bettershot://settings"; sleep 6; windows=$(ui windows BetterShot | awk '$2 == 0 && $5 >= 400 && $6 >= 300' | wc -l | tr -d ' '); shot "$which-link"
@@ -58,7 +58,7 @@ steps() {                                                                     # 
   [ -n "$last" ] && picture="is a film of $(avmediainfo "$last" | awk '/^Duration/ { print $2; exit }') s"
   row "$which" "A still part of the screen, recorded for about 7 s" "$picture"; quit
 
-  page; top=$(top_of_page); pref bs_lastRegionRect -string "{{$SX, $((1080 - top - 600))}, {900, 600}}"; launch 4; last=$(newest)
+  page; top=$(top_of_page); high=$((SY + SH - top)); pref bs_lastRegionRect -string "{{$((SX + 30)), $((1080 - top - high))}, {840, $high}}"; launch 4; last=$(newest)
   ui key 1 cmd,shift; ui wait BetterShot 1900 1000 4000 > /dev/null; sleep 0.7; ui move $((SX + 450)) $((top + 300)); ui key 36; sleep 2.5
   ui ax press BetterShot "Start Automatic Scrolling" || note "NO BUTTON FOR AUTO SCROLL"; picture=""
   for try in $(seq 1 240); do sleep 0.25; [ -n "$(newest)" ] && [ "$(newest)" != "$last" ] && { sleep 1; picture=$(newest); break; }; done
