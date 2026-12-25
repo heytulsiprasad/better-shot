@@ -3,7 +3,7 @@
 [ "${GITHUB_ACTIONS:-}" = true ] || { echo "runs only on a throwaway GitHub machine"; exit 1; }
 label="$1"; app="$2"; out="$PWD/evidence/$label"; work="$(mktemp -d)"; mkdir -p "$out"
 lib="$HOME/Library/Application Support/BetterShot"; saves="$HOME/Pictures/BetterShot"
-swiftc -O proof/gen.swift -o "$work/gen" & swiftc -O proof/ui.swift -o "$work/ui" & wait
+swiftc -O proof/gen.swift -o "$work/gen" & swiftc -O proof/ui.swift -o "$work/ui" & clang -dynamiclib -fobjc-arc -framework AppKit proof/icon.m -o "$work/icon.dylib" & wait
 ui() { "$work/ui" "$@"; }
 note() { echo "$*" | tee -a "$out/notes.txt"; }
 shot() { screencapture -x "$out/$1.png"; }
@@ -12,7 +12,7 @@ pref() { defaults write com.bettershot.app "$@"; }
 pref bs_onboardingSeenVersion -int 2; pref bs_releaseNotesSeenVersion 99.0.0; pref bs_showCaptureBarAtLaunch -bool false
 pref includeAppWindowsInCaptures -bool true
 files() { ls "$lib" | grep -c '\.png$'; }
-start() { "$app/Contents/MacOS/BetterShot" >> "$out/app.log" 2>&1 & pid=$!; sleep 4; }
+start() { DYLD_INSERT_LIBRARIES="$work/icon.dylib" "$app/Contents/MacOS/BetterShot" >> "$out/app.log" 2>&1 & pid=$!; sleep 4; }
 bar() { ui key 4 cmd,shift; ui wait BetterShot 1900 200 3000 > /dev/null; sleep 1; }
 by_key() { ui key 124; sleep 0.2; ui key 124; sleep 0.2; ui key 51; }
 by_button() { ui move 300 140; sleep 0.4; ui click 374 97; }

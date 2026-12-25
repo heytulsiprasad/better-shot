@@ -12,7 +12,6 @@ jobs:
       matrix:
         include:
           - { label: now, ref: 3ee367d3f91a4cbf6f85d67596c9aec4363cd4af }
-          - { label: fixed, ref: proof/delete-fix }
     name: ${{ matrix.label }}
     runs-on: macos-26-intel
     timeout-minutes: 45
