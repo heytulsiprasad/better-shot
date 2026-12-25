@@ -46,7 +46,7 @@ The features of CleanShot X that BetterShot did not have. This version belongs t
 - An arrow that is attached to an object ends in the same place in the saved picture as in the editor.
 - A `bettershot://` link or a file from Finder no longer opens an empty image editor beside the window it asks for.
 - Scrolling Capture joins pages whose header or first row stays in place.
-- `Escape` closes the region selector while `⌘` is still held.
+- `Escape` closes the region selector while the keys of its shortcut are still down.
 
 ## [0.5.9] - 2026-10-11
 
