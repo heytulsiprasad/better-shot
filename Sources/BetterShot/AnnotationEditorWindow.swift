@@ -740,7 +740,7 @@ struct AnnotationEditorWindow: View {
         }
 
         if updatingExport {
-            lastExportURL = try ScreenshotFileActions.saveCapture(
+            lastExportURL = try await ScreenshotFileActions.saveCaptureInBackground(
                 from: resultURL, for: sourceURL, replacing: exportURL)
         }
         model.markSaved()
