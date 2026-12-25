@@ -28,7 +28,7 @@ defaults read com.bettershot.app > "$OUT/preferences.txt" 2>&1
 pref bs_releaseNotesSeenVersion 99.0.0; pref bs_showCaptureBarAtLaunch -bool false; pref includeAppWindowsInCaptures -bool true
 pref ApplePersistenceIgnoreState -bool true; pref bs_overlayDismissDelay -float 3
 pref afterCapture.recording.save -bool true
-hotkey 28 5 768; hotkey 45 5 6144; hotkey 41 15 6144         # ⌘⇧G Media Gallery, ⌃⌥G Record Area as GIF, ⌃⌥R Stop
+hotkey 60 4 768; hotkey 10 5 768; hotkey 45 5 6144; hotkey 41 15 6144     # ⌘⇧H History, ⌘⇧G Media Gallery, ⌃⌥G Record Area as GIF, ⌃⌥R Stop
 
 launch 5
 capture "first new capture"; count "after one new capture" 2262 2262 2262
