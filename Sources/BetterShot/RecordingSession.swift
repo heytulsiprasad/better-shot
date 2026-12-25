@@ -26,7 +26,10 @@ nonisolated struct RecordingSession: Sendable, Equatable {
     static let projectMetadataFileName = "project.json"
     /// The document that produced the current flattened deliverable, so a
     /// cached render can be proven fresh instead of assumed fresh.
-    static let renderStampFileName = "render.json"
+    static let renderStampFileName = "film.json"
+    /// The name that it had when the shared render left out the crop and the replaced soundtrack.
+    /// The film of an edited recording with only this one is made again.
+    static let earlierRenderStampFileName = "render.json"
     /// The same for the GIF. It outlives the file, so that an outdated GIF can be made again the way it was.
     static let gifStampFileName = "gif.json"
     static let posterFileName = "poster.jpg"
@@ -267,6 +270,7 @@ nonisolated struct RecordingSession: Sendable, Equatable {
     }
 
     func writeRenderStamp(_ document: RecordingEditDocument?) {
+        try? FileManager.default.removeItem(at: directoryURL.appendingPathComponent(Self.earlierRenderStampFileName))
         guard let document else {
             try? FileManager.default.removeItem(at: renderStampURL)
             return

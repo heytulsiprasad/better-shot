@@ -945,7 +945,12 @@ private func checkStudioSaveUpdatesSavedVideo(movie: URL, directory: URL) async 
                  "A shared recording must keep its crop, got \(sharedSize) from \(before)")
     let sharedAudio = try await AVURLAsset(url: shared).loadTracks(withMediaType: .audio)
     precondition(sharedAudio.count == 1, "A shared recording must carry the replaced soundtrack, got \(sharedAudio.count) tracks")
-    print("PASS a recording shared from the deck keeps its crop and its replaced soundtrack")
+    precondition(session.freshFinalURL(matching: edited) == shared)
+    try FileManager.default.moveItem(at: session.renderStampURL,
+                                     to: session.directoryURL.appendingPathComponent(RecordingSession.earlierRenderStampFileName))
+    precondition(RecordingDeliverable.needsRender(for: session.screenURL),
+                 "An earlier version rendered without the crop and the soundtrack, so its film is made again")
+    print("PASS a recording shared from the deck keeps its crop and its replaced soundtrack, also after an update")
 }
 
 @MainActor
