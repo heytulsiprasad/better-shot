@@ -6,6 +6,9 @@
 //   ui move x y | click x y [mods] | double x y | right x y | middle x y
 //   ui drag x1 y1 x2 y2 [mods] [ms to wait before letting go]
 //   ui scroll dx dy [mods] [events]           pixel scrolling, negative dy scrolls down
+//   ui swipe dx dy [events] [ms to rest]      two fingers on a trackpad, positive dx to the right and dy down, then they lift
+//   ui clip                                   what the clipboard holds: "image", or the text
+//   ui front                                  the app in front, and the app that gets the keys
 //   ui windows [owner]                        on-screen windows: number level x y w h owner | title
 //   ui wait <owner> <min w> <min h> [ms]      waits for a window of at least that size, prints the milliseconds; fails after 10 s
 //   ui gone <owner> <min w> <min h> [ms]      waits until no window of that size is left
@@ -140,6 +143,28 @@ case "scroll":
         post(CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: Int32(args[3])!, wheel2: Int32(args[2])!, wheel3: 0),
              flags(4), wait: 20_000)
     }
+case "swipe":
+    let steps = args.count > 4 ? Int(args[4])! : 12
+    func fingers(_ phase: Int64, _ dx: CGFloat, _ dy: CGFloat) {
+        // These events count as scrolling in the old direction, whose deltas run against the fingers.
+        let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: Int32(-dy), wheel2: Int32(-dx), wheel3: 0)
+        event?.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        event?.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+        post(event, wait: 16_000)
+    }
+    fingers(1, 0, 0)
+    for _ in 0..<steps { fingers(2, number(2) / CGFloat(steps), number(3) / CGFloat(steps)) }
+    usleep(useconds_t((args.count > 5 ? Int(args[5])! : 150) * 1_000))
+    fingers(4, 0, 0)
+case "clip":
+    let board = NSPasteboard.general
+    print(board.availableType(from: [.png, .tiff]) != nil ? "image" : board.string(forType: .string) ?? "nothing")
+case "front":
+    var focused: CFTypeRef?
+    AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute as CFString, &focused)
+    var pid: pid_t = 0
+    if let focused { AXUIElementGetPid(focused as! AXUIElement, &pid) }
+    print("front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "none") keys=\(NSRunningApplication(processIdentifier: pid)?.localizedName ?? "none")")
 case "windows":
     for (window, bounds) in windows(args.count > 2 ? args[2] : nil) {
         print(window[kCGWindowNumber as String] ?? 0, window[kCGWindowLayer as String] ?? 0, Int(bounds.minX), Int(bounds.minY), Int(bounds.width), Int(bounds.height),
