@@ -58,6 +58,15 @@ menu() {
   note "NO MENU"; return 1
 }
 item() { echo $((MX + 50)) $((MY + 17 + 24 * $1 + 11 * $2)); }
+# The menu that opens beside a row. The one of the row before can still be there. `SUB` is the middle of its first row.
+submenu() {
+  local try; ui move "$@"; SUB=""
+  for try in $(seq 1 100); do
+    SUB="$(ui windows BetterShot | awk -v main="$MX" -v row="$2" '$2 >= 100 && $5 > 60 && $3 != main && $4 <= row && $4 + $6 > row { print $3 + 60, $4 + 17; exit }')"
+    [ -n "$SUB" ] && { if [ "${STAGE:-}" = retina ]; then sleep 2; else sleep 0.6; fi; return; }; sleep 0.1
+  done
+  note "NO SUBMENU"; return 1
+}
 tray() { ui click $(ui ax tree BetterShot 4 | grep 'AXMenuBarItem.*"BetterShot"' | tail -1 | sed 's/.*\] //; s/[,x]/ /g' | awk '{ print int($1 + $3 / 2), int($2 + $4 / 2) }'); sleep 0.8; }
 
 # --- Settings
@@ -129,10 +138,9 @@ swipes() {
 menus() {
   local before x y
   before=$(size); ui move $(place 1); sleep 0.8; menu $(place 1); note "menu: $MX $MY $MW $MH"; photo card-menu
-  ui move $(item 3 0); sleep 1; photo card-menu-open-with
-  ui move $(item 10 2); sleep 1; photo card-menu-rotate
-  read -r x y <<< "$(ui windows BetterShot | awk -v main="$MX" '$2 >= 100 && $5 > 60 && $3 != main { print $3 + 60, $4 + 17; exit }')"
-  ui click "$x" "$y"; LIMIT=40; check "Rotate Left turns the saved file" is size "$(echo "$before" | awk '{ print $2, $1 }')"; LIMIT=4
+  submenu $(item 3 0); photo card-menu-open-with
+  submenu $(item 10 2); photo card-menu-rotate
+  ui click $SUB; LIMIT=40; check "Rotate Left turns the saved file" is size "$(echo "$before" | awk '{ print $2, $1 }')"; LIMIT=4
   sleep 0.8; corner card-turned
   read -r x y <<< "$(place 1)"; ui drag "$x" $((y - 34)) 640 740 "" 1500      # between the buttons, onto the text of the app in front
   check "a card that is dragged out gives its file, and closes" is 'echo "$(dropped) $(cards)"' "1 0"
