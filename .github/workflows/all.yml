@@ -17,7 +17,7 @@ jobs:
       key: ${{ steps.tree.outputs.key }}
     steps:
       - uses: actions/checkout@v4
-        with: { ref: "try/merge" }
+        with: { ref: "proof/merged" }
       - run: git log -1 --format='%H %s'
       - id: tree
         run: echo "key=app-tree-$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
