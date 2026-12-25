@@ -1107,6 +1107,8 @@ struct RecordingSettingsTab: View {
                 SettingToggle("Save to the save folder", caption: "Renders a video with the cursor and camera. Longer recordings take a while.", isOn: $saveToFolder)
             }
 
+            RecordingFeatureSettings()
+
             SettingsGroup("Default Video Export") {
                 SettingRow("Frame rate", caption: "60 fps keeps motion smoother. 30 fps renders faster.") {
                     Picker("Frame rate", selection: Binding(
@@ -1163,6 +1165,7 @@ struct RecordingSettingsTab: View {
                 saveToFolder = false
                 exportSettings = VideoCompressionSettings()
                 RecordingExportPreferences.lastSettings = exportSettings
+                AppPreferences.restoreRecordingFeatures()
             }
             Button("Cancel", role: .cancel) {}
         }

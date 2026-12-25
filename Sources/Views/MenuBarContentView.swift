@@ -69,9 +69,18 @@ private struct MenuBarPanelShape: Shape {
 
 struct MenuBarContentView: View {
     var dismissPopover: @MainActor () -> Void
+    @State private var recorder = ScreenRecordingManager.shared
+
+    private var isRecording: Bool { recorder.state == .recording || recorder.state == .paused }
 
     var body: some View {
         VStack(spacing: 10) {
+            if isRecording {
+                recordingControls
+
+                TrayDivider()
+            }
+
             captureGrid
 
             utilityStack
@@ -93,6 +102,48 @@ struct MenuBarContentView: View {
         .padding(.top, 12)
         .padding(.bottom, 10)
         .frame(width: 296)
+        // The panel keeps the size it opened with.
+        .onChange(of: isRecording) { dismissPopover() }
+    }
+
+    // MARK: - Running Recording
+
+    private var recordingControls: some View {
+        let isPaused = recorder.state == .paused
+        return VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: isPaused ? "pause.fill" : "record.circle.fill")
+                    .foregroundStyle(isPaused ? Color.secondary : .red)
+                    .frame(width: 16)
+                Text(isPaused ? "Recording paused" : "Recording")
+                Spacer(minLength: 2)
+                Text(recorder.formattedElapsedTime).monospacedDigit()
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .padding(.horizontal, 9)
+            .frame(height: 24)
+            .accessibilityElement(children: .combine)
+
+            LazyVGrid(columns: Self.columns, spacing: 6) {
+                TrayGridButton(title: "Stop", icon: "stop.fill", action: .stopRecording) {
+                    dismissAndControl(.stopRecording)
+                }
+
+                TrayGridButton(title: isPaused ? "Resume" : "Pause", icon: isPaused ? "play.circle" : "pause.circle", action: .pauseRecording) {
+                    dismissAndControl(.pauseRecording)
+                }
+
+                TrayGridButton(title: "Restart", icon: "arrow.counterclockwise", action: .restartRecording) {
+                    dismissAndControl(.restartRecording)
+                }
+
+                TrayGridButton(title: "Discard", icon: "trash", action: .discardRecording) {
+                    dismissAndControl(.discardRecording)
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Recording controls")
     }
 
     // MARK: - Capture Grid
@@ -155,6 +206,11 @@ struct MenuBarContentView: View {
                 dismissPopover()
                 DispatchQueue.main.async { MediaGalleryWindowController.shared.open(on: screen) }
             }
+
+            TrayGridButton(title: "Open Video…", icon: "video.badge.plus", action: .openVideo) {
+                dismissPopover()
+                DispatchQueue.main.async { RecordingImport.chooseMovie() }
+            }
         }
     }
 
@@ -208,6 +264,11 @@ struct MenuBarContentView: View {
         Task { @MainActor in
             await CaptureOrchestrator.shared.performCapture(action, on: screen)
         }
+    }
+
+    private func dismissAndControl(_ action: ShortcutService.Action) {
+        dismissPopover()
+        Task { await ShortcutService.shared.performGlobal(action) }
     }
 
     private func openSettings() {

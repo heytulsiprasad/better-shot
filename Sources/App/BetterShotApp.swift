@@ -55,29 +55,39 @@ struct BetterShotApp: App {
             openWindow(id: "VIDEO_EDITOR", value: directoryURL)
         }
 
-        ScreenRecordingManager.shared.onFinishRecording = { session, displayID in
-            let saveToFolder = AfterCaptureActions.isEnabled(.save, for: .recording)
+        ScreenRecordingManager.shared.onFinishRecording = { session, displayID, output in
+            let opensEditor = AppPreferences.openEditorAfterRecording
             Task { @MainActor in
                 let historyURL = await ScreenshotHistoryStore.shared.importRecordingSession(session)
                 RecordingProjectStore.shared.reload()
-                if AppPreferences.openEditorAfterRecording {
+                if opensEditor {
                     PreviewPanelPresenter.shared.onEditVideo?(historyURL)
-                } else {
-                    PreviewOverlay.shared.show(url: historyURL)
                 }
-                if saveToFolder {
-                    do {
-                        _ = try await RecordingDeliverable.saveToDefaultLocation(for: historyURL)
-                        ToastWindow.shared.show(message: "Recording saved!", on: ActiveDisplayResolver.screen(for: displayID))
-                    } catch {
-                        ToastWindow.shared.show(
-                            isError: true, title: "Couldn't save recording",
-                            message: error.localizedDescription,
-                            systemIcon: "exclamationmark.triangle",
-                            on: ActiveDisplayResolver.screen(for: displayID)
-                        )
-                    }
+                guard output == .gif else {
+                    Self.deliverRecording(historyURL, showsCard: !opensEditor, displayID: displayID)
+                    return
                 }
+                RecordingGIFConversion.start(session, on: ActiveDisplayResolver.screen(for: displayID)) { gif in
+                    Self.deliverRecording(gif ?? historyURL, showsCard: gif != nil || !opensEditor, displayID: displayID)
+                }
+            }
+        }
+    }
+
+    private static func deliverRecording(_ mediaURL: URL, showsCard: Bool, displayID: CGDirectDisplayID?) {
+        if showsCard { PreviewOverlay.shared.show(url: mediaURL) }
+        guard AfterCaptureActions.isEnabled(.save, for: .recording) else { return }
+        Task { @MainActor in
+            do {
+                _ = try await RecordingDeliverable.saveToDefaultLocation(for: mediaURL)
+                ToastWindow.shared.show(message: "Recording saved!", on: ActiveDisplayResolver.screen(for: displayID))
+            } catch {
+                ToastWindow.shared.show(
+                    isError: true, title: "Couldn't save recording",
+                    message: error.localizedDescription,
+                    systemIcon: "exclamationmark.triangle",
+                    on: ActiveDisplayResolver.screen(for: displayID)
+                )
             }
         }
     }

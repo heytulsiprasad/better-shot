@@ -118,7 +118,7 @@ final class ScreenRecordingManager {
     var state: ScreenRecordingState = .idle
     var elapsedTime: TimeInterval = 0
     var errorMessage: String?
-    var onFinishRecording: ((RecordingSession, CGDirectDisplayID?) -> Void)?
+    var onFinishRecording: ((RecordingSession, CGDirectDisplayID?, RecordingOutput) -> Void)?
 
     private let capture = ScreenRecordingCapture()
     private let writer = ScreenRecordingWriter()
@@ -134,6 +134,7 @@ final class ScreenRecordingManager {
     private var finishAction: ScreenRecordingFinishAction = .preview
     private var isStopping = false
     private var currentSource: ScreenRecordingSource?
+    private var output = RecordingOutput.video
     private var activityToken: NSObjectProtocol?
     private var terminationCompletion: ((RecordingSession?) -> Void)?
 
@@ -150,7 +151,7 @@ final class ScreenRecordingManager {
 
     private init() {}
 
-    func startRecording(source: ScreenRecordingSource) {
+    func startRecording(source: ScreenRecordingSource, output: RecordingOutput = AppPreferences.recordingOutput) {
         guard state == .idle else { return }
         guard Self.ensureScreenCapturePermission() else { return }
 
@@ -159,6 +160,7 @@ final class ScreenRecordingManager {
         errorMessage = nil
         displayID = targetDisplayID
         currentSource = source
+        self.output = output
         finishAction = .preview
         isStopping = false
 
@@ -192,7 +194,12 @@ final class ScreenRecordingManager {
                 self.session = session
                 // The recording is named now, once; every Save and Export reuses it.
                 _ = RecordingDeliverable.fileName(for: session, extension: VideoExportContainer.default.fileExtension)
-                let content = try await ScreenRecordingCapture.availableContent()
+                // The cover has to be among the windows that the filter is built from.
+                if AppPreferences.hideDesktopIconsWhileRecording, source.displayID != nil, isStarting(session: session) {
+                    await DesktopCover.shared.show(for: .recording)
+                }
+                let content = try await ScreenRecordingCapture.availableContent(
+                    includesOffscreen: AppPreferences.hideNotificationsWhileRecording)
                 guard isStarting(session: session) else { return }
                 let target = try Self.captureTarget(for: source, content: content, options: options)
 
@@ -209,9 +216,11 @@ final class ScreenRecordingManager {
                     writer.writeVideoSample(sampleBuffer)
                 }
                 let teleprompterEngine = TeleprompterController.shared.activeEngine
+                let microphoneLevel = MicrophoneLevelReader()
                 capture.onAudioSample = { [writer] sampleBuffer, kind in
                     if kind == .microphone {
                         teleprompterEngine?.ingest(sampleBuffer)
+                        microphoneLevel.read(sampleBuffer)
                     }
                     writer.writeAudioSample(sampleBuffer, kind: kind)
                 }
@@ -281,6 +290,9 @@ final class ScreenRecordingManager {
                 state = .recording
                 beginActivity()
                 startTimer()
+                if let microphoneID = options.microphoneDeviceID {
+                    MicrophoneMeter.shared.follow(microphoneLevel, of: microphoneID)
+                }
             } catch {
                 await finishFailedStart(error: error)
             }
@@ -378,6 +390,7 @@ final class ScreenRecordingManager {
 
     private func finalizeSession(result: ScreenRecordingWriterResult, cameraResult: CameraRecordingResult?) {
         let action = finishAction
+        let output = output
         let restartSource = currentSource
         let restartDisplayID = displayID
         let session = session
@@ -463,7 +476,7 @@ final class ScreenRecordingManager {
             if let errorMessage {
                 Self.presentRecordingResultAlert(message: errorMessage, footageWasSaved: true)
             }
-            onFinishRecording?(session, restartDisplayID)
+            onFinishRecording?(session, restartDisplayID, output)
         case .discard:
             RecordingSessionStore.deleteSession(session)
             RecordingControlPresenter.shared.hide()
@@ -471,7 +484,7 @@ final class ScreenRecordingManager {
         case .restart:
             RecordingSessionStore.deleteSession(session)
             if let restartSource {
-                startRecording(source: restartSource)
+                startRecording(source: restartSource, output: output)
             }
         case .terminate:
             RecordingControlPresenter.shared.hide()
@@ -633,11 +646,13 @@ final class ScreenRecordingManager {
     }
 
     /// Keeps App Nap, automatic termination, and idle sleep from stalling or
-    /// killing a long recording running from an accessory (menu bar) app.
+    /// killing a long recording running from an accessory (menu bar) app. The
+    /// display stays awake too: a talk without a touch on the mouse would
+    /// otherwise end in a black picture.
     private func beginActivity() {
         endActivity()
         activityToken = ProcessInfo.processInfo.beginActivity(
-            options: [.userInitiated, .idleSystemSleepDisabled],
+            options: [.userInitiated, .idleSystemSleepDisabled, .idleDisplaySleepDisabled],
             reason: "Screen recording in progress"
         )
     }
@@ -684,6 +699,8 @@ final class ScreenRecordingManager {
         pointerActivityRecorder.stop()
         keystrokeRecorder.stop()
         TeleprompterController.shared.endRecordingSession()
+        MicrophoneMeter.shared.stop()
+        DesktopCover.shared.hide(for: .recording)
         endActivity()
         session = nil
         displayID = nil
@@ -707,17 +724,18 @@ final class ScreenRecordingManager {
         let captureRect: CGRect
         let displayID: CGDirectDisplayID?
         let tracksDynamicGeometry: Bool
-        let includesAppWindows = PreviewWindowCaptureExclusion.includesAppWindowsInCaptures
+        let exclusions = RecordingExclusions(
+            ownAppID: PreviewWindowCaptureExclusion.includesAppWindowsInCaptures ? nil : Bundle.main.bundleIdentifier,
+            hidesNotifications: AppPreferences.hideNotificationsWhileRecording,
+            coverIDs: DesktopCover.shared.windowIDs,
+            hiddenIDs: RecordingAreaHighlightPresenter.shared.windowIDs
+        )
 
         switch source.kind {
         case .fullscreen(let display):
             let freshDisplay = content.displays.first(where: { $0.displayID == display.displayID }) ?? display
             filter = ScreenRecordingCapture.displayFilter(
-                display: freshDisplay,
-                content: content,
-                includesAppWindows: includesAppWindows,
-                coverIDs: DesktopCover.shared.windowIDs
-            )
+                display: freshDisplay, content: content, exclusions: exclusions)
             sourceSize = CGSize(width: freshDisplay.width, height: freshDisplay.height)
             // Input mapping rects are always Quartz top-left, the space
             // SCDisplay.frame, SCWindow.frame, and CGEvent locations already
@@ -740,11 +758,7 @@ final class ScreenRecordingManager {
         case .area(let display, let rect):
             let freshDisplay = content.displays.first(where: { $0.displayID == display.displayID }) ?? display
             filter = ScreenRecordingCapture.displayFilter(
-                display: freshDisplay,
-                content: content,
-                includesAppWindows: includesAppWindows,
-                coverIDs: DesktopCover.shared.windowIDs
-            )
+                display: freshDisplay, content: content, exclusions: exclusions)
             let mappedSourceRect = Self.sourceRect(
                 forAppKitSelectionRect: rect,
                 screenFrame: ActiveDisplayResolver.screen(for: freshDisplay.displayID)?.frame,
@@ -871,8 +885,10 @@ nonisolated final class ScreenRecordingCapture: NSObject, SCStreamOutput, SCStre
     var onAudioSample: ((CMSampleBuffer, ScreenRecordingAudioKind) -> Void)?
     var onError: ((Error) -> Void)?
 
-    static func availableContent() async throws -> SCShareableContent {
-        try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+    /// An app with nothing on the screen, such as Notification Center before its first banner, is
+    /// listed only with `includesOffscreen`.
+    static func availableContent(includesOffscreen: Bool = false) async throws -> SCShareableContent {
+        try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: !includesOffscreen)
     }
 
     func startCapture(filter: SCContentFilter, configuration: SCStreamConfiguration) async throws {
@@ -909,19 +925,18 @@ nonisolated final class ScreenRecordingCapture: NSObject, SCStreamOutput, SCStre
     static func displayFilter(
         display: SCDisplay,
         content: SCShareableContent,
-        includesAppWindows: Bool,
-        coverIDs: Set<CGWindowID>
+        exclusions: RecordingExclusions
     ) -> SCContentFilter {
-        let excludedApps = includesAppWindows
-            ? []
-            : content.applications.filter { application in
-                application.bundleIdentifier == Bundle.main.bundleIdentifier
-            }
-
+        let excludedApps = content.applications.filter { exclusions.excludes(appID: $0.bundleIdentifier) }
+        let excludedAppIDs = Set(excludedApps.map(\.bundleIdentifier))
         return SCContentFilter(
             display: display,
             excludingApplications: excludedApps,
-            exceptingWindows: content.windows.filter { coverIDs.contains($0.windowID) }
+            exceptingWindows: content.windows.filter {
+                exclusions.isException(
+                    windowID: $0.windowID, appID: $0.owningApplication?.bundleIdentifier,
+                    layer: $0.windowLayer, excludedAppIDs: excludedAppIDs)
+            }
         )
     }
 
