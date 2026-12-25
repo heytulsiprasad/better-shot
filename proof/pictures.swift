@@ -1,8 +1,7 @@
 // What scenario.sh needs besides ui.swift.
 //   pictures draw <folder>     draws the pictures into the folder. Nothing in them is real.
-//   pictures copy <file> [data] copies the file, as the Finder does, or only its data, as a browser does
+//   pictures copy <file>       copies the file, as the Finder does
 //   pictures icon <file>...    asks for the icons of the files, and prints the milliseconds
-//   pictures late <folder>     prints what a picture shows after its file was replaced and removed
 import AppKit
 
 let args = CommandLine.arguments
@@ -10,47 +9,11 @@ switch args[1] {
 case "copy":
     let file = URL(fileURLWithPath: args[2]), board = NSPasteboard.general
     board.clearContents()
-    let png = try Data(contentsOf: file)
-    let written = args.count > 3 ? board.setData(png, forType: .png) : board.writeObjects([file as NSURL])
-    // The app asks in the same way.
-    let read = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true, .urlReadingContentsConformToTypes: ["public.image"]])
-    print("written: \(written), picture files on it: \(read?.count ?? 0), types: \(board.types?.count ?? 0)")
+    print(board.writeObjects([file as NSURL]) ? "copied" : "NOT COPIED")
 case "icon":
     let start = Date()
     for file in args.dropFirst(2) { _ = NSWorkspace.shared.icon(forFile: file).tiffRepresentation }
     print(Int(-start.timeIntervalSinceNow * 1_000))
-case "late":
-    // Does a picture that is decoded late read its file again? Red was there first, blue took its place.
-    func fill(_ color: NSColor, _ file: URL) throws {
-        let context = CGContext(data: nil, width: 1920, height: 1080, bitsPerComponent: 8, bytesPerRow: 0,
-                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        context.setFillColor(color.cgColor)
-        context.fill(CGRect(x: 0, y: 0, width: 1920, height: 1080))
-        try NSBitmapImageRep(cgImage: context.makeImage()!).representation(using: .png, properties: [:])!.write(to: file)
-    }
-    func shown(_ image: CGImage) -> String {
-        let context = CGContext(data: nil, width: 16, height: 9, bitsPerComponent: 8, bytesPerRow: 64,
-                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        context.draw(image, in: CGRect(x: 0, y: 0, width: 16, height: 9))
-        let bytes = context.data!.assumingMemoryBound(to: UInt8.self)
-        return bytes[3] == 0 ? "nothing" : bytes[0] > bytes[2] ? "red" : "blue"
-    }
-    let options = [kCGImageSourceShouldCache: false] as CFDictionary
-    for (name, source) in [("from the file", { CGImageSourceCreateWithURL($0 as CFURL, options)! }),
-                           ("from memory", { CGImageSourceCreateWithData(try! Data(contentsOf: $0) as CFData, options)! })] as [(String, (URL) -> CGImageSource)] {
-        for drawsFirst in [true, false] {
-            let file = URL(fileURLWithPath: args[2]).appendingPathComponent("late-\(UUID().uuidString).png")
-            let other = file.deletingPathExtension().appendingPathExtension("other.png")
-            try fill(.red, file); try fill(.blue, other)
-            let image = CGImageSourceCreateImageAtIndex(source(file), 0, options)!
-            var steps = drawsFirst ? ["first " + shown(image)] : ["not drawn yet"]
-            _ = try FileManager.default.replaceItemAt(file, withItemAt: other)
-            steps.append("replaced " + shown(image))
-            try FileManager.default.removeItem(at: file)
-            steps.append("removed " + shown(image))
-            print(name + ": " + steps.joined(separator: ", "))
-        }
-    }
 default: break
 }
 if args[1] != "draw" { exit(0) }

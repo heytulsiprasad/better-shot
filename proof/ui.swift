@@ -6,6 +6,7 @@
 //   ui hold <code|cmd|shift|opt|ctrl> <ms>    holds one key down; run it in the background while you drag
 //   ui move x y | click x y [mods] | double x y | right x y | middle x y
 //   ui drag x1 y1 x2 y2 [mods] [ms to wait before letting go]
+//                                             with UNTIL=<file> it lets go as soon as that file exists
 //   ui scroll dx dy [mods] [events]           pixel scrolling, negative dy scrolls down
 //   ui windows [owner]                        on-screen windows: number level x y w h owner | title
 //   ui wait <owner> <min w> <min h> [ms] [max w]  waits for a window of that size, prints the milliseconds; fails after 10 s
@@ -15,6 +16,7 @@
 //   ui ax tree <app name> [depth]             accessibility tree with roles, names, frames
 //   ui ax press <app name> <name>             presses the first element with that title, description, or help text
 //   ui ax center <app name> <name>            x y of that element, for click, drag, or move
+//   ui ax shows <app name> <text>             fails when no window of the app has that text, without reading the menus
 //   ui ax image <app name>                    x y w h of the largest picture in the window in front
 import AppKit
 
@@ -169,7 +171,9 @@ case "drag":
     post(mouse(.mouseMoved, start), wait: 150_000)
     post(mouse(.leftMouseDown, start), flags(6), wait: 120_000)
     glide(to: end, as: .leftMouseDragged, flags: flags(6))
-    usleep(useconds_t((args.count > 7 ? Int(args[7])! : 150) * 1_000))
+    let deadline = Date(timeIntervalSinceNow: Double(args.count > 7 ? Int(args[7])! : 150) / 1_000)
+    let signal = ProcessInfo.processInfo.environment["UNTIL"]
+    while Date() < deadline, signal.map(FileManager.default.fileExists(atPath:)) != true { usleep(10_000) }
     post(mouse(.leftMouseUp, CGEvent(source: nil)!.location), flags(6))
 case "scroll":
     for _ in 0..<(args.count > 5 ? Int(args[5])! : 30) {
@@ -223,6 +227,14 @@ case "ax":
         if args[2] == "center" { print(Int(frame(element).midX), Int(frame(element).midY)); break }
         let result = AXUIElementPerformAction(element, kAXPressAction as CFString)
         guard result == .success else { print("press failed: \(result.rawValue)"); exit(5) }
+    case "shows":
+        var queue = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        while !queue.isEmpty {
+            let element = queue.removeFirst()
+            if names(element).contains(args[4]) { exit(0) }
+            queue.append(contentsOf: children(element))
+        }
+        exit(4)
     case "image":
         guard let window = attribute(app, kAXFocusedWindowAttribute) ?? (attribute(app, kAXWindowsAttribute) as? [AXUIElement])?.first else {
             print("no window"); exit(4)
