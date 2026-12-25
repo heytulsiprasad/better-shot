@@ -38,7 +38,13 @@ pick() {                                                                       #
   done
   WRONG=$((WRONG + 1)); note "NOT FOUND IN THE INSPECTOR: $1"; return 1
 }
-tray() { local x y w h; read -r x y w h _ <<< "$(ui item BetterShot)"; TRAY=$((x + w / 2)); ui click $TRAY $((y + h / 2)); ui wait BetterShot 250 250 5000 420 > /dev/null; sleep 0.5; }
+tray() {                                                                       # macOS does not always say at once where the item is
+  local x y w h try
+  for try in $(seq 1 12); do
+    read -r x y w h _ <<< "$(ui item BetterShot)"; [ "${x:-0}" -gt 200 ] || { sleep 0.5; continue; }
+    TRAY=$((x + w / 2)); ui click $TRAY $((y + h / 2)); ui wait BetterShot 250 250 3000 420 > /dev/null && break
+  done; sleep 0.5
+}
 menu() { shotrect "$1" $((TRAY - 190)) 0 380 "${2:-640}"; }                    # the open menu, with the menu bar above it
 shows() { ui item BetterShot | grep -q "$1"; }
 files() { ls "$SAVES" | grep -c "\.$1\$"; }
@@ -75,7 +81,8 @@ section "1 a GIF of an area"
 pad 640 400 640 380
 area GIF 1-bar-gif; ui drag 600 360 1320 820; sleep 0.3; shot 1-area; ui key 36
 check "the menu bar shows the time" shows "recording, 00:0"
-ui click 760 520; ui type "Hello"; ui key 0 cmd; sleep 0.4; ui click 1000 600; sleep 0.3; shot 1-recording
+ui type "Hello"; check "letters go to the app that is recorded, without a click" is 'cat "$WORK/pad.txt"' "Hello"
+ui click 760 520; ui key 0 cmd; sleep 0.4; ui click 1000 600; sleep 0.3; shot 1-recording
 ui key 15 ctrl,opt; STOP=$(timer)
 note "the editor of a GIF recording opens after $(studio) ms, while the GIF is made"; shot 1-gif-progress; close
 TRIES=160 check "the GIF is in the save folder, and nothing else" is 'echo "$(files gif) $(ls "$SAVES" | wc -l | tr -d " ")"' "1 1"
