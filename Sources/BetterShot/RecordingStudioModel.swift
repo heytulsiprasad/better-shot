@@ -829,7 +829,7 @@ final class RecordingStudioModel {
         guard let item = screenPlayer.currentItem else { return }
         let tracks: [AVAssetTrack] = (item.asset as? AVComposition)?.tracks(withMediaType: .audio) ?? screenAudioTracks
         item.audioMix = replacementAudio == nil
-            ? RecordingAudioMix.make(tracks: tracks, sources: audioSources, levels: audioLevels)
+            ? try? RecordingAudioMix.make(tracks: tracks, sources: audioSources, levels: audioLevels, isPreview: true)
             : nil
     }
 
