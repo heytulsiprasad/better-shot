@@ -648,16 +648,20 @@ extension AnnotationEditorModel {
             return
         }
         snapshot.history.redo.removeAll()
-        let scaleX = Double(picture.width / imageSize.width)
-        let scaleY = Double(picture.height / imageSize.height)
-        let shapes = engine.shapes.map { shape -> AnnoShape in
+        let shapes = Self.moved(engine.shapes, from: imageSize, to: picture)
+        installImage(url: url, size: size, shapes: shapes, undo: snapshot, resizedFrom: source)
+    }
+
+    /// The shapes of an image of `size`, at their places when that image fills `frame`.
+    static func moved(_ shapes: [AnnoShape], from size: CGSize, to frame: CGRect) -> [AnnoShape] {
+        let scaleX = Double(frame.width / size.width), scaleY = Double(frame.height / size.height)
+        return shapes.map { shape in
             var shape = shape
-            shape.x = shape.x * scaleX + Double(picture.minX)
-            shape.y = shape.y * scaleY + Double(picture.minY)
+            shape.x = shape.x * scaleX + Double(frame.minX)
+            shape.y = shape.y * scaleY + Double(frame.minY)
             scaleShapeContents(&shape, sx: scaleX, sy: scaleY)
             return shape
         }
-        installImage(url: url, size: size, shapes: shapes, undo: snapshot, resizedFrom: source)
     }
 
     private func installImage(
@@ -862,7 +866,7 @@ extension AnnotationEditorModel {
     /// Scale a shape's own dimensions, so a change of the image's resolution keeps annotations the
     /// same size relative to the picture. An uneven scale acts along the image's axes, so a turned
     /// shape gets the lengths and the angle that its sides have afterwards.
-    private func scaleShapeContents(_ shape: inout AnnoShape, sx: Double, sy: Double) {
+    private static func scaleShapeContents(_ shape: inout AnnoShape, sx: Double, sy: Double) {
         // The mean that uneven steps add up with, so a size that is taken back gives back every width.
         let uniform = (sx * sy).squareRoot()
         var sx = sx, sy = sy

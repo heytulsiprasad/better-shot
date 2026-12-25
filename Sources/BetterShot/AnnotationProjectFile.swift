@@ -14,7 +14,8 @@ extension AnnotationEditorModel {
             shapes: shapes,
             bindings: bindings,
             background: backgroundSettings,
-            imageSize: resizeSourceURL == nil ? nil : imageSize
+            imageSize: resizeSourceURL == nil ? nil : imageSize,
+            originalSize: resizeOriginalSize
         )
     }
 }
