@@ -44,6 +44,7 @@ files() { ls "$SAVES" | grep -c "\.$1\$"; }
 newest() { ls -t "$SAVES"/*."$1" | head -1; }
 studio() { ui wait BetterShot 900 600 "${1:-9000}" 1900 && { sleep 0.8; ui place BetterShot 60 40 1720 1000 > /dev/null; sleep 0.6; }; }
 inspector() { shotrect "$1" 60 40 420 1000; }
+close() { ui key 13 cmd; sleep 0.8; ui ax center BetterShot "Save and Close" > /dev/null && press "Save and Close" 1; }   # an edited film asks first
 timer() { perl -MTime::HiRes=time -e 'printf "%.1f", time - $ARGV[0]' "${1:-0}"; }
 large() { ui windows | awk '$5 >= 400 && $6 >= 200' | wc -l | tr -d ' '; }     # windows of every app, because macOS draws the file panels
 more() { [ "$(large)" -gt "$1" ]; }
@@ -59,7 +60,7 @@ fresh
 pref ApplePersistenceIgnoreState -bool true; pref NSQuitAlwaysKeepsWindows -bool false
 hotkey 41 15 6144; hotkey 45 5 6144; hotkey 201 14 6144                        # ⌃⌥R Stop, ⌃⌥G Record Area as GIF, ⌃⌥E Export
 pref afterCapture.recording.save -bool true; pref bs_openEditorAfterRecording -bool true
-pref bs_darkenAroundRecordingArea -bool true; pref bs_hideDesktopIconsWhileRecording -bool true
+pref bs_darkenAroundRecordingArea -bool true; pref bs_hideDesktopIconsWhileRecording -bool true; pref bs_recordingCaptureKeystrokes -bool true
 note "screen: $(ui size)"; note "made: $("$WORK/media" info "$HARBOR")"
 launch 4; START=$SECONDS
 
@@ -69,16 +70,17 @@ area GIF 1-bar-gif; ui drag 600 360 1320 820; sleep 0.3; shot 1-area; ui key 36
 check "the menu bar shows the time" shows "recording, 00:0"
 ui click 760 520; ui type "Hello"; ui key 0 cmd; sleep 0.4; ui click 1000 600; sleep 0.3; shot 1-recording
 ui key 15 ctrl,opt; STOP=$(timer)
-note "the editor of a GIF recording opens after $(studio) ms, while the GIF is made"; shot 1-gif-progress; ui key 13 cmd
+note "the editor of a GIF recording opens after $(studio) ms, while the GIF is made"; shot 1-gif-progress; close
 TRIES=160 check "the GIF is in the save folder, and nothing else" is 'echo "$(files gif) $(ls "$SAVES" | wc -l | tr -d " ")"' "1 1"
 note "$(timer "$STOP") s after the stop: $("$WORK/media" info "$(newest gif)")"; shot 1-gif-card; cp "$(newest gif)" "$OUT/1-recording.gif"
 
 section "2 the shortcut for a GIF, the menu, and Discard"
+film 2-recording 20
 ui key 5 ctrl,opt; sleep 1; ui key 36; check "it records the same area again" shows "recording, 00:0"
 tray; menu 2-menu-recording; press Pause 0.6; check "the menu bar says that it is paused" shows "recording paused"
 tray; menu 2-menu-paused; press Discard 0.8; shot 2-discard; press Discard 0.6
 check "nothing is recorded any more" is 'ui item BetterShot | grep -c recording' 0
-check "and nothing was saved" is 'ls "$SAVES" | wc -l | tr -d " "' 1
+check "and nothing was saved" is 'ls "$SAVES" | wc -l | tr -d " "' 1; cut
 
 section "3 a film with clicks and shortcuts"
 pref afterCapture.recording.save -bool false
@@ -90,7 +92,7 @@ press Effects; pick Light; inspector 3-caption-looks; ui key 49; sleep 1.2; ui k
 ui key 14 ctrl,opt; sleep 0.8; press "30 fps"; ui key 36; EXPORT=$(timer); sleep 0.8; shot 3-export-progress
 TRIES=240 check "the finished film is in the save folder" is 'files mp4' 1
 note "$(timer "$EXPORT") s for the export: $("$WORK/media" info "$(newest mp4)")"; shot 3-exported; cp "$(newest mp4)" "$OUT/3-film.mp4"
-ui key 13 cmd
+close
 
 section "4 a film from elsewhere"
 BEFORE=$(shasum "$HARBOR"); tray; menu 4-menu; WINDOWS=$(large); press "Open Video…" 0
