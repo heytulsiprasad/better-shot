@@ -120,7 +120,10 @@ note "the name panel"
 name_panel() { ui key 20 cmd,shift; note "panel after $(for try in $(seq 1 60); do ui ax center BetterShot "Screenshot name" > /dev/null && break; sleep 0.1; done; echo "$try tries")"; sleep 1.2; }
 film name-panel 24
 before=$(files); name_panel; photo 10-name-panel
-ui type "Quarterly report"; sleep 0.6; photo 10-name-typed; ui key 36; saved 11-name-saved "$before"
+for try in 1 2 3; do                                                          # a slow Mac loses a letter now and then
+  ui type "Quarterly report"; sleep 0.6; ui ax tree BetterShot 14 | grep -q '"Quarterly report"' && break; note "typed again"; ui key 0 cmd
+done
+photo 10-name-typed; ui key 36; saved 11-name-saved "$before"
 check "Return saves under the name that was typed" is 'basename "$FILE"' "Quarterly report.webp"
 deck; before=$(files); name_panel; ui type "Never mind"; sleep 0.4; ui key 53; saved 11-name-cancelled "$before"
 check "Escape saves under the suggested name" is 'basename "$FILE" | sed "s/[0-9]//g"' "BetterShot_-----.webp"
