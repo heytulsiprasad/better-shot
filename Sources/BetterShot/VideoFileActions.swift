@@ -125,7 +125,7 @@ enum VideoFileActions {
         if let target = remuxTarget(from: sourceURL, to: destinationURL) {
             try await VideoContainerRemuxer.remux(from: sourceURL, to: stagingURL, as: target)
         } else {
-            try FileManager.default.copyItem(at: sourceURL, to: stagingURL)
+            try await copy(sourceURL, to: stagingURL)
         }
         try Task.checkCancellation()
         if FileManager.default.fileExists(atPath: destinationURL.path) {
@@ -133,6 +133,12 @@ enum VideoFileActions {
         } else {
             try FileManager.default.moveItem(at: stagingURL, to: destinationURL)
         }
+    }
+
+    /// Off the main actor, because a movie from or for another disk takes a while.
+    @concurrent
+    nonisolated static func copy(_ sourceURL: URL, to destinationURL: URL) async throws {
+        try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
     }
 
     /// The container to rewrite into, or nil when a plain copy is correct.
