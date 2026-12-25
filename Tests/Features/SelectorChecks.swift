@@ -436,22 +436,21 @@ private func checkScrollDirections(page: CGImage) async throws {
     let joined = ScrollCaptureController.mergedImage(existing: part(0, 400), currentFrame: part(150, 400), offsetPx: 150, headerHeight: 390)!
     expect(rgba(joined) == rgba(part(0, 550)), "A header that was taken too high must leave no gap")
 
-    for sideways in [true, false] {
-        let page = sideways ? sheet : page
+    for (sideways, page, pinned) in [(true, sheet, 120), (false, page, 110), (false, sheet, 120)] {
         func turn(_ image: CGImage) -> CGImage { sideways ? image : ScrollCaptureController.turned(image)! }
         let size = sideways ? viewport.size : CGSize(width: 400, height: 640)
         // Far from every window, so that the check brings no other app to the front.
         let controller = ScrollCaptureController(captureRect: CGRect(origin: CGPoint(x: -9000, y: -9000), size: size), screen: NSScreen.main!)
         var column = 0
         var preview = CGSize.zero
-        controller.frameSource = { turn(frame(of: page, at: column, pinned: sideways ? 120 : 110, hasScrollBar: sideways)) }
+        controller.frameSource = { turn(frame(of: page, at: column, pinned: pinned, hasScrollBar: sideways)) }
         controller.onPreviewUpdated = { preview = $0.size }
         await controller.startSession()
         expect(controller.stripCount == 1 && controller.stitchedPixelSize == size)
         for (next, strips) in [(25, 1), (150, 2), (330, 3), (230, 3), (500, 4), (690, 5)] {
             column = next
             await controller.settledCapture()
-            expect(controller.stripCount == strips, "Expected \(strips) strips at \(next), sideways \(sideways), and got \(controller.stripCount)")
+            expect(controller.stripCount == strips, "Expected \(strips) strips at \(next), sideways \(sideways), \(pinned) pinned, and got \(controller.stripCount)")
         }
         expect(controller.isTurned == sideways, "The first clear movement must give the direction")
         expect(controller.stitchedPixelSize == (sideways ? CGSize(width: 1330, height: 400) : CGSize(width: 400, height: 1330)))
@@ -471,7 +470,7 @@ private func checkScrollDirections(page: CGImage) async throws {
         // The scroll bar is in every frame.
         let clean = CGRect(x: 0, y: 0, width: result.width, height: result.height - (sideways ? 12 : 0))
         expect(rgba(result.cropping(to: clean)!) == rgba(expected.cropping(to: clean)!),
-            "Every pixel of the page must appear once, with the pinned part only at the start; sideways \(sideways)")
+            "Every pixel of the page must appear once, with the pinned part only at the start; sideways \(sideways), \(pinned) pinned")
     }
 }
 

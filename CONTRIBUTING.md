@@ -167,7 +167,9 @@ right edge, and Stop turns the image back. Sideways shifts and pinned columns co
 from `ScrollFrameAnalyzer.rowShift` and `pinnedRows`, which try every shift on the
 pixels, and `Tests/ScrollShiftCheck.swift` covers them. Vision serves only captures
 that go down: in a sheet, pinned columns hold it in place, and it takes equal columns
-for one another. A change that moving up or down explains as well is no sideways move.
+for one another. A pinned header holds it in place too, so every join leaves the header
+out, also the first one. A change that moving up or down explains as well is no sideways
+move.
 A sideways capture grows to the right, shows its preview as a strip above or below
 the area, and lets Auto Scroll go on that way; before any movement Auto Scroll goes
 down. `frameSource` feeds the checks a synthetic page.

@@ -230,13 +230,16 @@ final class ScrollCaptureController {
               let previous = shotA else { return .unmatched }
         if !rightMarginDetected { detectRightMargin(current: frame, previous: previous) }
 
-        let excludedTop = headerDetectionDone ? headerHeight : 0
+        let knownHeader = headerDetectionDone ? headerHeight : nil
         let excludedRight = rightMarginPx
         let sideways = isTurned
         let offset = await onCaptureQueue {
-            sideways ? ScrollFrameAnalyzer.rowShift(current: frame, previous: previous)
-                : Self.visionScrollOffset(previous: previous, current: frame,
-                                          excludedTop: excludedTop, excludedRight: excludedRight)
+            if sideways { return ScrollFrameAnalyzer.rowShift(current: frame, previous: previous) }
+            // Pinned rows hold the registration in place, so the first join must leave them out as well.
+            let excludedTop = knownHeader
+                ?? ScrollFrameAnalyzer.frozenTopRows(current: frame, previous: previous, rightMarginPx: excludedRight) ?? 0
+            return Self.visionScrollOffset(previous: previous, current: frame,
+                                           excludedTop: excludedTop, excludedRight: excludedRight)
         }
         guard isActive, !isCancelled, !Task.isCancelled, let offset, offset >= 0 else { return .unmatched }
         guard offset > 0 || final else {
