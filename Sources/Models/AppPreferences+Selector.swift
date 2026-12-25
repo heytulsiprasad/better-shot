@@ -1,25 +1,38 @@
 import Foundation
 
-/// When the region selector shows the enlarged pixels next to the pointer.
-enum RegionMagnifier: String, CaseIterable {
+/// When the region selector shows a help at the pointer: the magnifier, or clear crosshair lines in place of the faint ones.
+enum RegionPointerAid: String, CaseIterable {
     case off, command, always
 
-    var label: String {
+    var magnifierLabel: String {
         switch self {
         case .off: "Off"
         case .command: "While ⌘ is held"
         case .always: "Always"
         }
     }
+
+    var crosshairLinesLabel: String {
+        switch self {
+        case .off: "Faint"
+        case .command: "Clear while ⌘ is held"
+        case .always: "Clear"
+        }
+    }
 }
 
 extension AppPreferences {
     static let regionMagnifierKey = "bs_regionMagnifier"
+    static let regionCrosshairLinesKey = "bs_regionCrosshairLines"
     static let snapRegionToWindowsKey = "bs_snapRegionToWindows"
     private static let regionRatioKey = "bs_regionRatio"
 
-    static var regionMagnifier: RegionMagnifier {
-        UserDefaults.standard.string(forKey: regionMagnifierKey).flatMap(RegionMagnifier.init) ?? .command
+    static var regionMagnifier: RegionPointerAid {
+        UserDefaults.standard.string(forKey: regionMagnifierKey).flatMap(RegionPointerAid.init) ?? .command
+    }
+
+    static var regionCrosshairLines: RegionPointerAid {
+        UserDefaults.standard.string(forKey: regionCrosshairLinesKey).flatMap(RegionPointerAid.init) ?? .off
     }
 
     static var snapRegionToWindows: Bool {
@@ -33,6 +46,8 @@ extension AppPreferences {
     }
 
     static func resetRegionSelector() {
-        for key in [regionMagnifierKey, snapRegionToWindowsKey, regionRatioKey] { UserDefaults.standard.removeObject(forKey: key) }
+        for key in [regionMagnifierKey, regionCrosshairLinesKey, snapRegionToWindowsKey, regionRatioKey] {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
     }
 }

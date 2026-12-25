@@ -167,7 +167,9 @@ right edge, and Stop turns the image back. Sideways shifts and pinned columns co
 from `ScrollFrameAnalyzer.rowShift` and `pinnedRows`, which try every shift on the
 pixels, and `Tests/ScrollShiftCheck.swift` covers them. Vision serves only captures
 that go down: in a sheet, pinned columns hold it in place, and it takes equal columns
-for one another. A change that moving up or down explains as well is no sideways move.
+for one another. A pinned header holds it in place too, so every join leaves the header
+out, also the first one. A change that moving up or down explains as well is no sideways
+move.
 A sideways capture grows to the right, shows its preview as a strip above or below
 the area, and lets Auto Scroll go on that way; before any movement Auto Scroll goes
 down. `frameSource` feeds the checks a synthetic page.
@@ -212,10 +214,11 @@ nothing jumps. A pointer moved by a program reports no mouse movement, so
 window while its ratio menu is open, because menus open below the selector's level.
 `RegionLoupe` reads the frozen frame, or one ScreenCaptureKit picture per display
 that `RegionPictures` takes after the selector is up and without its windows; the
-selector must never wait for it. Window frames for snapping are read once, when the
-selector opens. The preferences are in `AppPreferences+Selector.swift`, and
-`Tests/Features/SelectorChecks.swift` drives the production selector and both scroll
-directions with made-up events and pages.
+selector must never wait for it. The view draws the crosshair lines itself, below the
+area, so they follow the pointer without an animation. Window frames for snapping are
+read once, when the selector opens. The preferences are in
+`AppPreferences+Selector.swift`, and `Tests/Features/SelectorChecks.swift` drives the
+production selector and both scroll directions with made-up events and pages.
 `AppPreferences.freezeScreenDuringRegionCapture`, exposed as Freeze the screen
 while selecting, snapshots every display with `FrozenScreenCapture` before the
 selector appears. `RegionSelectionOverlay` shows each frame behind its selection
