@@ -247,6 +247,8 @@ final class RecordingStudioModel {
     /// after that lives in memory and in the autosaved draft until they save
     /// again, which is what makes the close prompt meaningful.
     private var lastSavedDocument: RecordingEditDocument?
+    /// What a recording that has no project yet opens with.
+    private var startDocument: RecordingEditDocument?
     /// Set while a stored document is being applied to the model, so the
     /// resulting property writes don't register as user edits.
     private var isApplyingDocument = false
@@ -415,6 +417,7 @@ final class RecordingStudioModel {
                 // definition, which is what makes the close prompt offer to
                 // throw the whole thing away.
                 hasUnsavedChanges = true
+                startDocument = currentDocument()
             } else {
                 hasUnsavedChanges = false
                 // Adopt the loaded document in its normalized in-memory form
@@ -1446,6 +1449,11 @@ final class RecordingStudioModel {
     /// A cached flatten that no longer matches the edits is worse than no
     /// cache: History previews it and Share would upload it.
     private func dropStaleRender(for document: RecordingEditDocument, in session: RecordingSession) {
+        // A GIF made before there was a project shows what the project starts with. It goes only when that changes.
+        if document == startDocument, var stamp = session.loadGIFStamp(), stamp.document == nil {
+            stamp.document = document
+            try? session.writeGIFStamp(stamp)
+        }
         if session.freshGIFURL == nil { try? FileManager.default.removeItem(at: session.gifURL) }
         guard session.existingFinalURL != nil else { return }
         guard session.freshFinalURL(matching: document) == nil else { return }

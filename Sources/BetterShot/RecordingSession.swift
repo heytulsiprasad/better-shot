@@ -302,10 +302,13 @@ nonisolated struct RecordingSession: Sendable, Equatable {
         return gifURL
     }
 
+    func writeGIFStamp(_ stamp: RecordingGIFStamp) throws {
+        try CaptureManifest.encoder.encode(stamp).write(to: gifStampURL, options: .atomic)
+    }
+
     func installGIF(movingFrom temporaryURL: URL, madeWith stamp: RecordingGIFStamp) throws -> URL {
-        let data = try CaptureManifest.encoder.encode(stamp)
         try? FileManager.default.removeItem(at: gifURL)
-        try data.write(to: gifStampURL, options: .atomic)
+        try writeGIFStamp(stamp)
         try FileManager.default.moveItem(at: temporaryURL, to: gifURL)
         return gifURL
     }

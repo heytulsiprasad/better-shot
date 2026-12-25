@@ -53,9 +53,10 @@ subtitles and teleprompter speech tracking need macOS 26.
   Crop, rotate, flip, and frame captures with backgrounds, padding, corners, and shadow.
   Add pictures as objects or beside a capture, expand, resize, and balance the canvas, and
   save the edit as a project to go on with it later.
-- **Recording:** a display, window, or area, with system audio, microphone, camera, and a teleprompter.
+- **Recording:** a display, window, or area as a video or a GIF, with system audio, microphone,
+  camera, and a teleprompter. Notifications and desktop icons can stay out of it.
 - **Video editor:** cuts, speed, zooms, captions, masks, camera layouts, cursor styles, and 3D shots.
-  Export MP4 or MOV at 30 or 60 fps.
+  Export MP4 or MOV at 30 or 60 fps, or a GIF. Open Video… edits a copy of an existing movie.
 - **Text recognition:** on screen, or in image and PDF files. Choose the languages, and join
   wrapped lines into paragraphs in **Settings > Capture**.
 - **Preview cards and pins:** copy, save, edit, pin, upload, or drag from a floating card with its
