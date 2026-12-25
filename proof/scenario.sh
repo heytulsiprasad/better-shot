@@ -45,7 +45,7 @@ newest() { ls -t "$SAVES"/*."$1" | head -1; }
 studio() { ui wait BetterShot 900 600 "${1:-9000}" 1900 && { sleep 0.8; ui place BetterShot 60 40 1720 1000 > /dev/null; sleep 0.6; }; }
 inspector() { shotrect "$1" 60 40 420 1000; }
 close() {                                                                      # an edited film asks first, after a moment
-  local try; ui click 1100 54; sleep 0.4; ui key 13 cmd
+  local try; ui click 700 54; sleep 0.4; ui key 13 cmd                           # left of the message about the export
   for try in $(seq 1 12); do
     sleep 0.4; ui ax center BetterShot "Save and Close" > /dev/null && { press "Save and Close" 1; return; }
     ui wait BetterShot 900 600 1 1900 > /dev/null || return 0
