@@ -655,6 +655,10 @@ struct AnnotationCanvas: View {
                 if !hasActiveInteraction {
                     hasActiveInteraction = true
                     onEditorInteraction()
+                    // A slider keeps the keyboard until something takes it. A text field keeps its caret.
+                    if let window = NSApp.keyWindow, !(window.firstResponder is NSTextView) {
+                        window.makeFirstResponder(nil)
+                    }
                     model.beginInteraction(at: startLocation, imageFrame: imageFrame, boundaryFrame: boundaryFrame)
                 }
 

@@ -50,7 +50,7 @@ struct AnnotationResizeSheet: View {
                     onResize(draft.size)
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(draft.isTooLarge || draft.size == current || typed.map { Int($0.text) == nil } == true)
+                .disabled(draft.isTooLarge || draft.size == current || typed.map { (Int($0.text) ?? 0) < 1 } == true)
             }
         }
         .padding(20)

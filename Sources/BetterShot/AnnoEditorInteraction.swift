@@ -402,7 +402,8 @@ extension AnnoEditor {
         let target = document.paintOrder.reversed().first { shape in
             guard shape.id != arrowId, !shape.isArrow, !shape.isHighlight, !shape.isRedaction else { return false }
             let local = document.pointInShapeSpace(shape, pagePoint)
-            return document.geometry(shape).hitTestPoint(
+            // In a picture they point at a detail, just as in the screenshot.
+            return shape.imageProps == nil && document.geometry(shape).hitTestPoint(
                 local,
                 margin: Swift.max(4, pageDistance(forScreen: 8)),
                 hitInside: true
@@ -500,7 +501,10 @@ extension AnnoEditor {
             applyScale(
                 to: id, scaleX: scaleX, scaleY: scaleY,
                 anchor: anchor, selectionTransform: bounds.transform,
-                isWidthOnly: !handle.scalesY && !keepsRatio
+                isWidthOnly: !handle.scalesY && !keepsRatio,
+                // A redaction has to hide the picture that grows with it. It never gets weaker here,
+                // because the screenshot below it stays as it is.
+                redactionScale: keepsRatio ? Swift.max(1, abs(scaleX)) : 1
             )
         }
     }
@@ -512,7 +516,8 @@ extension AnnoEditor {
         scaleY: Double,
         anchor: Vec,
         selectionTransform: Mat,
-        isWidthOnly: Bool
+        isWidthOnly: Bool,
+        redactionScale: Double
     ) {
         guard let shape = document.shape(id) else { return }
         let toSelection = Mat.multiply(selectionTransform.inverse, shape.pageTransform)
@@ -543,6 +548,7 @@ extension AnnoEditor {
             case var .redaction(props):
                 props.w = Swift.max(1, abs(props.w * sx))
                 props.h = Swift.max(1, abs(props.h * sy))
+                if redactionScale > 1 { props.scale = (props.scale ?? 1) * redactionScale }
                 shape.kind = .redaction(props)
             case var .highlight(props):
                 props.w = Swift.max(1, abs(props.w * sx))

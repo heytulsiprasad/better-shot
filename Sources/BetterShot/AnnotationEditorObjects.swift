@@ -17,12 +17,12 @@ extension AnnotationEditorModel {
     }
 
     /// Returns whether the selected objects are on the pasteboard now. The bindings among them and the
-    /// files of their pictures go with them.
+    /// files of their pictures go with them. A selection that nobody can see leaves it alone.
     @discardableResult
     func copySelection(to pasteboard: NSPasteboard = .general) -> Bool {
         commitTextEditing()
         let group = engine.document.group(engine.selectedIds)
-        guard !isCropping, !group.shapes.isEmpty else { return false }
+        guard !isCropping, showsSelection, !group.shapes.isEmpty else { return false }
         errorMessage = nil
         do {
             let data = try JSONEncoder().encode(AnnotationDocument(

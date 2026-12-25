@@ -35,15 +35,19 @@ func importScreenshot(from sourceURL: URL) -> URL {
     return destinationURL
 }
 
-func replace(_ destination: URL, withCopyOf source: URL) throws {
-    let copy = destination.deletingLastPathComponent()
-        .appendingPathComponent(".BetterShot-\(UUID().uuidString).\(destination.pathExtension)")
-    defer { try? FileManager.default.removeItem(at: copy) }
-    try FileManager.default.copyItem(at: source, to: copy)
-    if FileManager.default.fileExists(atPath: destination.path) {
-        _ = try FileManager.default.replaceItemAt(destination, withItemAt: copy)
-    } else {
-        try FileManager.default.moveItem(at: copy, to: destination)
+func replace(_ files: [(destination: URL, source: URL)]) throws {
+    let copies = files.map { file in
+        file.destination.deletingLastPathComponent()
+            .appendingPathComponent(".BetterShot-\(UUID().uuidString).\(file.destination.pathExtension)")
+    }
+    defer { for copy in copies { try? FileManager.default.removeItem(at: copy) } }
+    for (file, copy) in zip(files, copies) { try FileManager.default.copyItem(at: file.source, to: copy) }
+    for (file, copy) in zip(files, copies) {
+        if FileManager.default.fileExists(atPath: file.destination.path) {
+            _ = try FileManager.default.replaceItemAt(file.destination, withItemAt: copy)
+        } else {
+            try FileManager.default.moveItem(at: copy, to: file.destination)
+        }
     }
 }
 
@@ -53,18 +57,13 @@ func commitAnnotations(displayURL: URL, baseURL: URL, renderedURL: URL) -> URL {
     guard isHistoryURL(displayURL) else { return displayURL }
 
     let baseDestination = baseImageURL(for: displayURL)
+    let sidecar = root.appendingPathComponent("sidecar.bettershot")
+    write("doc", to: sidecar)
+    var files: [(destination: URL, source: URL)] = [(displayURL, renderedURL), (editDocumentURL(for: displayURL), sidecar)]
     if baseURL.standardizedFileURL != baseDestination.standardizedFileURL {
-        if baseURL.standardizedFileURL == displayURL.standardizedFileURL {
-            if !FileManager.default.fileExists(atPath: baseDestination.path), FileManager.default.fileExists(atPath: displayURL.path) {
-                try! FileManager.default.copyItem(at: displayURL, to: baseDestination)
-            }
-        } else {
-            try! replace(baseDestination, withCopyOf: baseURL)
-        }
+        files.insert((baseDestination, baseURL), at: 0)
     }
-
-    try! replace(displayURL, withCopyOf: renderedURL)
-    FileManager.default.createFile(atPath: editDocumentURL(for: displayURL).path, contents: Data("doc".utf8))
+    try! replace(files)
     return displayURL
 }
 
@@ -105,8 +104,16 @@ let cropped = root.appendingPathComponent("cropped.png")
 write("cropped", to: cropped)
 _ = commitAnnotations(displayURL: editorSourceURL, baseURL: cropped, renderedURL: rendered2)
 assert(read(baseImageURL(for: editorSourceURL)) == "cropped", "a changed base must be persisted")
-assert((try? replace(baseImageURL(for: editorSourceURL), withCopyOf: root.appendingPathComponent("gone.png"))) == nil)
-assert(read(baseImageURL(for: editorSourceURL)) == "cropped", "a failed copy must leave the present base alone")
+assert((try? replace([(baseImageURL(for: editorSourceURL), rendered1), (editorSourceURL, root.appendingPathComponent("gone.png"))])) == nil)
+assert(read(baseImageURL(for: editorSourceURL)) == "cropped", "a failed copy must leave every present file alone")
+
+// An edit that can't be read is opened as the picture that it shows. What is drawn on that belongs to it, and
+// not to the base of the lost edit, which has none of its redactions.
+let rendered3 = root.appendingPathComponent("rendered3.png")
+write("rendered3", to: rendered3)
+_ = commitAnnotations(displayURL: editorSourceURL, baseURL: editorSourceURL, renderedURL: rendered3)
+assert(read(baseImageURL(for: editorSourceURL)) == "rendered2", "the base must be what the annotations were drawn on")
+assert(read(editorSourceURL) == "rendered3", "the display image must be the new composite")
 let leftovers = try! FileManager.default.contentsOfDirectory(atPath: historyDir.path).filter { $0.hasPrefix(".") }
 assert(leftovers.isEmpty, "no staged copy may stay behind")
 

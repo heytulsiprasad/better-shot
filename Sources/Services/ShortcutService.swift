@@ -41,6 +41,10 @@ final class ShortcutService {
         Self.migrateCaptureShortcuts(defaults: defaults)
         Self.yieldNewDefault(.previousRegion, .defaultPreviousRegion, once: "bs_previousRegionDefault057", defaults: defaults)
         Self.yieldNewDefault(.history, .defaultHistory, once: "bs_historyDefaultChecked", defaults: defaults)
+        for action in [Action.imageDuplicate, .imageCopyObjects, .imageCut, .imagePaste, .imageSaveProject, .imagePrint] {
+            guard let shortcut = action.defaultShortcut else { continue }
+            Self.yieldNewDefault(action, shortcut, once: "bs_canvasDefaultChecked\(action.rawValue)", defaults: defaults)
+        }
         inputSourceObserver = DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String),
             object: nil, queue: .main
@@ -173,13 +177,14 @@ final class ShortcutService {
         defaults.set(true, forKey: migrationKey)
     }
 
-    /// Leaves an action unassigned when another one already uses its new default shortcut.
+    /// Leaves an action unassigned when another one already uses its new default shortcut, everywhere or in
+    /// the same editor.
     static func yieldNewDefault(_ newcomer: Action, _ fallback: Shortcut, once migrationKey: String, defaults: UserDefaults = .standard) {
         guard !defaults.bool(forKey: migrationKey) else { return }
         defaults.set(true, forKey: migrationKey)
         let key = "bs_hotkey_\(newcomer.rawValue)"
         let taken = Action.allCases.contains { action in
-            guard action != newcomer, action.scope == .global,
+            guard action != newcomer, action.scope == .global || action.scope == newcomer.scope,
                   let data = defaults.data(forKey: "bs_hotkey_\(action.rawValue)"),
                   let saved = try? JSONDecoder().decode(Shortcut.self, from: data) else { return false }
             return saved.keyCode == fallback.keyCode && saved.modifiers == fallback.modifiers

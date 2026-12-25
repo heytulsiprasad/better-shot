@@ -290,8 +290,8 @@ final class ScreenshotHistoryStore {
 
     /// Non-destructive annotation commit.
     ///
-    /// - Preserves the untouched base image (lazily, on first edit) so future
-    ///   edits always re-render from the original pixels.
+    /// - Preserves the image the annotations were drawn on as the base, so future
+    ///   edits always re-render from those pixels.
     /// - Overwrites the display image with the freshly rendered composite.
     /// - Writes the editable `.bettershot` sidecar document so the annotations
     ///   can be re-opened and edited later.
@@ -312,32 +312,22 @@ final class ScreenshotHistoryStore {
 
         do {
             let baseDestination = Self.baseImageURL(for: displayURL)
-
-            // Keep the canonical base image (`<stem>.base.<ext>`) in sync with
-            // the image the annotations actually render on top of.
-            if baseURL.standardizedFileURL != baseDestination.standardizedFileURL {
-                if baseURL.standardizedFileURL == displayURL.standardizedFileURL {
-                    // First edit: snapshot the current (untouched) display image
-                    // as the base, lazily.
-                    if !FileManager.default.fileExists(atPath: baseDestination.path),
-                       FileManager.default.fileExists(atPath: displayURL.path) {
-                        try FileManager.default.copyItem(at: displayURL, to: baseDestination)
-                    }
-                } else {
-                    // The base was replaced this session (e.g. by a crop). Persist
-                    // the new base so re-opened edits render from the cropped pixels.
-                    try Self.replace(baseDestination, withCopyOf: baseURL)
-                }
-            }
-
-            // Overwrite the display image with the rendered composite.
-            try Self.replace(displayURL, withCopyOf: renderedURL)
-
-            // Persist the editable sidecar document.
             var document = document
             document.baseImageFileName = baseDestination.lastPathComponent
-            let data = try JSONEncoder().encode(document)
-            try data.write(to: Self.editDocumentURL(for: displayURL), options: .atomic)
+            let sidecar = ScreenshotFileNaming.scratchURL("Edit", extension: "bettershot")
+            defer { try? FileManager.default.removeItem(at: sidecar) }
+            try JSONEncoder().encode(document).write(to: sidecar)
+
+            var files: [(destination: URL, source: URL)] = [
+                (displayURL, renderedURL), (Self.editDocumentURL(for: displayURL), sidecar)
+            ]
+            // The canonical base image (`<stem>.base.<ext>`) is always the one the annotations render on
+            // top of. That can be the display image although there is a base already: when the edit it
+            // belongs to can't be read, only the display image still shows what was covered.
+            if baseURL.standardizedFileURL != baseDestination.standardizedFileURL {
+                files.insert((baseDestination, baseURL), at: 0)
+            }
+            try Self.replace(files)
 
             if let index = items.firstIndex(where: { $0.fileName == displayURL.lastPathComponent }) {
                 let imageSize = ScreenshotImageLoader.imageSize(at: displayURL) ?? .zero
@@ -355,16 +345,21 @@ final class ScreenshotHistoryStore {
         }
     }
 
-    /// Copies beside the destination first, so a full disk can't cost the file that is there now.
-    private static func replace(_ destination: URL, withCopyOf source: URL) throws {
-        let copy = destination.deletingLastPathComponent()
-            .appendingPathComponent(".BetterShot-\(UUID().uuidString).\(destination.pathExtension)")
-        defer { try? FileManager.default.removeItem(at: copy) }
-        try FileManager.default.copyItem(at: source, to: copy)
-        if FileManager.default.fileExists(atPath: destination.path) {
-            _ = try FileManager.default.replaceItemAt(destination, withItemAt: copy)
-        } else {
-            try FileManager.default.moveItem(at: copy, to: destination)
+    /// Puts copies of files into their places. All of them are written beside those places first, so a full
+    /// disk can't cost a file that is there now, or leave files that don't belong together.
+    private static func replace(_ files: [(destination: URL, source: URL)]) throws {
+        let copies = files.map { file in
+            file.destination.deletingLastPathComponent()
+                .appendingPathComponent(".BetterShot-\(UUID().uuidString).\(file.destination.pathExtension)")
+        }
+        defer { for copy in copies { try? FileManager.default.removeItem(at: copy) } }
+        for (file, copy) in zip(files, copies) { try FileManager.default.copyItem(at: file.source, to: copy) }
+        for (file, copy) in zip(files, copies) {
+            if FileManager.default.fileExists(atPath: file.destination.path) {
+                _ = try FileManager.default.replaceItemAt(file.destination, withItemAt: copy)
+            } else {
+                try FileManager.default.moveItem(at: copy, to: file.destination)
+            }
         }
     }
 
@@ -372,14 +367,24 @@ final class ScreenshotHistoryStore {
     /// editable sidecar. Used when every annotation has been cleared.
     @discardableResult
     func removeAnnotations(displayURL: URL) -> URL {
-        guard isHistoryURL(displayURL) else { return displayURL }
+        // Annotations that can't be read were never shown, so nobody cleared them. The display image
+        // goes on hiding what they hid.
+        guard loadEditDocument(for: displayURL) != nil else { return displayURL }
 
         let baseDestination = Self.baseImageURL(for: displayURL)
         let documentURL = Self.editDocumentURL(for: displayURL)
 
+        // An opened project is not in the history yet. Its display image has the annotations in it.
+        guard isHistoryURL(displayURL) else {
+            return importScreenshot(
+                from: baseDestination,
+                named: ScreenshotFileActions.captureFileName(for: displayURL, extension: baseDestination.pathExtension),
+                sourceCapturePath: displayURL.standardizedFileURL.path)
+        }
+
         do {
             if FileManager.default.fileExists(atPath: baseDestination.path) {
-                try Self.replace(displayURL, withCopyOf: baseDestination)
+                try Self.replace([(displayURL, baseDestination)])
                 try FileManager.default.removeItem(at: baseDestination)
             }
 

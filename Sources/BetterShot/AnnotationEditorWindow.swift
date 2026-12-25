@@ -30,7 +30,7 @@ struct AnnotationEditorWindow: View {
     @State private var backgroundPresetStore = AnnotationBackgroundPresetStore.shared
     @State private var isInspectorPresented = true
     @State private var isSaving = false
-    @State private var isExporting = false
+    @State private var isWritingFile = false
     @State private var lastExportURL: URL?
     @State private var saveFlash = false
     @State private var isCopying = false
@@ -65,7 +65,7 @@ struct AnnotationEditorWindow: View {
                         onBalance: { if !isBusy { model.autoBalance() } }
                     )
                     .frame(width: 300)
-                    .disabled(model.isCropping)
+                    .disabled(model.isCropping || model.previewImage == nil)
                     Divider()
                 }
                 mainContent
@@ -126,6 +126,8 @@ struct AnnotationEditorWindow: View {
                 configureCloseGuard()
                 closeGuard.attach(to: window)
                 closeGuard.refreshDocumentEdited()
+                // A new window gives the keyboard to its first slider, and arrow keys would change the style.
+                DispatchQueue.main.async { window?.makeFirstResponder(nil) }
             }
             .onChange(of: model.revision) { _, _ in
                 closeGuard.refreshDocumentEdited()
@@ -169,7 +171,7 @@ struct AnnotationEditorWindow: View {
             guard model.previewImage != nil, !isCopying, !isExporting else { return true }
             copyToClipboard()
         case .imageCopyObjects:
-            guard model.selectionCount > 0 else { return performShortcut(.imageCopy) }
+            guard model.showsSelection else { return performShortcut(.imageCopy) }
             model.copySelection()
         case .imageCut: model.cutSelection()
         case .imagePaste: model.paste()
@@ -181,8 +183,10 @@ struct AnnotationEditorWindow: View {
         case .imageBalance:
             guard !isBusy else { return true }
             model.autoBalance()
-            // The inspector says it too, but it can be closed.
-            if let message = model.balanceMessage {
+            Task {
+                await model.imageChange?.value
+                // The inspector says it too, but it can be closed.
+                guard let message = model.balanceMessage else { return }
                 ToastWindow.shared.show(title: "Auto Balance", message: message,
                     systemIcon: "rectangle.center.inset.filled", on: shareAnchor.window?.screen)
             }
@@ -313,7 +317,7 @@ struct AnnotationEditorWindow: View {
                 commandButton("Bring to Front", .imageBringToFront)
                 commandButton("Send to Back", .imageSendToBack)
             }
-            .disabled(model.selectionCount == 0)
+            .disabled(!model.showsSelection)
             Divider()
             commandButton("Resize Image…", .imageResize)
             Divider()
@@ -340,6 +344,10 @@ struct AnnotationEditorWindow: View {
             _ = performShortcut(action)
         }
     }
+
+    /// Whether a file is being written, or a new picture for the image is being made. No other command that
+    /// reads the finished image may start meanwhile.
+    private var isExporting: Bool { isWritingFile || model.isChangingImage }
 
     /// Whether a command still works with the image as it was. Nothing may replace the image meanwhile.
     private var isBusy: Bool {
@@ -381,7 +389,7 @@ struct AnnotationEditorWindow: View {
         .help(ShortcutService.shared.help("Save screenshot to your save folder", for: .imageSave))
 
         Button(action: exportImage) {
-            if isExporting {
+            if isWritingFile {
                 ProgressView().controlSize(.small)
             } else {
                 Label("Export", systemImage: "arrow.down.circle")
@@ -390,7 +398,7 @@ struct AnnotationEditorWindow: View {
         }
         .buttonStyle(.borderedProminent)
         .disabled(model.previewImage == nil || model.imageSize == .zero || isExporting || isSaving || isCopying || uploadPhase.isUploading)
-        .accessibilityLabel(isExporting ? "Exporting image" : "Export image")
+        .accessibilityLabel(isWritingFile ? "Exporting image" : "Export image")
         .help("Save the finished image to your Mac")
 
 
@@ -401,12 +409,12 @@ struct AnnotationEditorWindow: View {
             AnnotationZoomControl(model: model)
             if model.isPreviewDownscaled { LowResolutionPreviewNotice() }
             Spacer()
+            if isRendering || model.isChangingImage {
+                ProgressView().controlSize(.small).accessibilityLabel("Preparing the image")
+            }
             if model.isCropping {
                 CropResolutionBadge(size: model.cropPixelSize)
             } else {
-                if isRendering {
-                    ProgressView().controlSize(.small).accessibilityLabel("Preparing the image")
-                }
                 Group {
                     AnnotationDragHandle { model.rendition }
                     Button { _ = performShortcut(.imagePin) } label: {
@@ -494,6 +502,7 @@ struct AnnotationEditorWindow: View {
         }
         .keyboardShortcut(.defaultAction)
         .buttonStyle(.bordered)
+        .disabled(model.isChangingImage)
     }
 
     private var aspectBinding: Binding<CropAspectRatio> {
@@ -643,7 +652,7 @@ struct AnnotationEditorWindow: View {
         let bindings = model.bindings
         let backgroundSettings = model.backgroundSettings
         let contentType = ScreenshotFileActions.exportContentType
-        isExporting = true
+        isWritingFile = true
         model.errorMessage = nil
 
         let panel = NSSavePanel()
@@ -655,11 +664,11 @@ struct AnnotationEditorWindow: View {
 
         panel.begin { response in
             guard response == .OK, let destinationURL = panel.url else {
-                isExporting = false
+                isWritingFile = false
                 return
             }
             Task {
-                defer { isExporting = false }
+                defer { isWritingFile = false }
                 do {
                     try await AnnotationRenderer.renderInBackground(
                         sourceURL: baseURL,
@@ -683,7 +692,7 @@ struct AnnotationEditorWindow: View {
         guard let sourceURL = model.sourceURL, model.previewImage != nil, !isBusy else { return }
         let document = model.editDocument
         let original = model.resizeSourceURL ?? model.baseImageURL ?? sourceURL
-        isExporting = true
+        isWritingFile = true
         model.errorMessage = nil
 
         let panel = NSSavePanel()
@@ -695,11 +704,11 @@ struct AnnotationEditorWindow: View {
 
         panel.begin { response in
             guard response == .OK, let destinationURL = panel.url else {
-                isExporting = false
+                isWritingFile = false
                 return
             }
             Task {
-                defer { isExporting = false }
+                defer { isWritingFile = false }
                 do {
                     try await AnnotationProjectFile.write(document, original: original, to: destinationURL)
                 } catch {
@@ -841,6 +850,8 @@ struct AnnotationEditorWindow: View {
     /// through it.
     @discardableResult
     private func commitEdits(updatingExport: Bool = false) async throws -> URL? {
+        // The close prompt can ask for this while a new picture for the image is still being made.
+        await model.imageChange?.value
         guard let sourceURL = model.sourceURL else { return nil }
         let exportURL = lastExportURL ?? HistoryStore.shared.annotationExportURL(for: sourceURL)
 
@@ -886,6 +897,7 @@ struct AnnotationEditorWindow: View {
             // restore the untouched original.
             resultURL = ScreenshotHistoryStore.shared.removeAnnotations(displayURL: sourceURL)
             model.baseImageURL = resultURL
+            model.sourceURL = resultURL
         } else {
             resultURL = sourceURL
         }

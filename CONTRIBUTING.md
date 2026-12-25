@@ -280,8 +280,11 @@ Image-editor Save commits to history and creates or atomically replaces the
 associated export, even for an untouched image. Copy and Share do not update
 that export. Export opens a save panel for a new destination. Print, Pin, Share
 with Apps, and the drag handle use temporary files from `AnnotationRendition`.
-A picture in history is replaced only by a complete copy, and a commit that fails
-is an error beside the action, never a save.
+A commit copies all files of an edit beside their places before it replaces one, and
+a commit that fails is an error beside the action, never a save. The base image is
+always the picture that the annotations were drawn on. An edit that can't be read
+opens as the picture it shows: nobody cleared its annotations, so saving must not
+bring back what they covered.
 
 The 1x size, sRGB, and border options change the delivered picture and never the raw
 capture. `CaptureFinish` runs when the card is rendered and inside
@@ -375,11 +378,16 @@ optional and nil keeps the old look. `checkAnnotationTools` in
 them, and compares the canvas with the export for every style.
 `HighlighterTextRecognizer` finds the lines of text once per picture, and
 `HighlighterSnap` puts a stroke on them. A highlighter stroke multiplies with the
-screenshot, so the canvas draws the screenshot under it first. Secure Blur and
-Random blocks store a seed with the object. `RedactionScramble` changes the blocks
-from that seed before anything else happens to them, so every zoom, preview, and
-export looks the same. Measure blocks and blurs in page units, never in the pixels
-of a preview. Draw a solid color when such a redaction fails.
+screenshot, so the canvas draws the screenshot under it first. A
+Scrambled blur and Random blocks store a seed with the object. `RedactionScramble`
+changes the blocks from that seed and the object's place, size, and strength before
+anything else happens to them. So every zoom, preview, and export looks the same,
+and a moved or copied object gets other noise: two pictures with the same noise
+would cancel it. It makes guessing the covered text harder, not impossible, and no
+label may promise more; only Black Out keeps nothing. `RedactionScrambleCheck`
+guesses covered numbers and fails when the right one comes out too often. Measure
+blocks and blurs in page units, never in the pixels of a preview. Draw a solid
+color when such a redaction fails.
 
 Recording capture starts at `RecordingCaptureEntry` and `ScreenRecordingManager`.
 Packages retain `screen.mov`, optional `camera.mov`, input/capture/edit metadata,
@@ -429,19 +437,31 @@ settings for reuse. MP4 has no alpha channel, so uncovered areas render black.
 
 A picture among the annotations is a shape with its own file (`AnnoPicture`). Shapes
 encode its hash, and `AnnotationDocument.pictures` keeps every file once. A redaction
-covers the screenshot and the pictures below it, never vector shapes. A new stored
-property of a shape or document must be optional or read with `decodeIfPresent`:
-`checkOldDocument` in `Tests/Features/CanvasChecks.swift` opens a document that an
-earlier version wrote.
+covers the screenshot and the pictures below it, never vector shapes, and the spotlight
+dims both. `RedactionProps.scale` keeps a redaction as strong as it was when the picture
+below it gets larger. A new stored property of a shape or document must be optional or
+read with `decodeIfPresent`: `checkOldDocument` in `Tests/Features/CanvasChecks.swift`
+opens a document that an earlier version wrote.
+
+An edit must also open in 0.5.9, which gives up a whole document for one kind of shape
+that it doesn't know, and then shows the picture without its redactions. So `shapes` in
+the JSON has only what that version can read, in the pixels of the saved base image.
+`[AnnoShape].forEarlierVersions` makes that list: a new kind of shape, or a new value of
+an enum in one, needs its translation there. Only when that loses something, `objects`
+holds the editor's own list. `checkEarlierVersions` reads a document as 0.5.9 does.
 
 Expanding, combining, resizing, and Auto Balance (`AnnotationEditorCanvasSize.swift`)
 write a new base image with `AnnotationImageComposer` and install it with
-`AnnotationEditorModel.replaceImage`, as one undo step. A resized image keeps the
-picture with all its pixels in `resizeSourceURL`. That picture is saved as the base,
-and the document's `imageSize` brings the size back.
+`AnnotationEditorModel.replaceImage`, as one undo step. A long capture takes seconds, so
+`makeImage` does that off the main actor. `imageChange` is the task that is under way:
+until it ends, nothing else may change, save, or copy the image, and objects drawn
+meanwhile move with it. A resized image keeps the picture with all its pixels in
+`resizeSourceURL`. That picture is saved as the base, and the document's `imageSize`
+brings the size back.
 
 `AnnotationProjectFile` writes and opens `.bettershotproj` packages. They hold the
-original picture without redactions, and the save panel must say so. Everything in a
+original picture without redactions, and the save panel must say so. An opened project
+lies in a temporary folder that goes with its editor. Everything in a
 package can come from a stranger: `AnnotationProjectPackage` follows no link and limits
 sizes, and `AnnotationDocument.validated()` refuses newer versions and values that no
 editor writes. Objects from the clipboard go through the same check.
