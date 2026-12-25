@@ -8,8 +8,9 @@ extension ScreenshotFileActions {
                 systemIcon: "printer")
             return
         }
-        NSApp.activate(ignoringOtherApps: true)
+        let keyboard = KeyboardLoan()
         printOperation(for: image, title: captureName(for: url)).run()
+        keyboard.giveBack()
     }
 
     /// As wide as the page at most. A tall image, such as a scrolling capture, continues on the next pages.

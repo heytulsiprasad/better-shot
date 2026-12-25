@@ -12,8 +12,12 @@ final class PreviewOverlay {
 
     private(set) var isPresented = false
     private(set) var items: [URL] = []
-    /// Cards whose file is in use, with the word that they show meanwhile.
-    private(set) var busyItems: [URL: String] = [:]
+    /// Cards whose file is in use, with the word that they show meanwhile. They take no pointer events.
+    private(set) var busyItems: [URL: String] = [:] {
+        didSet { updateHover() }
+    }
+    /// The card under the pointer. SwiftUI does not say that a card has moved away from a resting pointer.
+    private(set) var hoveredCard: URL?
     private(set) var thumbnails: [URL: NSImage] = [:]
     /// Rises when the file of a card changes, so that its picture and details load again.
     private(set) var revisions: [URL: Int] = [:]
@@ -264,6 +268,7 @@ final class PreviewOverlay {
         cancelScheduledDismiss(for: url)
         failedSaves.remove(url)
         items[index] = saved
+        updateHover()
         thumbnails[saved] = thumbnails.removeValue(forKey: url)
         shareStatuses[saved] = shareStatuses.removeValue(forKey: url)
         if toastURL == url { toastURL = saved }
@@ -582,6 +587,11 @@ final class PreviewOverlay {
         geometry?.card(at: point).map { items[$0] }
     }
 
+    func updateHover(pointer: NSPoint = NSEvent.mouseLocation) {
+        let card = card(at: pointer)
+        if card != hoveredCard { hoveredCard = card }
+    }
+
     /// Whether the card under the pointer takes this key before the app in front sees it.
     func claimsKey(_ event: CGEvent, pointer: NSPoint = NSEvent.mouseLocation) -> Bool {
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
@@ -713,6 +723,7 @@ final class PreviewOverlay {
         }
 
         panel.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: panelSize), display: true)
+        updateHover()
         positionToast()
     }
 
@@ -852,8 +863,8 @@ private struct ShareToastView: View {
 struct PreviewCardView: View {
     let overlay: PreviewOverlay
     let url: URL
+    private let looksHovered: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHovered = false
     @FocusState private var hasFocus: Bool
     @FocusState private var focusedAction: String?
     @AppStorage(AppPreferences.overlayToolLayoutKey) private var layoutData = Data()
@@ -868,9 +879,9 @@ struct PreviewCardView: View {
     init(overlay: PreviewOverlay, url: URL, thumbnail: NSImage? = nil, info: CaptureInfo? = nil, isHovered: Bool = false) {
         self.overlay = overlay
         self.url = url
+        looksHovered = isHovered
         _thumbnail = State(initialValue: thumbnail)
         _info = State(initialValue: info)
-        _isHovered = State(initialValue: isHovered)
     }
 
     private var size: OverlayCardSize { overlay.cardSize }
@@ -878,6 +889,7 @@ struct PreviewCardView: View {
     private var controlScale: CGFloat { size.controlScale }
 
     private var isVideo: Bool { PreviewOverlay.isVideo(url) }
+    private var isHovered: Bool { looksHovered || (overlay.hoveredCard == url && overlay.busyItems[url] == nil) }
     private var isActive: Bool { isHovered || hasFocus || focusedAction != nil }
     private var showsActions: Bool { isActive || alwaysShowActions }
 
@@ -945,9 +957,6 @@ struct PreviewCardView: View {
                         .strokeBorder(Color.white.opacity(0.2), lineWidth: 0.5)
                 )
                 .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
-                .onHover { hovering in
-                    isHovered = hovering
-                }
             } else {
                 Button {
                     openEditor()
@@ -969,6 +978,7 @@ struct PreviewCardView: View {
                 .accessibilityLabel(isVideo ? "Open recording editor" : "Open image editor")
             }
         }
+        .onHover { _ in overlay.updateHover() }
         .focusable()
         .focused($hasFocus)
         .onChange(of: focusedAction) {
