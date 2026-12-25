@@ -9,6 +9,9 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: read
+# The checkout action of GitHub hung for 20 and 45 minutes on these Macs. A fetch with a time limit tries again.
+env:
+  GET: 'get() { for i in 1 2 3 4; do rm -rf "$2"; git init -q "$2"; perl -e "alarm 60; exec @ARGV" git -C "$2" fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$1" && git -C "$2" checkout -q FETCH_HEAD && return; echo "again: $1"; done; return 1; }'
 jobs:
   build:
     name: Build the merged app
@@ -18,12 +21,10 @@ jobs:
       key: ${{ steps.tree.outputs.key }}
       lanes: ${{ steps.lanes.outputs.lanes }}
     steps:
-      - uses: actions/checkout@v4
-        with: { ref: "proof/merged" }
-      - run: git log -1 --format='%H %s'
+      - run: |
+          eval "$GET"; get proof/merged app && cp -R app/. . && rm -rf app && git log -1 --format='%H %s'
       # Which lanes run is in lanes.json of this branch. A lane alone needs no new build, because the app is in the cache.
-      - uses: actions/checkout@v4
-        with: { path: "here" }
+      - run: eval "$GET"; get "$GITHUB_SHA" here
       - id: lanes
         run: echo "lanes=$(tr -d '\n' < here/lanes.json)" >> "$GITHUB_OUTPUT"
       - id: tree
@@ -58,12 +59,10 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.build.outputs.lanes) }}
     steps:
-      - uses: actions/checkout@v4
-        with: { ref: "proof/live-${{ matrix.lane }}" }
+      - run: |
+          eval "$GET"; get "proof/live-${{ matrix.lane }}" lane && cp -R lane/. . && rm -rf lane && git log -1 --format='%H %s' && get proof/retina stage
       - uses: actions/cache/restore@v4
         with: { path: dd/Build/Products/Debug/BetterShot.app, key: "${{ needs.build.outputs.key }}", fail-on-cache-miss: true }
-      - uses: actions/checkout@v4
-        with: { ref: "proof/retina", path: "stage" }
       # Sharp pictures, and faults that only two pixels per point show. A film of four times the pixels is too much for a Mac without a GPU.
       # The icon service of these Macs never answers, and the Dock, the Finder, and the file panels wait for it. Without it they
       # take plain icons at once (actions/runner-images 14751).
