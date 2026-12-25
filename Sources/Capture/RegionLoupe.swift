@@ -40,8 +40,9 @@ struct RegionLoupe {
         let box = NSBezierPath(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
         NSColor.black.withAlphaComponent(0.9).setFill()
         box.fill()
-        // On a dark screen, only this shows where the box ends.
-        NSColor.white.withAlphaComponent(0.25).setStroke()
+        // On a dark screen, only this shows where the box ends, and in it the sample of a dark color.
+        let edge = NSColor.white.withAlphaComponent(0.25)
+        edge.setStroke()
         box.stroke()
 
         let side = CGFloat(Self.count) * Self.cell
@@ -79,6 +80,8 @@ struct RegionLoupe {
         let swatch = CGRect(x: grid.minX, y: grid.minY - Self.inset - 11, width: 10, height: 10)
         color.setFill()
         swatch.fill()
+        edge.setStroke()
+        NSBezierPath(rect: swatch.insetBy(dx: 0.5, dy: 0.5)).stroke()
         let hex = (try? ColorPickerOverlay.hexFromColor(color)) ?? ""
         (hex as NSString).draw(at: NSPoint(x: swatch.maxX + 5, y: grid.minY - Self.inset - Self.lineHeight + 1), withAttributes: text)
         (position as NSString).draw(at: NSPoint(x: grid.minX, y: frame.minY + Self.inset), withAttributes: text)
