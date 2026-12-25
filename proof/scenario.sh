@@ -8,7 +8,8 @@ agent="gui/$UID/com.apple.iconservices.iconservicesagent"
 limit 20 launchctl bootout "$agent"; limit 20 launchctl disable "$agent"
 defaults write com.apple.dock autohide -bool true; killall Dock     # room for the wallpaper
 ui wallpaper "$PWD/Resources/Onboarding/coast.png"
-read -r W H BAR _ <<< "$(ui size)"; note "screen: $(ui size)"
+read -r W H BAR S <<< "$(ui size)"; S=${S%.*}; note "screen: $(ui size)"
+px() { echo $(($1 * S)) $(($2 * S)); }                              # points to pixels
 WRONG=0; PX=900; PY=470                                             # a place in the window of the other app
 
 photo() { screencapture -x -C "$OUT/$1.png"; }                      # the whole screen, with the pointer
@@ -35,11 +36,15 @@ settings() {                                                        # the height
   read -r X Y SW SH <<< "$(ui windows BetterShot | awk '$5 >= 700 && $6 >= 500 { print $3, $4, $5, $6; exit }')"
   ui click $((X + 78)) $((Y + $1)); sleep 0.8; ui move $((X + SW * 2 / 3)) $((Y + SH * 2 / 3))
   for try in $(seq 1 24); do
-    at=$(ui ax center BetterShot "$2" | awk '{ print $2 }'); [ "${at:-9999}" -lt $((Y + 150)) ] 2>/dev/null && break
+    at=$(ui ax center BetterShot "$2" | awk '{ print $2 }'); [ "${at:-9999}" -lt $((Y + 300)) ] 2>/dev/null && break
     ui scroll 0 -45 "" 3; sleep 0.12
   done
   sleep 0.4
 }
+# The switches of this page say nothing about themselves, so they are clicked where they stand: in the row of their label.
+row() { ui ax center BetterShot "$1" | awk '{ print $2 }'; }
+flip() { ui click $((X + 737)) $(($(row "$1") + $2)); sleep 0.6; }   # label, how far below the middle of the label
+format() { ui click $((X + $1)) $(($(row "Save as") + 24)); sleep 0.6; }   # PNG 502, JPEG 560, HEIC 617, AVIF 673, WebP 730
 page() { ui move $((X + SW / 2)) $((Y + SH - 12)); sleep 0.5; part "$1" "$X" "$Y" "$SW" "$SH"; }
 close() { ui key 13 cmd; sleep 0.6; }
 
@@ -75,9 +80,9 @@ ui type "Quarterly plan: ship the new export options, then write the guide."
 
 note "everything is off in a new install"
 ui move 960 900; full 01-before
-check "a fullscreen capture shows the whole display" is 'size "$FILE"' "$W $H"
+check "a fullscreen capture shows the whole display" is 'size "$FILE"' "$(px $W $H)"
 deck; window 02-window-plain
-check "a window capture is as large as its window" is 'size "$FILE"' "760 440"
+check "a window capture is as large as its window" is 'size "$FILE"' "$(px 760 440)"
 
 note "Settings, Capture"
 settings 164 "Keep the window’s shadow"; page 03-settings-capture
@@ -100,14 +105,14 @@ window 06-window-with-shift shift
 
 note "the pointer, the menu bar, and the desktop icons"
 deck; ui move 960 900; sleep 0.4; full 07-after
-check "the menu bar is gone" is 'size "$FILE"' "$W $((H - BAR))"
+check "the menu bar is gone" is 'size "$FILE"' "$(px $W $((H - BAR)))"
 part 07-screen-after 0 0 "$W" "$H"
 deck; ui key 2 ctrl,opt; sleep 1.2; photo 08-icons-hidden
 ui click $(role AXMenuBarItem BetterShot tail); sleep 1; photo 08-tray; ui ax press BetterShot "Show Desktop Icons"; sleep 1; photo 08-icons-back
 
 note "Settings, General"
-settings 132 "Ask for a name"; press "AXCheckBox|AXSwitch" "Ask for a name"; page 09-settings-name
-settings 132 "Save as"; page 09-settings-format; press AXRadioButton WebP; page 09-settings-webp
+settings 132 "Ask for a name"; flip "Ask for a name" 9; page 09-settings-name
+settings 132 "Save as"; page 09-settings-format; format 730; page 09-settings-webp
 check "the clicks are saved" is 'setting bs_asksForName; setting bs_exportFormat' $'1\nwebp' || { pref bs_asksForName -bool true; pref bs_exportFormat webp; }
 close
 
@@ -124,10 +129,17 @@ note "in the Trash: $(ls "$HOME/.Trash" 2>/dev/null | xargs)"
 cut
 
 note "HEIC"
-pref bs_asksForName -bool false; settings 132 "Save as"; press AXRadioButton HEIC; page 12-settings-heic; close
+pref bs_asksForName -bool false; settings 132 "Save as"; format 617; page 12-settings-heic; close
 [ "$(setting bs_exportFormat)" = heic ] || { note "WRONG  the click on HEIC is not saved"; WRONG=$((WRONG + 1)); pref bs_exportFormat heic; }
 deck; full 12-heic
 check "the file is HEIC" is 'basename "$FILE" | sed "s/.*\.//"; sips -g format "$FILE" | awk "/format/ { print \$2 }"' $'heic\nheic'
+
+note "one pixel per point"
+settings 132 "Retina screenshots at 1x size"; format 502; flip "Retina screenshots at 1x size" 16; page 13-settings-1x; close
+check "the clicks are saved" is 'setting bs_reducesRetinaTo1x; setting bs_exportFormat' $'1\npng' || { pref bs_reducesRetinaTo1x -bool true; pref bs_exportFormat png; }
+deck; full 13-1x
+check "the file has one pixel for every point, and says so" is 'size "$FILE"; sips -g dpiWidth "$FILE" | awk "/dpi/ { print int(\$2 + 0.5) }"' "$W $((H - BAR))"$'\n72'
+ui move $((W - 110)) $((H - 100)); sleep 0.8; press AXButton Edit 0; ui wait BetterShot 900 600 > /dev/null; sleep 2.5; photo 13-editor-1x; close
 
 ls -l "$SAVES" | awk 'NR > 1 { print $5, $9, $10, $11 }' > "$OUT/files.txt"
 ui windows > "$OUT/windows.txt"; ui ax tree BetterShot 8 > "$OUT/tree.txt"
