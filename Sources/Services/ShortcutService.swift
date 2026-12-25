@@ -39,7 +39,8 @@ final class ShortcutService {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         Self.migrateCaptureShortcuts(defaults: defaults)
-        Self.migratePreviousRegionDefault(defaults: defaults)
+        Self.yieldNewDefault(.previousRegion, .defaultPreviousRegion, once: "bs_previousRegionDefault057", defaults: defaults)
+        Self.yieldNewDefault(.history, .defaultHistory, once: "bs_historyDefaultChecked", defaults: defaults)
         inputSourceObserver = DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String),
             object: nil, queue: .main
@@ -172,15 +173,13 @@ final class ShortcutService {
         defaults.set(true, forKey: migrationKey)
     }
 
-    /// Leaves Capture Previous Region unassigned when another action already uses its new ⌘⇧1 default.
-    static func migratePreviousRegionDefault(defaults: UserDefaults = .standard) {
-        let migrationKey = "bs_previousRegionDefault057"
+    /// Leaves an action unassigned when another one already uses its new default shortcut.
+    static func yieldNewDefault(_ newcomer: Action, _ fallback: Shortcut, once migrationKey: String, defaults: UserDefaults = .standard) {
         guard !defaults.bool(forKey: migrationKey) else { return }
         defaults.set(true, forKey: migrationKey)
-        let key = "bs_hotkey_\(Action.previousRegion.rawValue)"
-        let fallback = Shortcut.defaultPreviousRegion
+        let key = "bs_hotkey_\(newcomer.rawValue)"
         let taken = Action.allCases.contains { action in
-            guard action != .previousRegion, action.scope == .global,
+            guard action != newcomer, action.scope == .global,
                   let data = defaults.data(forKey: "bs_hotkey_\(action.rawValue)"),
                   let saved = try? JSONDecoder().decode(Shortcut.self, from: data) else { return false }
             return saved.keyCode == fallback.keyCode && saved.modifiers == fallback.modifiers
@@ -217,6 +216,7 @@ final class ShortcutService {
         guard type == .keyDown else {
             return Unmanaged.passUnretained(event)
         }
+        if MainActor.assumeIsolated({ PreviewOverlay.shared.claimsKey(event) }) { return nil }
 
         let keyCode = UInt32(event.getIntegerValueField(.keyboardEventKeycode))
         let flags = event.flags

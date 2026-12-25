@@ -472,7 +472,7 @@ func checkEditorUI(imageURL: URL, movieURL: URL) async throws {
                          to: output.appendingPathComponent("shortcuts-\(group.rawValue)-\(name).png"), height: 1400)
         }
         try snapshot(GeneralSettingsTab(), scheme: scheme, width: 580,
-                     to: output.appendingPathComponent("general-settings-\(name).png"), height: 1300)
+                     to: output.appendingPathComponent("general-settings-\(name).png"), height: 1800)
         try snapshot(CaptureSettingsTab(), scheme: scheme, width: 580,
                      to: output.appendingPathComponent("capture-settings-\(name).png"), height: 720)
         try snapshot(MenuBarContentView(dismissPopover: {}), scheme: scheme, width: 296,
@@ -1604,10 +1604,35 @@ private func checkGalleryDeletion(imageURL: URL, movieURL: URL, root: URL) async
     precondition(video.captureIDs == [videoRecord.id])
     precondition(MediaGalleryItem.deletionTargets(video.deletionURLs) == [session.directoryURL],
                  "Delete a recording package as one unit, including its sidecars")
+    let editor = RecordingStudioModel(url: session.directoryURL)
+    await editor.load()
+    do {
+        try video.deleteLocal(history: history, edits: edits) { _ in preconditionFailure("An open recording must stay in place") }
+        preconditionFailure("Deleting a recording that is open in the editor must fail")
+    } catch {}
+    editor.teardown()
     try video.deleteLocal(history: history, edits: edits) { url in
         try fm.moveItem(at: url, to: trash.appendingPathComponent(url.lastPathComponent))
     }
     precondition(!fm.fileExists(atPath: session.directoryURL.path) && history.records.isEmpty)
+
+    // Two captures can share one saved file, after the first export moved away, and a third can have the name of
+    // the first one's base image. Deleting the first may cost the others nothing.
+    let saves = ["Report.png", "Report.base.png"].map(root.appendingPathComponent)
+    for url in saves { try fm.copyItem(at: imageURL, to: url) }
+    let captures = [saves[0], saves[0], saves[1]].map { save in
+        let record = history.importCapture(from: imageURL, named: save.lastPathComponent, deleteSource: false)!
+        history.setBeautifiedPath(save.path, for: record.id)
+        return history.records.first { $0.id == record.id }!
+    }
+    precondition(MediaGalleryItem.collect(history: history, edits: [], projects: []).count == 3, "Every original is a capture of its own")
+    try MediaGalleryItem.collect(history: history, records: [captures[0]], edits: [], projects: []).first!
+        .deleteLocal(history: history, edits: edits) { url in
+            try fm.moveItem(at: url, to: trash.appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent))
+        }
+    precondition(!fm.fileExists(atPath: history.urlForRecord(captures[0]).path) && Set(history.records.map(\.id)) == Set(captures.dropFirst().map(\.id)))
+    precondition((saves + captures.dropFirst().map(history.urlForRecord)).allSatisfy { fm.fileExists(atPath: $0.path) },
+                 "Deleting one capture must keep every file of the others")
     print("PASS local deletion failure/retry, source/edit/package cleanup, cloud/local preservation, and cloud origin validation")
 }
 
@@ -1725,6 +1750,12 @@ func overlayOriginAwayFromPointer(for panel: NSWindow) -> NSPoint {
                    y: mouse.y < screen.midY ? screen.maxY - panel.frame.height : screen.minY)
 }
 
+/// Waits until the deck has let go of a card. A busy machine takes longer than the delay in Settings.
+@MainActor
+func waitForDismissal(of url: URL) async throws {
+    for _ in 0..<100 where PreviewOverlay.shared.items.contains(url) { try await Task.sleep(for: .milliseconds(50)) }
+}
+
 @MainActor
 private func checkPreviewOverlay(imageURL: URL) async throws {
     let defaults = UserDefaults.standard
@@ -1785,6 +1816,11 @@ private func checkPreviewOverlay(imageURL: URL) async throws {
     precondition(R2Uploader.shared.failedItems[id] == nil && R2Uploader.shared.uploadProgress[id] == nil,
                  "Cancelled preparation must never enter the R2 uploader")
 
+    // macOS keeps a visible panel out of the menu bar, so a pointer that rests up there can never be over the card.
+    let usableFrame = NSScreen.screens[0].visibleFrame
+    if !NSScreen.screens.contains(where: { $0.visibleFrame.contains(NSEvent.mouseLocation) }) {
+        CGWarpMouseCursorPosition(CGPoint(x: usableFrame.midX, y: NSScreen.screens[0].frame.maxY - usableFrame.midY))
+    }
     AppPreferences.overlayDismissDelay = 0.15
     overlay.show(url: imageURL)
     let livePanel = NSApp.windows.first { $0.identifier?.rawValue == "BetterShot.CaptureOverlay" && $0.isVisible }! as! NSPanel
@@ -1812,7 +1848,7 @@ private func checkPreviewOverlay(imageURL: URL) async throws {
     defer { otherWindow.close() }
     otherWindow.makeKeyAndOrderFront(nil) // Deliberately leave the tool focus flag set.
     precondition(!livePanel.isKeyWindow, "Moving keyboard focus must leave the preview panel")
-    try await Task.sleep(for: .milliseconds(350))
+    try await waitForDismissal(of: imageURL)
     precondition(!overlay.items.contains(imageURL), "Leaving the panel resumes dismissal without a focus-exit callback")
     precondition(FileManager.default.fileExists(atPath: imageURL.path), "Timer dismissal preserves retained files")
     AppPreferences.overlayDismissDelay = AppPreferences.overlayDismissNever
@@ -1835,7 +1871,7 @@ private func checkPreviewOverlay(imageURL: URL) async throws {
         let bundle = Bundle(url: URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
             .appendingPathComponent("\(ProcessInfo.processInfo.environment["BETTERSHOT_DERIVED_DATA"] ?? ".build/tests")/Build/Products/\(ProcessInfo.processInfo.environment["BETTERSHOT_BUILD_CONFIGURATION"] ?? "Debug")/BetterShot.app"))!
         try snapshot(OverlaySettingsTab(resourceBundle: bundle), scheme: scheme,
-                     width: 540, to: output.appendingPathComponent("overlay-settings-\(name).png"), height: 1050)
+                     width: 540, to: output.appendingPathComponent("overlay-settings-\(name).png"), height: 1900)
         try snapshot(PreferencesView(selection: .overlay), scheme: scheme, width: 780,
                      to: output.appendingPathComponent("overlay-settings-compact-\(name).png"), height: 620)
         for preset in [OverlayLayoutPreset.standard, .sharing, .minimal] {

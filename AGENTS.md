@@ -84,7 +84,12 @@ a PR unless explicitly requested.
 - Reuse `TransferStatusCard` for export/share progress, completion, and failures.
   Present it through `TransferToast` in a separate panel at the screen-top toast
   position on the editor's display, outside the editor canvas. Preserve native
-  progress and Copy/Open/Reveal/Retry actions.
+  progress and Copy/Open/Reveal/Retry actions. An upload from a preview card shows
+  there too and outlives its card; only Cancel stops it.
+- Preview cards and pins never take the keyboard from the app in front by themselves.
+  The event tap claims only the `CardKey` combinations, and only once the pointer moved
+  onto a card. Every other key stays with the app in front. A locked pin lets clicks
+  through, so keep its way back: Unlock Pins in the menu tray and as a shortcut.
 - Do not add animation unless requested. For new interaction feedback, prefer
   opacity or transforms, ease-out, and at most 200 ms. Never animate large blur
   surfaces, make progress dependent on a decorative animation, or add perpetual

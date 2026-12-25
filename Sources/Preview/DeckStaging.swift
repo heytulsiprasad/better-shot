@@ -33,11 +33,18 @@ enum DeckStaging {
     }
 
     static func savedURL(for url: URL) -> URL? { savedCopies[url] }
+    /// The library's copy of a staged capture, when there is one already.
+    static func retainedURL(for url: URL) -> URL? { retainedCopies[url].flatMap { isKept($0) ? $0 : nil } }
+
+    /// History and the gallery can delete a capture while its card is still up. The staged files then make a new copy.
+    private static func isKept(_ copy: URL) -> Bool {
+        FileManager.default.fileExists(atPath: copy.path) || HistoryStore.shared.record(matching: copy) != nil
+    }
 
     /// Keep the editable source and preview inside BetterShot for Edit, Pin, Share, or drag-out.
     static func retain(_ url: URL) -> URL {
         guard isStaged(url) else { return url }
-        if let retained = retainedCopies[url] { return retained }
+        if let retained = retainedCopies[url], isKept(retained) { return retained }
         let previewURL = { (raw: URL) in raw.deletingPathExtension().appendingPathExtension("preview." + url.pathExtension) }
         guard let record = HistoryStore.shared.importCapture(
             from: rawURL(for: url), named: url.lastPathComponent, deleteSource: false, companion: previewURL) else { return url }
@@ -57,7 +64,7 @@ enum DeckStaging {
     @discardableResult
     static func promote(_ url: URL) -> URL {
         guard isStaged(url) else { return url }
-        if let saved = savedCopies[url] { return saved }
+        if let saved = savedCopies[url], isKept(saved) { return saved }
 
         let retained = retain(url)
         guard !isStaged(retained) else { return url }

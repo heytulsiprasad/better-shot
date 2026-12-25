@@ -30,6 +30,9 @@ struct OverlayToolArrangement<Content: View>: View {
 }
 
 struct OverlayToolLabel: View {
+    /// What a corner button takes from the side of a card, with some air. Times the scale.
+    static let cornerWidth: CGFloat = 32
+
     let tool: OverlayTool
     let slot: OverlayToolSlot
     let scale: CGFloat
@@ -39,6 +42,7 @@ struct OverlayToolLabel: View {
         case .pin: "pin.fill"
         case .dismiss: "xmark"
         case .edit: "pencil"
+        case .trash: "trash"
         default: tool.symbol
         }
     }

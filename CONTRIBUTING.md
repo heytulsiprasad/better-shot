@@ -226,11 +226,24 @@ Automatic screenshot saving defaults on for new installs. At launch, use
 `OnboardingState.prepareForLaunch` before other preference migrations to identify
 a new install, then `AfterCaptureActions.prepareForLaunch` to preserve upgrades'
 explicit choices and previous unset/off behavior. Unfinished onboarding is not a
-new install. Restore General defaults uses the new-install saving default.
+new install. Restore General defaults uses the new-install choice for every after-capture action.
 Explicit Copy/Edit/Pin actions bypass automatic saving, and failed saves keep
 the capture for retry. Keeping screenshot previews open protects only private staged files. Saved and
-retained previews follow Hide After. The timer checks the live pointer and tool
-focus while the panel is key; hover/focus callbacks must not cancel its task.
+retained previews follow Hide After. The timer checks the live pointer, an open card menu,
+Quick Look, and tool focus while the panel is key; hover/focus callbacks must not cancel its task.
+
+`AfterCaptureActions` is the one list of what happens after a screenshot or a recording, and
+`AfterCaptureSettings` is its table in Settings > General. `processCapturedImage` and
+`finishRecording` carry it out; with nothing chosen, a capture still reaches History.
+
+`ShortcutService`'s event tap asks `PreviewOverlay.claimsKey` before anything else. It claims
+the `CardKey` combinations while the pointer rests on a card that it moved to, and never looks
+at plain typing. `CardActions` holds what the keys and the right-click menu do, `CardSwipe` and
+`DeckGeometry` the pure parts. `PreviewOverlay.share` outlives its card, so only `cancelShare`
+stops an upload. Rotate and Flip turn the untouched original and every copy with it, which is
+why a capture with saved edits turns only in the editor. A pin keeps the picture that was
+pinned, so it survives Save, edits, and the deletion of its file.
+`Tests/Features/CardChecks.swift` covers these paths.
 
 Image-editor Save commits to history and creates or atomically replaces the
 associated export, even for an untouched image. Copy and Share do not update
@@ -251,6 +264,19 @@ extension without stripping another dotted suffix. Video saves stage the complet
 copy/remux before replacing an export, and choose collision-free default names
 after asynchronous conversion. Keep the naming and failed-save regressions in
 `Tests/ExportIntegration.swift` against these production paths.
+
+### History and upgrades
+
+`HistoryStore` never loses the list of captures. Without a chosen retention limit it
+keeps everything, and `AppPreferences.storeHistoryLimit` stores that choice, because
+upstream builds read a missing limit as 100 and delete the rest. A manifest with a
+damaged entry is copied to `history-unreadable.json` before it is replaced, and one
+that cannot be read or copied is not replaced at all. `AfterCaptureActions.keepEarlierBehavior`
+writes down what the fork's 0.3.7 build did without a setting; it recognizes that build by
+the file names in its history. `MediaGalleryItem.deleteLocal` serves Media Gallery, the
+history bar (`CaptureHistoryOverlay`), and the preview cards: it leaves files that belong to
+another capture and refuses a recording that is open in the editor. `checkEarlierLibrarySurvives`,
+`checkScreenshotSavingDefaults`, and `checkGalleryDeletion` cover these rules.
 
 ### Editing, rendering, and persistence
 
@@ -531,9 +557,10 @@ Use short, descriptive commit messages, such as
 reviewer understand the problem, change, and validation without reading the
 original conversation.
 
-[CI](.github/workflows/build.yml) currently runs `make release` and checks that the
-app exists. It does **not** run the full regression suite, so a green CI build
-alone does not replace local validation.
+CI runs the standalone and integration checks on every push
+([checks.yml](.github/workflows/checks.yml)) and `make release` for `main` and pull
+requests ([build.yml](.github/workflows/build.yml)). Neither covers live capture,
+permissions, or global shortcuts, so test those by hand.
 
 [version.json](version.json) is the version source. Do not bump a version or
 publish release binaries as part of a routine contribution. `make ship` is a

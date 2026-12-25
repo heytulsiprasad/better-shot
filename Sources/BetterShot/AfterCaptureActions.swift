@@ -8,11 +8,20 @@
 //  their previous saving behavior.
 //
 
-import Foundation
+import AppKit
 
-enum AfterCaptureType: String {
+enum AfterCaptureType: String, CaseIterable, Identifiable {
     case screenshot
     case recording
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .screenshot: "Screenshot"
+        case .recording: "Recording"
+        }
+    }
 }
 
 enum AfterCaptureAction: String, CaseIterable, Identifiable {
@@ -40,13 +49,13 @@ enum AfterCaptureAction: String, CaseIterable, Identifiable {
 
     var subtitle: String {
         switch self {
-        case .showOverlay: "Show the floating preview card after capturing."
-        case .copy: "Copy the capture to the clipboard."
-        case .save: "Automatically save the capture to the export folder."
-        case .upload: "Upload to your cloud and copy the share link."
-        case .annotate: "Jump straight into the annotation editor."
-        case .pin: "Pin the screenshot on top of everything for reference."
-        case .openVideoEditor: "Edit the clip, background, camera, audio, and zooms in one place."
+        case .showOverlay: "Floats in a corner of the screen with its tools."
+        case .copy: "Ready to paste anywhere."
+        case .save: "Otherwise choose Save or Export when you want a file."
+        case .upload: "Needs your cloud account in Sharing."
+        case .annotate: "Takes the place of the preview."
+        case .pin: "Stays on top of every window."
+        case .openVideoEditor: "Takes the place of the preview."
         }
     }
 
@@ -70,6 +79,8 @@ enum AfterCaptureAction: String, CaseIterable, Identifiable {
             return "bs_openEditorAfterCapture"
         case (.save, .screenshot):
             return "afterCapture.screenshot.save"
+        case (.openVideoEditor, .recording):
+            return AppPreferences.openEditorAfterRecordingKey
         default:
             return "afterCapture.\(type.rawValue).\(rawValue)"
         }
@@ -77,28 +88,36 @@ enum AfterCaptureAction: String, CaseIterable, Identifiable {
 
     /// New-install defaults. Screenshot saving does not enable recording exports.
     func defaultValue(for type: AfterCaptureType) -> Bool {
-        self == .showOverlay || self == .openVideoEditor || (type == .screenshot && (self == .save || self == .copy))
+        self == .showOverlay || (type == .screenshot && (self == .save || self == .copy))
     }
 }
 
 enum AfterCaptureActions {
-    /// Builds before 0.5 saved every screenshot, opened each recording in the editor, and stayed
-    /// quiet at launch, without storing any of it as a preference. Write those choices down, so
-    /// the update does not stop saving. Run before `OnboardingState.prepareForLaunch` sets its marker.
-    static func keepEarlierBehavior(defaults: UserDefaults = .standard, pictures: URL = .picturesDirectory) {
-        guard OnboardingState.isUnmarkedUpgrade(defaults: defaults) else { return }
-        var choices: [String: Any] = [
+    /// The fork's own 0.3.7 build saved every screenshot to Pictures/BetterShot as "BetterShot <date> at <time>",
+    /// opened each recording in the editor, and stayed quiet at launch, without storing any of it as a preference.
+    /// Write those choices down, so the update does not stop saving. The file names in its history tell that build
+    /// apart from every upstream one. Run before `OnboardingState.prepareForLaunch` sets its marker.
+    static func keepEarlierBehavior(defaults: UserDefaults = .standard, library: URL = ScreenshotHistoryStore.applicationSupportDirectory,
+                                    pictures: URL = .picturesDirectory) {
+        guard OnboardingState.isUnmarkedUpgrade(defaults: defaults),
+              let data = try? Data(contentsOf: library.appendingPathComponent("history.json")),
+              let entries = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              entries.contains(where: {
+                  ($0["beautifiedPath"] as? String)?.contains(#//BetterShot \d{4}-\d\d-\d\d at \d\d-\d\d-\d\d[^/]*$/#) == true
+              }) else { return }
+        let choices: [String: Any] = [
             AfterCaptureAction.save.storageKey(for: .screenshot): true,
-            AppPreferences.openEditorAfterRecordingKey: true,
+            AppPreferences.openEditorAfterRecordingKey: defaults.object(forKey: "bs_recordingOpenEditor") ?? true,
             AppPreferences.showCaptureBarAtLaunchKey: false,
+            "bs_saveDirectory": pictures.appendingPathComponent("BetterShot", isDirectory: true).path,
+            ScreenshotFileNaming.templateKey: "BetterShot {date} at {time}",
         ]
-        // The fork's last 0.3.7 build saved here, under these names, instead of on the Desktop.
-        let folder = pictures.appendingPathComponent("BetterShot", isDirectory: true)
-        if FileManager.default.fileExists(atPath: folder.path) {
-            choices["bs_saveDirectory"] = folder.path
-            choices[ScreenshotFileNaming.templateKey] = "BetterShot {date} at {time}"
-        }
         for (key, value) in choices where defaults.object(forKey: key) == nil { defaults.set(value, forKey: key) }
+        // It also stored its history shortcut under the number that now belongs to Recording Options.
+        if let shortcut = defaults.data(forKey: "bs_hotkey_7") {
+            defaults.set(shortcut, forKey: "bs_hotkey_\(ShortcutService.Action.history.rawValue)")
+            defaults.removeObject(forKey: "bs_hotkey_7")
+        }
     }
 
     /// Pin the previous default off on upgrades, including installs that never
@@ -112,7 +131,7 @@ enum AfterCaptureActions {
     /// What a new screenshot goes through. The "Capture Region & ..." shortcuts name one result that replaces
     /// the list in Settings; Annotate and Pin still copy when copying is on.
     static func screenshotActions(for action: ShortcutService.Action) -> Set<AfterCaptureAction> {
-        let enabled = Set(AfterCaptureAction.actions(for: .screenshot).filter { isEnabled($0, for: .screenshot) })
+        let enabled = enabledActions(for: .screenshot)
         return switch action {
         case .regionCopy: [.showOverlay, .copy]
         case .regionSave: [.save]
@@ -122,9 +141,60 @@ enum AfterCaptureActions {
         }
     }
 
+    /// What a finished recording goes through. It reaches History first, so nothing is lost when no action is on.
+    /// Save, Copy, and Upload need the rendered video; one after the other, they share a single render.
+    /// `media` is another form of the recording, such as a GIF, that takes the place of the video everywhere but in the editor.
+    static func finishRecording(_ session: RecordingSession, actions: Set<AfterCaptureAction>,
+                                displayID: CGDirectDisplayID?, media: URL? = nil) async {
+        let project = await ScreenshotHistoryStore.shared.importRecordingSession(session)
+        let url = media ?? project
+        RecordingProjectStore.shared.reload()
+        if actions.contains(.openVideoEditor) {
+            PreviewPanelPresenter.shared.onEditVideo?(project)
+        } else if actions.contains(.showOverlay) {
+            PreviewOverlay.shared.show(url: url)
+        }
+        var failure: (title: String, error: Error)?
+        if actions.contains(.save) {
+            do { _ = try await RecordingDeliverable.saveToDefaultLocation(for: url) }
+            catch { failure = ("Couldn't save recording", error) }
+        }
+        if actions.contains(.copy) {
+            do { try VideoFileActions.copyToClipboard(from: await RecordingDeliverable.resolve(for: url)) }
+            catch { failure = failure ?? ("Couldn't copy recording", error) }
+        }
+        if actions.contains(.upload) { PreviewOverlay.shared.share(url) }
+
+        // Last, so that a failure lies above the toast of the upload. Success needs no second toast there.
+        let screen = ActiveDisplayResolver.screen(for: displayID)
+        if let failure {
+            ToastWindow.shared.show(isError: true, title: failure.title, message: failure.error.localizedDescription,
+                systemIcon: "exclamationmark.triangle", on: screen)
+        } else if actions.isDisjoint(with: [.save, .copy]) || actions.contains(.upload) {
+            return
+        } else if actions.contains(.save) {
+            ToastWindow.shared.show(message: "Recording saved!", on: screen)
+        } else {
+            ToastWindow.shared.show(title: "Copied", message: "Recording copied to clipboard", systemIcon: "doc.on.doc", on: screen)
+        }
+    }
+
+    static func enabledActions(for type: AfterCaptureType) -> Set<AfterCaptureAction> {
+        Set(AfterCaptureAction.actions(for: type).filter { isEnabled($0, for: type) })
+    }
+
     static func isEnabled(_ action: AfterCaptureAction, for type: AfterCaptureType,
                           defaults: UserDefaults = .standard) -> Bool {
         let key = action.storageKey(for: type)
         return defaults.object(forKey: key) as? Bool ?? action.defaultValue(for: type)
+    }
+
+    /// Every choice as on a new install. The values are written: `prepareForLaunch` reads a missing one as an upgrade.
+    static func restoreDefaults(defaults: UserDefaults = .standard) {
+        for type in AfterCaptureType.allCases {
+            for action in AfterCaptureAction.actions(for: type) {
+                defaults.set(action.defaultValue(for: type), forKey: action.storageKey(for: type))
+            }
+        }
     }
 }

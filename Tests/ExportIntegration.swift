@@ -9,8 +9,20 @@ import UniformTypeIdentifiers
 
 @main
 struct ExportIntegration {
+    /// Every alert asks macOS for the program's icon, and an "Open in" menu asks for the icons of apps. On GitHub's Macs the
+    /// icon service never answers, and the program would wait forever. No check looks at such an icon.
+    @MainActor private static func answerIconRequests() {
+        let icon = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { _ in true }
+        let answer: @convention(block) (NSWorkspace, AnyObject) -> NSImage = { _, _ in icon }
+        for name in ["iconForFile:", "iconForFiles:", "iconForContentType:"] {
+            guard let method = class_getInstanceMethod(NSWorkspace.self, NSSelectorFromString(name)) else { continue }
+            method_setImplementation(method, imp_implementationWithBlock(answer))
+        }
+    }
+
     @MainActor static func main() {
         let app = NSApplication.shared
+        answerIconRequests()
         Task { @MainActor in
             do {
                 try await runChecks()
@@ -81,6 +93,7 @@ struct ExportIntegration {
         if ProcessInfo.processInfo.environment["BETTERSHOT_CHECK_VIDEO_EXPORTS"] == "1" {
             let movie = directory.appendingPathComponent("source.mov")
             try await makeMovie(at: movie, image: image)
+            try FileManager.default.createDirectory(atPath: ".build/editor-snapshots", withIntermediateDirectories: true)
             try checkFrameReuse(image: image)
             try await checkVideoExports(movie: movie, directory: directory)
             return
@@ -203,7 +216,7 @@ struct ExportIntegration {
         defaults.set(false, forKey: "bs_openEditorAfterCapture")
         AppPreferences.migrateEditorPreferences()
         precondition(
-            AppPreferences.openEditorAfterRecording && !AppPreferences.openEditorAfterCapture)
+            AfterCaptureActions.isEnabled(.openVideoEditor, for: .recording) && !AppPreferences.openEditorAfterCapture)
         defaults.set(false, forKey: "bs_playSound")
         precondition(!BetterShotPreferences.playSounds)
         defaults.removeObject(forKey: AppPreferences.editorOpensFullScreenKey)
@@ -1123,20 +1136,23 @@ private func checkScreenshotSavingDefaults() {
     }
     precondition(AfterCaptureAction.save.defaultValue(for: .screenshot), "Restore Defaults enables screenshot saving")
 
-    // A 0.3.7 install that never stored a choice keeps saving, where and how it did before.
-    let pictures = FileManager.default.temporaryDirectory.appendingPathComponent("BetterShotPictures-\(UUID().uuidString)")
-    let folder = pictures.appendingPathComponent("BetterShot")
+    // The fork's 0.3.7 build never stored how it saves. Its upgrade keeps saving, where and how it did before.
+    let library = FileManager.default.temporaryDirectory.appendingPathComponent("BetterShotUpgrade-\(UUID().uuidString)")
+    let folder = library.appendingPathComponent("BetterShot")
     try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: pictures) }
-    func upgrade(_ stored: [String: Any], pictures: URL) {
+    defer { try? FileManager.default.removeItem(at: library) }
+    func upgrade(_ stored: [String: Any], savedAs name: String = "BetterShot 2026-08-09 at 21-04-11.png") {
         defaults.removePersistentDomain(forName: suite)
         for (key, value) in stored { defaults.set(value, forKey: key) }
-        AfterCaptureActions.keepEarlierBehavior(defaults: defaults, pictures: pictures)
+        try! JSONSerialization.data(withJSONObject: [["beautifiedPath": folder.appendingPathComponent(name).path]])
+            .write(to: library.appendingPathComponent("history.json"))
+        AfterCaptureActions.keepEarlierBehavior(defaults: defaults, library: library, pictures: library)
         AfterCaptureActions.prepareForLaunch(
             isNewInstall: OnboardingState.prepareForLaunch(defaults: defaults), defaults: defaults)
+        AppPreferences.storeHistoryLimit(defaults: defaults)
     }
     let legacy = ["bs_defaultBeautifierConfig": Data()]
-    upgrade(legacy, pictures: pictures)
+    upgrade(legacy)
     precondition(defaults.bool(forKey: key) && defaults.string(forKey: "bs_saveDirectory") == folder.path
         && defaults.bool(forKey: AppPreferences.openEditorAfterRecordingKey)
         && defaults.object(forKey: AppPreferences.showCaptureBarAtLaunchKey) as? Bool == false,
@@ -1144,15 +1160,23 @@ private func checkScreenshotSavingDefaults() {
     let date = DateComponents(calendar: .current, year: 2026, month: 12, day: 25, hour: 2, minute: 32, second: 47).date!
     precondition(ScreenshotFileNaming.fileName(template: ScreenshotFileNaming.template(in: defaults), extension: "png",
         context: .init(date: date)) == "BetterShot 2026-12-25 at 02-32-47.png", "New files keep the old name pattern")
+    precondition(defaults.object(forKey: "bs_historyRetentionLimit") as? Int == 0,
+                 "Upstream builds read a missing limit as 100, so unlimited must be stored")
     defaults.set(false, forKey: key)
-    AfterCaptureActions.keepEarlierBehavior(defaults: defaults, pictures: pictures)
+    AfterCaptureActions.keepEarlierBehavior(defaults: defaults, library: library, pictures: library)
     precondition(!defaults.bool(forKey: key), "The step runs once; later choices win")
-    upgrade(legacy, pictures: pictures.appendingPathComponent("none"))
-    precondition(defaults.bool(forKey: key) && defaults.string(forKey: "bs_saveDirectory") == nil
-        && defaults.string(forKey: ScreenshotFileNaming.templateKey) == nil, "Without that folder the Desktop stays the default")
-    upgrade(["bs_saveDirectory": "/chosen", key: false, "bs_defaultBeautifierConfig": Data()], pictures: pictures)
-    precondition(defaults.string(forKey: "bs_saveDirectory") == "/chosen" && !defaults.bool(forKey: key), "Stored choices win")
-    upgrade([:], pictures: pictures)
+    let shortcut = Data("shortcut".utf8)
+    upgrade(["bs_saveDirectory": "/chosen", key: false, "bs_recordingOpenEditor": false, "bs_hotkey_7": shortcut, "bs_historyRetentionLimit": 250])
+    precondition(defaults.string(forKey: "bs_saveDirectory") == "/chosen" && !defaults.bool(forKey: key)
+        && !defaults.bool(forKey: AppPreferences.openEditorAfterRecordingKey)
+        && defaults.integer(forKey: "bs_historyRetentionLimit") == 250, "Stored choices win")
+    precondition(defaults.data(forKey: "bs_hotkey_60") == shortcut && defaults.data(forKey: "bs_hotkey_7") == nil,
+                 "The history shortcut follows its action to the new number")
+    upgrade(["bs_keepInDeckUntilSaved": true, "bs_hotkey_7": shortcut], savedAs: "bettershot_1786284251.png")
+    precondition(!defaults.bool(forKey: key) && defaults.string(forKey: "bs_saveDirectory") == nil
+        && defaults.string(forKey: ScreenshotFileNaming.templateKey) == nil && defaults.data(forKey: "bs_hotkey_7") == shortcut,
+        "Upstream installs keep upstream's upgrade")
+    upgrade([:])
     precondition(defaults.string(forKey: "bs_saveDirectory") == nil, "A new install is not an upgrade")
     print("PASS screenshot saving defaults: new installs, upgrades, unfinished setup, legacy keys, explicit choices, and relaunch")
 }
@@ -1300,7 +1324,7 @@ private func checkScreenshotCopyAndSave(source: URL, directory: URL) async throw
         let privateCapture = try await capture()
         let panel = NSApp.windows.first { $0.identifier?.rawValue == "BetterShot.CaptureOverlay" && $0.isVisible }!
         panel.setFrameOrigin(overlayOriginAwayFromPointer(for: panel))
-        try await Task.sleep(for: .milliseconds(250))
+        if keep { try await Task.sleep(for: .milliseconds(250)) } else { try await waitForDismissal(of: privateCapture) }
         precondition(PreviewOverlay.shared.items.contains(privateCapture) == keep,
                      "Only staged captures with Keep enabled bypass Hide After")
         precondition(FileManager.default.fileExists(atPath: privateCapture.path))
@@ -1316,7 +1340,7 @@ private func checkScreenshotCopyAndSave(source: URL, directory: URL) async throw
         // Keep the native panel visible, with the live pointer outside it.
         let panel = NSApp.windows.first { $0.identifier?.rawValue == "BetterShot.CaptureOverlay" && $0.isVisible }!
         panel.setFrameOrigin(overlayOriginAwayFromPointer(for: panel))
-        try await Task.sleep(for: .milliseconds(250))
+        try await waitForDismissal(of: automaticallySaved)
         precondition(!PreviewOverlay.shared.items.contains(automaticallySaved),
                      "Saved previews must follow Hide After even when Keep is enabled")
         precondition(FileManager.default.fileExists(atPath: automaticallySaved.path),
@@ -1405,17 +1429,26 @@ private func checkScreenshotCopyAndSave(source: URL, directory: URL) async throw
     UserDefaults.standard.set(true, forKey: autoSaveKey)
     for keep in [false, true] {
         AppPreferences.keepInDeckUntilSaved = keep
-        for list: Set<AfterCaptureAction> in [[.save], [.copy], [], [.showOverlay], [.pin], [.showOverlay, .pin], [.annotate]] {
+        for list: Set<AfterCaptureAction> in [[.save], [.copy], [], [.showOverlay], [.pin], [.showOverlay, .pin], [.annotate],
+                                              [.upload], [.showOverlay, .upload], [.save, .upload], [.annotate, .upload]] {
             let temporary = directory.appendingPathComponent("listed-\(UUID().uuidString).png")
             try originalData.write(to: temporary)
             let files = savedFiles().count, records = HistoryStore.shared.records.count
             editorURL = nil
             await CaptureOrchestrator.shared.processCapturedImage(temporary, afterCapture: list)
             precondition(savedFiles().count == files + (list.contains(.save) ? 1 : 0), "Only a listed Save exports, list \(list)")
-            precondition(PreviewOverlay.shared.items.isEmpty != list.contains(.showOverlay), "Only a listed card stays, list \(list)")
+            // Without a cloud account the upload fails at once, and a failure brings the card back.
+            precondition(PreviewOverlay.shared.items.isEmpty == list.isDisjoint(with: [.showOverlay, .upload]),
+                         "Only a listed card or a failed upload stays, list \(list)")
+            if list.contains(.upload) {
+                guard case .failed(_, _, true) = PreviewOverlay.shared.transferStatus(for: PreviewOverlay.shared.items[0]) else {
+                    preconditionFailure("The upload runs after the other actions, list \(list)")
+                }
+            }
             precondition(PinnedScreenshotController.shared.hasPinnedWindows == list.contains(.pin))
             precondition((editorURL != nil) == list.contains(.annotate))
-            precondition(HistoryStore.shared.records.count == records + (keep && list == [.showOverlay] ? 0 : 1),
+            let staysStaged = keep && (list == [.showOverlay] || list == [.showOverlay, .upload])
+            precondition(HistoryStore.shared.records.count == records + (staysStaged ? 0 : 1),
                          "A capture that leaves the deck must reach History, list \(list)")
             PreviewOverlay.shared.clearAll()
             PinnedScreenshotController.shared.unpinAll()
@@ -1495,6 +1528,18 @@ private func checkEarlierLibrarySurvives(source: URL, directory: URL) throws {
     try write(entries)
     precondition(HistoryStore(storageDirectory: library).records.count == count - 1, "One damaged entry must not hide the others")
     precondition(putAside().count == 1, "The entry that did not load stays on disk")
+
+    // A manifest that cannot be read now may be readable later. Until then nothing may replace it.
+    try write(entries)
+    try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: manifest.path)
+    let locked = HistoryStore(storageDirectory: library)
+    _ = locked.importCapture(from: source, deleteSource: false)
+    try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: manifest.path)
+    let untouched = try JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as! [Any]
+    precondition(untouched.count == count, "An unreadable manifest must stay as it is")
+    _ = locked.importCapture(from: source, deleteSource: false)
+    precondition(locked.records.count == count + 1 && HistoryStore(storageDirectory: library).records.count == count + 1,
+                 "Once readable, its entries join the captures taken since")
 
     let broken = Data("[{\"id\":".utf8)
     try broken.write(to: manifest)

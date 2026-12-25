@@ -245,11 +245,6 @@ enum AppPreferences {
         }
     }
 
-    static var openEditorAfterRecording: Bool {
-        UserDefaults.standard.object(forKey: openEditorAfterRecordingKey) as? Bool
-            ?? openEditorAfterCapture
-    }
-
     // MARK: - Screenshot
     static var openEditorAfterCapture: Bool {
         get { UserDefaults.standard.object(forKey: openEditorAfterCaptureKey) as? Bool ?? false }
@@ -293,6 +288,12 @@ enum AppPreferences {
     static var historyRetentionLimit: Int {
         get { UserDefaults.standard.integer(forKey: historyRetentionKey) }
         set { UserDefaults.standard.set(newValue, forKey: historyRetentionKey) }
+    }
+
+    /// Upstream builds read a missing limit as 100 and delete the rest, so store the default for anyone who goes back to one.
+    /// Run after `OnboardingState.prepareForLaunch`, which reads any stored preference as an earlier install.
+    static func storeHistoryLimit(defaults: UserDefaults = .standard) {
+        if defaults.object(forKey: historyRetentionKey) == nil { defaults.set(0, forKey: historyRetentionKey) }
     }
 
     // MARK: - Default Beautifier Config

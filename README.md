@@ -52,8 +52,11 @@ subtitles and teleprompter speech tracking need macOS 26.
 - **Recording:** a display, window, or area, with system audio, microphone, camera, and a teleprompter.
 - **Video editor:** cuts, speed, zooms, captions, masks, camera layouts, cursor styles, and 3D shots.
   Export MP4 or MOV at 30 or 60 fps.
-- **Sharing:** copy, save, pin, or drag from the floating preview, browse everything in the
-  Media Gallery, and share links through your own Cloudflare R2 bucket.
+- **Preview cards and pins:** copy, save, edit, pin, upload, or drag from a floating card with its
+  buttons, its keys (`⌘C`, `⌘S`, Space, and more), or a right-click. Swipe it away with two fingers.
+  Pins stay on top of every window, with any opacity, and let clicks through when you lock them.
+- **Sharing:** browse everything in the Media Gallery, and share links through your own
+  Cloudflare R2 bucket.
 
 Original captures and source recordings are never modified.
 
@@ -83,15 +86,16 @@ Original captures and source recordings are never modified.
 | Color picker | `⌘⇧C` |
 
 Change shortcuts in **Settings > Shortcuts**. New installs save screenshots to the
-Desktop; change the folder, file names, or automatic saving in
-**Settings > General > Saving**.
+Desktop; change the folder and file names in **Settings > General > Saving**, and
+what happens by itself after a capture, such as saving or copying, in **After Capture**
+on the same page.
 
 ## Permissions
 
 | Permission | Used for |
 | --- | --- |
 | Screen & System Audio Recording | Screenshots, recordings, and system audio |
-| Accessibility | Global shortcuts |
+| Accessibility | Global shortcuts and the keys of preview cards |
 | Input Monitoring | Cursor effects and shortcut overlays. Plain typing is never recorded. |
 | Microphone | Voice in recordings |
 | Camera | Camera recording |

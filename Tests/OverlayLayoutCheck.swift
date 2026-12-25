@@ -9,6 +9,7 @@ struct OverlayLayoutCheck {
         for preset in [OverlayLayoutPreset.standard, .sharing, .minimal] {
             let base = preset.layout!
             precondition(base.preset == preset)
+            precondition(!base.assignments.values.contains(.trash), "Nobody gets a Trash button unasked")
             precondition(OverlayToolLayout(data: base.data) == base)
             for slot in OverlayToolSlot.allCases {
                 for tool in OverlayTool.allCases.map(Optional.some) + [nil] {
@@ -21,6 +22,14 @@ struct OverlayLayoutCheck {
                 }
             }
         }
+        var full = OverlayToolLayout.standard
+        full.assign(.trash, to: .topRight)
+        precondition(full == .standard, "A full card has no other position for Dismiss")
+        full.assign(.trash, to: .bottomLeft)
+        precondition(full.assignments[.bottomLeft] == .trash && !full.assignments.values.contains(.edit))
+        full.assign(nil, to: .bottomRight)
+        full.assign(.edit, to: .topRight)
+        precondition(full.assignments[.topRight] == .edit && full.assignments[.bottomRight] == .dismiss)
         var layout = OverlayToolLayout.standard
         layout.assign(.share, to: .topLeft)
         precondition(layout.assignments[.topLeft] == .share && layout.assignments[.bottomRight] == .pin)
