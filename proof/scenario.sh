@@ -128,7 +128,8 @@ edit Uneven; ui ax center BetterShot "Auto Balance" > /dev/null || ui ax press B
 canvas 1500; ui ax press BetterShot "Auto Balance"; settled; pic 07-balanced
 ui ax press BetterShot "Auto Balance"; settled; pic 07-message
 ui key 6 cmd; sleep 0.8; ui key 15; ui drag $(at 596 546) $(at 820 640); sleep 0.3; ui key 4; ui key 8 cmd; sleep 0.3; pic 07-copied
-ui key 50 cmd; sleep 0.8; ui key 9 cmd; sleep 0.8; pic 07-pasted
+ui place BetterShot 300 560 $W $H > /dev/null; sleep 0.6; ui click $((X + 700)) $((Y + 14)); sleep 0.8   # to the window behind it
+ui key 9 cmd; sleep 0.8; shot 07-pasted
 
 pref bs_appAppearance dark; start; section "8 the project, opened again after a new start"
 BEFORE=$(large); EDITORS=$(editors); ui key 31 ctrl,cmd
