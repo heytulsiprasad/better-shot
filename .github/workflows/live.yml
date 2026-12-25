@@ -25,8 +25,6 @@ jobs:
           time ui ax tree Pad 6 > "$OUT/tree.txt"; wc -l "$OUT/tree.txt"; head -30 "$OUT/tree.txt"
           ui drag 260 490 500 200 "" 600; sleep 1; note "after dropping a file on the text: $(cat "$WORK/pad.txt")"
           shot pad
-          open -a TextEdit "$WORK/One.txt"; sleep 6; ui windows TextEdit; note "TextEdit: $(ui front)"; shot textedit
-          open "$WORK"; sleep 5; ui windows Finder; note "Finder: $(ui front)"; shot finder
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: kit, path: evidence, retention-days: 3 }
