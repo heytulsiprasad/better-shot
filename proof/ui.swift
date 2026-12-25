@@ -7,6 +7,8 @@
 //   ui move x y | click x y [mods] | double x y | right x y | middle x y
 //   ui drag x1 y1 x2 y2 [mods] [ms to wait before letting go]
 //   ui scroll dx dy [mods] [events]           pixel scrolling, negative dy scrolls down
+//   ui wallpaper <picture>                    the desktop picture of every screen
+//   ui place <app name> x y w h               moves the window in front to that place and prints its frame
 //   ui windows [owner]                        on-screen windows: number level x y w h owner | title
 //   ui wait <owner> <min w> <min h> [ms] [max w]  waits for a window of that size, prints the milliseconds; fails after 10 s
 //   ui gone <owner> <min w> <min h> [ms]      waits until no window of that size is left
@@ -174,6 +176,22 @@ case "scroll":
         post(CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: Int32(args[3])!, wheel2: Int32(args[2])!, wheel3: 0),
              flags(4), wait: 20_000)
     }
+case "wallpaper":
+    for screen in NSScreen.screens { try NSWorkspace.shared.setDesktopImageURL(URL(fileURLWithPath: args[2]), for: screen, options: [:]) }
+    usleep(500_000)
+case "place":
+    let app = application(args[2])
+    guard let window = attribute(app, kAXFocusedWindowAttribute) ?? (attribute(app, kAXWindowsAttribute) as? [AXUIElement])?.first else {
+        print("no window"); exit(4)
+    }
+    var origin = CGPoint(x: number(3), y: number(4)), size = CGSize(width: number(5), height: number(6))
+    let position = AXValueCreate(.cgPoint, &origin)!, extent = AXValueCreate(.cgSize, &size)!
+    // Twice, because a window that is too large for its present place does not take the whole size at first.
+    for _ in 1...2 {
+        AXUIElementSetAttributeValue(window as! AXUIElement, kAXPositionAttribute as CFString, position)
+        AXUIElementSetAttributeValue(window as! AXUIElement, kAXSizeAttribute as CFString, extent)
+    }
+    print(frame(window as! AXUIElement))
 case "windows":
     for (window, bounds) in windows(args.count > 2 ? args[2] : nil) {
         print(window[kCGWindowNumber as String] ?? 0, window[kCGWindowLayer as String] ?? 0, Int(bounds.minX), Int(bounds.minY), Int(bounds.width), Int(bounds.height),
