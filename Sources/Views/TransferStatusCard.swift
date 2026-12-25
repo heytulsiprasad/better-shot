@@ -237,7 +237,7 @@ struct TransferStatusCard: View {
     private func linkReadyDetail(url: URL, password: String?) -> String {
         if password != nil { return "Link copied" }
         guard let end = R2SigV4.end(of: url) else { return "Copied to your clipboard" }
-        return "Copied. Works until \(end.formatted(date: .abbreviated, time: .shortened))"
+        return "Copied. Ends \(end.formatted(.dateTime.month(.abbreviated).day().hour().minute()))"
     }
 
     private func exportedRow(url: URL) -> some View {

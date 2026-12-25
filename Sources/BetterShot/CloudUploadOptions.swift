@@ -126,7 +126,7 @@ struct CloudUploadOptionsPopover: View {
                     HStack(spacing: 6) {
                         TextField("Password", text: Binding(
                             get: { options.password ?? "" },
-                            set: { options.password = $0; didCopyPassword = false }
+                            set: { options.password = $0 }
                         ))
                         .labelsHidden()
                         .textFieldStyle(.roundedBorder)
@@ -141,7 +141,6 @@ struct CloudUploadOptionsPopover: View {
 
                         iconButton("arrow.clockwise", "New password") {
                             options.password = ProtectedPage.generatePassword()
-                            didCopyPassword = false
                         }
                     }
                     hint("At least \(ProtectedPage.minimumPasswordLength) characters. Send it apart from the link. BetterShot does not keep it.")
@@ -169,6 +168,7 @@ struct CloudUploadOptionsPopover: View {
         }
         .padding(16)
         .frame(width: 300)
+        .onChange(of: options.password) { didCopyPassword = false }
     }
 
     private var endDateBlocker: String? { R2CredentialStore.shared.snapshot().endDateBlocker }

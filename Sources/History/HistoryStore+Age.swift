@@ -10,6 +10,8 @@ extension HistoryStore {
                  now: Date = Date()) -> [ExpiredCapture] {
         let rule = HistoryAgeRule(days: days, library: storageDir)
         let limit = rule.limit(now: now)
+        // The list below takes a moment in a big library, and most of the time nothing is old enough.
+        guard (records.map(\.createdAt) + edits.map(\.createdAt) + projects.map(\.createdAt)).contains(where: { $0 < limit }) else { return [] }
         let shown = Set(PreviewOverlay.shared.items.map { url in
             let url = DeckStaging.libraryURL(for: url)
             return (RecordingSession.sessionDirectory(containing: url) ?? url).standardizedFileURL.path
@@ -89,7 +91,7 @@ extension HistoryStore {
         let files = RecordingSession.isSessionDirectory(url)
             ? ((try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
                 .filter { $0.lastPathComponent != RecordingSession.posterFileName }
-            : [url]
+            : FileManager.default.fileExists(atPath: url.path) ? [url] : []
         return files.compactMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }.max()
     }
 

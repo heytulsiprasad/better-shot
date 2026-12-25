@@ -41,15 +41,25 @@ private func waitUntil(_ condition: () -> Bool) async throws {
     for _ in 0..<250 where !condition() { try await Task.sleep(for: .milliseconds(20)) }
 }
 
-/// The content of a window as an image, for toasts and alerts, which are more than one SwiftUI view.
+/// The content of a window as an image, for toasts and alerts, which are more than one SwiftUI view. The picture of
+/// a window has no background of its own, so an alert gets one.
 @MainActor
-private func snapshotWindow(_ window: NSWindow, _ name: String) throws {
+private func snapshotWindow(_ window: NSWindow, _ name: String, on background: NSColor = .clear) throws {
     let view = window.contentView!
     window.layoutIfNeeded()
     window.displayIfNeeded()
-    let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
-    view.cacheDisplay(in: view.bounds, to: bitmap)
-    try bitmap.representation(using: .png, properties: [:])!.write(to: snapshotURL(name))
+    let content = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+    view.cacheDisplay(in: view.bounds, to: content)
+    let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: picture)
+    window.effectiveAppearance.performAsCurrentDrawingAppearance {
+        background.setFill()
+        view.bounds.fill(using: .copy)
+    }
+    content.draw(in: view.bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
+    NSGraphicsContext.restoreGraphicsState()
+    try picture.representation(using: .png, properties: [:])!.write(to: snapshotURL(name))
 }
 
 // MARK: - Files and links
@@ -476,7 +486,7 @@ private func drawAutomationViews(source: URL) throws {
         let question = LinkCommands.uploadQuestion(for: source)
         question.window.appearance = NSApp.appearance
         question.layout()
-        try snapshotWindow(question.window, "automation-upload-question-\(name)")
+        try snapshotWindow(question.window, "automation-upload-question-\(name)", on: .windowBackgroundColor)
     }
     print("PASS automation, recognition, history age, and sharing views in both appearances")
 }

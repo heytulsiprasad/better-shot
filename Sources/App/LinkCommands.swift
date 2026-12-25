@@ -39,7 +39,7 @@ enum LinkCommands {
         case .toggleDesktopIcons:
             if DesktopCover.shared.isShown(for: .user) {
                 DesktopCover.shared.hide(for: .user)
-            } else {
+            } else if ScreenCapturePermission.isReadyToCapture() {
                 await DesktopCover.shared.show(for: .user)
             }
         }
