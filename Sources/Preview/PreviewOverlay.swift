@@ -862,6 +862,7 @@ struct PreviewCardView: View {
     @State private var thumbnail: NSImage?
     @State private var isLoadingThumbnail = true
     @State private var info: CaptureInfo?
+    @State private var apps: [URL] = []
 
     /// `info` and `isHovered` are for pictures of a card in use. A live card finds them out by itself.
     init(overlay: PreviewOverlay, url: URL, thumbnail: NSImage? = nil, info: CaptureInfo? = nil, isHovered: Bool = false) {
@@ -989,13 +990,15 @@ struct PreviewCardView: View {
             return .handled
         }
         .contextMenu {
-            if overlay.transferStatus(for: url) == nil { CardMenu(overlay: overlay, url: url) }
+            if overlay.transferStatus(for: url) == nil { CardMenu(overlay: overlay, url: url, apps: apps) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(isVideo ? "Recording preview" : "Screenshot preview")
         .task(id: url) { await loadThumbnail() }
         .task(id: isActive) {
-            if isActive, info == nil { info = await CaptureInfo.load(from: url) }
+            guard isActive else { return }
+            if info == nil { info = await CaptureInfo.load(from: url) }
+            if apps.isEmpty { apps = PreviewOverlay.apps(toOpen: url) }
         }
         .disabled(overlay.busyItems[url] != nil)
         .allowsHitTesting(overlay.busyItems[url] == nil)

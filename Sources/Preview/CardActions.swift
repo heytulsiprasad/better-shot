@@ -152,6 +152,9 @@ extension PreviewOverlay {
     /// Turns the picture, the untouched original, and every other copy that this capture has.
     func turn(_ url: URL, _ transform: AnnotationImageTransform) {
         whileBusy(url, "Updating…", failure: "Couldn’t change the image") { [self] in
+            guard !hasEdits(url) else {
+                throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "It has edits. Turn it in the editor instead."])
+            }
             var files = DeckStaging.isStaged(url) ? [url, DeckStaging.rawURL(for: url)] : [url]
             if let record = HistoryStore.shared.record(matching: DeckStaging.retainedURL(for: url) ?? url) {
                 files += MediaGalleryItem.item(for: record)?.ownFiles() ?? []

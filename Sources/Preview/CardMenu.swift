@@ -1,10 +1,12 @@
 import AppKit
 import SwiftUI
 
-/// The right-click menu of a card. Its body, with the apps and the look for edits, runs only when the menu opens.
+/// The right-click menu of a card. SwiftUI may build it long before it opens, together with the card.
 struct CardMenu: View {
     let overlay: PreviewOverlay
     let url: URL
+    /// For "Open With". The card looks them up once the pointer is on it, because a new card has no time for that.
+    let apps: [URL]
 
     private var isVideo: Bool { PreviewOverlay.isVideo(url) }
     /// ⌥ turns "Close the card after" around once, as on the buttons of the card.
@@ -45,8 +47,7 @@ struct CardMenu: View {
     }
 
     private var openWith: some View {
-        let apps = PreviewOverlay.apps(toOpen: url)
-        return Menu("Open With") {
+        Menu("Open With") {
             ForEach(apps, id: \.self) { app in
                 Button { overlay.open(url, with: app) } label: {
                     Label { Text(Self.name(of: app)) } icon: { Image(nsImage: Self.icon(of: app)) }

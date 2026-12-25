@@ -259,7 +259,10 @@ private func checkCardFiles(image: CGImage, _ fixture: CardFixture) async throws
         let store = ScreenshotHistoryStore.shared
         let document = ScreenshotHistoryStore.editDocumentURL(for: store.annotationEditorURL(for: DeckStaging.retain(card)))
         try Data("{}".utf8).write(to: document)
-        precondition(overlay.hasEdits(card), "An edited capture turns only in the editor")
+        precondition(overlay.hasEdits(card))
+        overlay.turn(card, .rotateLeft)
+        try await wait(for: "Refusing to turn ends") { overlay.busyItems.isEmpty }
+        precondition(overlay.revisions[card] == 1, "An edited capture turns only in the editor")
         try FileManager.default.removeItem(at: document)
         overlay.clearAll()
     }
@@ -494,8 +497,8 @@ private func snapshotCardsAndPins(_ fixture: CardFixture) async throws {
         AppPreferences.overlayPosition = .bottomRight
         overlay.refreshSettings()
         try snapshot(HStack(alignment: .top, spacing: 32) {
-            VStack(alignment: .leading, spacing: 5) { CardMenu(overlay: overlay, url: newer) }
-            VStack(alignment: .leading, spacing: 5) { CardMenu(overlay: overlay, url: movie) }
+            VStack(alignment: .leading, spacing: 5) { CardMenu(overlay: overlay, url: newer, apps: PreviewOverlay.apps(toOpen: newer)) }
+            VStack(alignment: .leading, spacing: 5) { CardMenu(overlay: overlay, url: movie, apps: PreviewOverlay.apps(toOpen: movie)) }
         }.padding(16), scheme: scheme, width: 460, to: snapshotURL("card-menu-\(name)"), height: 560)
         try snapshot(SettingsPage { AfterCaptureSettings() }, scheme: scheme, width: 580, to: snapshotURL("card-after-capture-\(name)"), height: 640)
         try snapshot(SettingsPage { CardSettings() }, scheme: scheme, width: 580, to: snapshotURL("card-settings-\(name)"), height: 760)
