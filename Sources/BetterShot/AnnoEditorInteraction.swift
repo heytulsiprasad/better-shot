@@ -394,7 +394,8 @@ extension AnnoEditor {
         let target = document.shapes.reversed().first { shape in
             guard shape.id != arrowId, !shape.isArrow, !shape.isHighlight, !shape.isRedaction else { return false }
             let local = document.pointInShapeSpace(shape, pagePoint)
-            return document.geometry(shape).hitTestPoint(
+            // In a picture they point at a detail, just as in the screenshot.
+            return shape.imageProps == nil && document.geometry(shape).hitTestPoint(
                 local,
                 margin: Swift.max(4, pageDistance(forScreen: 8)),
                 hitInside: true
@@ -539,8 +540,8 @@ extension AnnoEditor {
             case var .redaction(props):
                 props.w = Swift.max(1, abs(props.w * sx))
                 props.h = Swift.max(1, abs(props.h * sy))
-                shape.kind = .redaction(props)
                 if redactionScale > 1 { props.scale = (props.scale ?? 1) * redactionScale }
+                shape.kind = .redaction(props)
             case var .highlight(props):
                 props.w = Swift.max(1, abs(props.w * sx))
                 props.h = Swift.max(1, abs(props.h * sy))
