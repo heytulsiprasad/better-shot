@@ -24,9 +24,10 @@ check() {                                                                      #
 }
 is() { [ "$(eval "$1")" = "$2" ]; }                                            # a command and its answer
 section() { note "--- $1, after $((SECONDS - START)) s"; ui answers BetterShot || { alive; quit; launch 4; }; }
-press() {                                                                      # a click in the middle of a control
-  local at; at=$(ui ax center BetterShot "$1") || { WRONG=$((WRONG + 1)); note "NOT FOUND: $1"; return 1; }
-  ui click $at; sleep "${2:-0.4}"
+press() {                                                                      # a click in the middle of a control, once it is there
+  local at try
+  for try in $(seq 1 20); do at=$(ui ax center BetterShot "$1") && { ui click $at; sleep "${2:-0.4}"; return; }; sleep 0.4; done
+  WRONG=$((WRONG + 1)); note "NOT FOUND: $1"; return 1
 }
 pick() {                                                                       # the same in the inspector, which scrolls
   local try at
@@ -107,7 +108,7 @@ ui key 5 cmd,shift; sleep 1; ui type "$HARBOR"; sleep 0.6; ui key 36; sleep 0.8;
 note "the chosen film opens after $(studio 15000) ms"
 press Effects; pick Mono; inspector 4-sound; shot 4-studio
 ui key 14 ctrl,opt; sleep 0.8; sizes; shot 4-sizes; ui type 1440; ui key 36; sleep 0.4; shot 4-size-chosen
-press GIF; shot 4-export-gif; ui key 36
+press GIF 1.5; shot 4-export-gif; ui key 36
 TRIES=160 check "the GIF of the film is in the save folder" is 'files gif' 2; shot 4-gif-exported
 note "$("$WORK/media" info "$(newest gif)")"; cp "$(newest gif)" "$OUT/4-harbor.gif"
 [ "$BEFORE" = "$(shasum "$HARBOR")" ] && note "the chosen file is untouched"
