@@ -60,6 +60,12 @@ final class RecordingProjectStore {
             .sorted { $0.lastActivityAt > $1.lastActivityAt }
     }
 
+    /// Drops projects whose packages are gone, without a look at all the others.
+    func forget(_ packages: [URL]) {
+        let paths = Set(packages.map(\.standardizedFileURL.path))
+        projects.removeAll { paths.contains($0.session.directoryURL.standardizedFileURL.path) }
+    }
+
     func rename(_ project: RecordingProjectSummary, to name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         project.session.updateProjectMetadata {

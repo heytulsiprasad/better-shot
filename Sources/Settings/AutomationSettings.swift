@@ -19,6 +19,7 @@ struct HistoryAgeSettingRow: View {
     @AppStorage(AppPreferences.historyMaximumAgeDaysKey) private var maximumAge = 0
     @State private var pendingAge: HistoryAge?
     @State private var expiredCount = 0
+    @State private var counting: Task<Void, Never>?
     @State private var problem: String?
 
     var body: some View {
@@ -61,12 +62,17 @@ struct HistoryAgeSettingRow: View {
 
     private func choose(_ days: Int) {
         problem = nil
+        counting?.cancel()
         guard let age = HistoryAge(rawValue: days), age != .never else {
             maximumAge = 0
             return
         }
-        expiredCount = HistoryStore.shared.expired(after: days).count
-        pendingAge = age
+        counting = Task {
+            let count = await HistoryStore.shared.expired(after: days).captures.count
+            guard !Task.isCancelled else { return }
+            expiredCount = count
+            pendingAge = age
+        }
     }
 
     private func apply(_ age: HistoryAge) {

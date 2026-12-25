@@ -46,8 +46,9 @@ final class CloudUploader {
         options: CloudUploadOptions = CloudUploadOptions()
     ) async throws -> CloudUploadResult {
         try Task.checkCancellation()
+        // Of its own for each attempt. The item stays the same for a recording, and a canceled share may still write.
         let stagingDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("BetterShotShare-\(itemID.uuidString)")
+            .appendingPathComponent("BetterShotShare-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: stagingDir) }
 

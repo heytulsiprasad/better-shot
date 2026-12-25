@@ -47,7 +47,7 @@ nonisolated struct CaptureURLCommand {
     }
 
     let name: Name
-    /// Global points with the origin at the lower left of the main display, cut to `display`.
+    /// Global points with the origin at the lower left of the main display. It lies on `display` as a whole.
     private(set) var area: CGRect?
     /// Index into the displays that were passed in. Set for every `area`.
     private(set) var display: Int?
@@ -118,15 +118,14 @@ nonisolated struct CaptureURLCommand {
     }
 
     private mutating func setArea(_ edges: [Double], displays: [CGRect]) throws {
-        guard edges[2] > 0, edges[3] > 0 else { throw Problem("“width” and “height” must be greater than 0.") }
+        guard edges[2] >= 1, edges[3] >= 1 else { throw Problem("“width” and “height” must be at least 1.") }
         let wanted = CGRect(x: edges[0], y: edges[1], width: edges[2], height: edges[3])
-        // One capture or recording comes from one display: the named one, or the one that shows most of the area.
-        let parts = displays.map { $0.intersection(wanted) }
-        let index = display ?? parts.indices.max { parts[$0].width * parts[$0].height < parts[$1].width * parts[$1].height }
-        guard let index, parts[index].width >= 1, parts[index].height >= 1 else {
-            throw Problem(display.map { "The area is not on display \($0 + 1)." } ?? "The area is outside your displays.")
+        // One capture or recording comes from one display. Part of an area would not be what the link asks for.
+        guard let index = display ?? displays.firstIndex(where: { $0.contains(wanted) }), displays[index].contains(wanted) else {
+            throw Problem(display.map { "The area must lie on display \($0 + 1)." }
+                ?? (displays.contains { $0.intersects(wanted) } ? "The area must lie on one display." : "The area is outside your displays."))
         }
-        area = parts[index]
+        area = wanted
         display = index
     }
 

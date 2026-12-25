@@ -17,9 +17,6 @@ enum DeckStaging {
         url.standardizedFileURL.path.hasPrefix(directory.standardizedFileURL.path + "/")
     }
 
-    /// The library or saved file behind a card, or the card's own file while there is none.
-    static func libraryURL(for url: URL) -> URL { retainedCopies[url] ?? url }
-
     nonisolated static func rawURL(for stagedURL: URL) -> URL {
         stagedURL.deletingPathExtension().appendingPathExtension("raw.png")
     }

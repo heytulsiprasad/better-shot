@@ -47,10 +47,11 @@ struct R2Credentials: Sendable {
     }
 
     /// Why a link cannot end; nil when it can. A file that the public address also serves would stay reachable, so the
-    /// name has to be a bucket of its own: "my-bucket/private" is a folder in the public one.
+    /// name has to be a bucket of its own: "my-bucket/private" is a folder in the public one. Whether the other bucket
+    /// is really private cannot be seen from here.
     var endDateBlocker: String? {
         if privateBucket.isEmpty { return "This needs a private bucket. Name one in Settings > Sharing." }
-        if privateBucket == bucket { return "The private bucket must not be the public one, where every file stays reachable." }
+        if privateBucket == bucket.split(separator: "/").first?.lowercased() { return "The private bucket must not be the public one, where every file stays reachable." }
         guard privateBucket.wholeMatch(of: #/[a-z0-9][a-z0-9-]{1,61}[a-z0-9]/#) != nil else {
             return "A bucket name has 3 to 63 lowercase letters, digits, and hyphens."
         }

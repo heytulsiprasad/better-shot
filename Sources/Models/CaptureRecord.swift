@@ -47,7 +47,12 @@ struct CaptureRecord: Identifiable, Codable, Equatable {
         self.shareURL = shareURL
     }
 
-    var isManaged: Bool { sourcePath == nil }
+    nonisolated var isManaged: Bool { sourcePath == nil }
+
+    /// Its original, for a history that keeps its files in `library`.
+    nonisolated func url(in library: URL) -> URL {
+        sourcePath.map { URL(fileURLWithPath: $0, isDirectory: false) } ?? library.appendingPathComponent(filename, isDirectory: false)
+    }
 
     /// What the capture is called in the library, Copy, Save, and Share.
     var displayName: String { name ?? filename }

@@ -64,9 +64,7 @@ final class CaptureOrchestrator {
             selectedScreen = screen
         }
         captureScreen = selectedScreen
-        if let delay = request.delay, delay > 0 {
-            await CountdownOverlay.shared.showCountdown(seconds: delay, on: selectedScreen)
-        }
+        guard await countDown(request.delay ?? 0) else { return }
         switch await withoutDesktopIcons({ await ScrollCaptureSessionPresenter.shared.capture(rect: rect, on: selectedScreen) }) {
         case .completed(let image):
             do {
@@ -130,10 +128,8 @@ final class CaptureOrchestrator {
 
     private func captureAndProcess(_ request: CaptureRequest, _ capture: () async throws -> URL?) async {
         let delay = request.delay ?? max(request.action == .timedRegion ? 3 : 0, AppPreferences.selfTimerDelay.rawValue)
-        if delay > 0 {
-            await CountdownOverlay.shared.showCountdown(seconds: delay, on: captureScreen)
-            captureSubject = Self.subjectInFront()
-        }
+        guard await countDown(delay) else { return }
+        if delay > 0 { captureSubject = Self.subjectInFront() }
 
         do {
             guard let url = try await withoutDesktopIcons(capture) else { return }
@@ -145,6 +141,16 @@ final class CaptureOrchestrator {
             ToastWindow.shared.show(isError: true, title: "Couldn’t capture screenshot", message: error.localizedDescription,
                 systemIcon: "exclamationmark.triangle", duration: 10, on: captureScreen)
         }
+    }
+
+    /// False when the display of the capture went away meanwhile. macOS would then take the main one.
+    private func countDown(_ seconds: Int) async -> Bool {
+        guard seconds > 0 else { return true }
+        await CountdownOverlay.shared.showCountdown(seconds: seconds, on: captureScreen)
+        guard let captureScreen, !ActiveDisplayResolver.isConnected(captureScreen) else { return true }
+        ToastWindow.shared.show(isError: true, title: "Couldn’t capture screenshot", message: "The display is no longer connected.",
+            systemIcon: "exclamationmark.triangle", duration: 10)
+        return false
     }
 
     /// Runs `capture` with the desktop icons and widgets covered, when Settings asks for that.
@@ -304,7 +310,9 @@ final class CaptureOrchestrator {
                 ToastWindow.shared.show(message: "Screenshot saved!", on: captureScreen)
             }
         }
-        if next.contains(.upload), !confirmsUpload || LinkCommands.allowsUpload(of: uploadURL) { overlay.share(uploadURL) }
+        if next.contains(.upload), !confirmsUpload || LinkCommands.allowsUpload(of: uploadURL, on: captureScreen) {
+            overlay.share(uploadURL)
+        }
     }
 
     /// Puts a capture in the Trash under its name. When that fails, this is where the picture still is.
@@ -405,14 +413,10 @@ final class CaptureOrchestrator {
         return nil
     }
 
-    /// Legacy home of duplicated raw copies. Nothing writes here any more; kept so old captures still resolve.
-    static var baseStorageDir: URL {
-        ScreenshotHistoryStore.applicationSupportDirectory.appendingPathComponent("bases", isDirectory: true)
-    }
-
-    static func baseImageURL(for url: URL) -> URL {
+    /// Where early builds duplicated the raw image of a saved file. Nothing writes here any more; kept so old captures still resolve.
+    nonisolated static func baseImageURL(for url: URL, in library: URL = ScreenshotHistoryStore.applicationSupportDirectory) -> URL {
         let name = url.deletingPathExtension().lastPathComponent
-        return baseStorageDir.appendingPathComponent("\(name).base.png")
+        return library.appendingPathComponent("bases/\(name).base.png", isDirectory: false)
     }
 
     /// Maps a saved/beautified image back to the untouched capture the editor should load.

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 @main
@@ -28,6 +29,11 @@ enum RecognizedTextCheck {
                          ["敏捷的棕色狐狸跳过了那只懒惰的狗，然后穿过宽阔的绿色田野，一直跑到河边，才停下来。"], "Chinese lines join without a space")
         precondition(RecognizedText.paragraphs(from: fox.joined(separator: "\r\n")) == foxParagraph, "Windows line ends count once")
 
+        // Lines of a page: two that follow each other, one behind a gap, and one at the top of the next column.
+        let page = zip(fox + ["The next column"], [0.80, 0.76, 0.60, 0.90]).map { (text: $0, box: CGRect(x: 0.1, y: $1, width: 0.8, height: 0.03)) }
+        precondition(RecognizedText.text(of: page) == [fox[0], fox[1], "", fox[2], "The next column"].joined(separator: "\n"),
+                     "a gap on the page becomes an empty line, got \(RecognizedText.text(of: page).debugDescription)")
+
         // LINKS
 
         let offered = [
@@ -43,6 +49,13 @@ enum RecognizedTextCheck {
             "https://\(String(repeating: "www.example.com.", count: 6))evil.example/": "…example.com.www.example.com.evil.example",
         ]
         var wrong: [String] = []
+        let document = String(repeating: fox.joined(separator: "\n") + "\n", count: 10_000)
+        let start = Date()
+        if RecognizedText.link(in: document) != nil { wrong.append("A document without a link must offer nothing") }
+        if RecognizedText.link(in: document + "See https://example.com/last-page.")?.absoluteString != "https://example.com/last-page" {
+            wrong.append("The last page of a long document must offer its link")
+        }
+        let seconds = Date().timeIntervalSince(start) / 2
         for (text, label) in offered {
             let link = RecognizedText.link(in: text)
             let found = link.flatMap(RecognizedText.linkLabel(for:))?.lowercased()
@@ -57,6 +70,6 @@ enum RecognizedTextCheck {
             if let label = RecognizedText.linkLabel(for: URL(string: link)!) { wrong.append("\(link) must have no label, got \(label)") }
         }
         precondition(wrong.isEmpty, wrong.joined(separator: "\n"))
-        print("RecognizedTextCheck: paragraphs, lists, headings, divided words, Chinese text, and offered links verified")
+        print("RecognizedTextCheck: paragraphs, gaps, lists, headings, divided words, Chinese text, and offered links verified; \(document.count) characters searched in \(String(format: "%.2f", seconds))s")
     }
 }

@@ -2754,6 +2754,8 @@ final class RecordingStudioModel {
                 }
             }
             do {
+                let earlier = session.flatMap { ScreenshotHistoryStore.shared.cloudURL(for: $0.directoryURL) }
+                let isListed = try await UploadQuestion.mayReplace(earlier, with: options)
                 let uploadURL: URL
                 if let cachedDeliverable {
                     uploadURL = cachedDeliverable
@@ -2809,20 +2811,24 @@ final class RecordingStudioModel {
                     options: options
                 )
 
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(result.url, forType: .string)
+                // It is online now, so Media Gallery has to list it even when Cancel came at the last moment.
                 if let session {
-                    ScreenshotHistoryStore.shared.setCloudURL(forSession: session, cloudURL: result.url)
+                    if isListed { ScreenshotHistoryStore.shared.setCloudURL(forSession: session, cloudURL: result.url) }
                 } else {
                     await ScreenshotHistoryStore.shared.setCloudURL(for: uploadURL, cloudURL: result.url)
                 }
+                // Closing the window cancels the task too, but leaves the state: that link is still wanted.
+                guard case .uploading = self.shareState else { return }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(result.url, forType: .string)
                 self.shareState = .finished(result.url)
-            } catch is CancellationError {
-                self?.shareState = .idle
-            } catch RecordingStudioExporter.ExportError.cancelled {
-                self?.shareState = .idle
             } catch {
-                self?.shareState = .failed(error.localizedDescription)
+                // `cancelShare` has reset the state itself, and another share may have begun since.
+                guard !Task.isCancelled else { return }
+                switch error {
+                case is CancellationError, RecordingStudioExporter.ExportError.cancelled: self?.shareState = .idle
+                default: self?.shareState = .failed(error.localizedDescription)
+                }
             }
         }
     }

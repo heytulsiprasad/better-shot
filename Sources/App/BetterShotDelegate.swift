@@ -42,7 +42,7 @@ final class BetterShotDelegate: NSObject, NSApplicationDelegate {
             await AppUpdater.shared.checkForUpdatesQuietly()
         }
         Task {
-            await HistoryStore.shared.keepRemovingExpired()
+            await HistoryStore.keepRemovingExpired()
         }
 
         if ShortcutService.hasAccessibilityPermission {
