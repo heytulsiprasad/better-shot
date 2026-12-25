@@ -63,9 +63,7 @@ final class ToastWindow {
     static func makePanel<Content: View>(hostingView: NSHostingView<Content>) -> NSPanel {
         // The panel owns its size. Bridging SwiftUI's min/ideal/max sizes back
         // onto this window can recursively invalidate constraints on macOS 26.
-        var size = hostingView.fittingSize
-        // On a Retina display, text can end at half a point. macOS 26 rounds that down, and the last word became an ellipsis.
-        size.width += 1
+        let size = hostingView.fittingSize
         hostingView.sizingOptions = []
         hostingView.setFrameSize(size)
         hostingView.autoresizingMask = [.width, .height]
@@ -163,6 +161,8 @@ private struct ToastContentView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 11)
+        // On a Retina display, macOS 26 makes this window up to half a point narrower than its text. The last word became an ellipsis.
+        .fixedSize()
         .glassSurface(cornerRadius: 14, depth: .raised)
         .accessibilityElement(children: action == nil ? .combine : .contain)
     }
