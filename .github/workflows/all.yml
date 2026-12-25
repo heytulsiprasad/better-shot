@@ -5,7 +5,7 @@ on:
   push:
     branches: ["proof/all"]
 concurrency:
-  group: all-${{ github.ref }}
+  group: all-lanes-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
