@@ -64,6 +64,19 @@ keyboard() {
   alive
 }
 
+# What the pull request shows: draw an area, move it with the arrow keys, set an edge with the magnifier, type a width, take it.
+demo() {
+  part film; fresh; ui wallpaper "$PWD/Resources/Onboarding/coast.png"; pad 360 220 980 560; launch 4
+  ui type "Harbor walk, Saturday: meet at the pier at nine, bring the map and the blue jacket."; ui move 900 900
+  film selector 26
+  ui key 21 cmd,shift; ui wait BetterShot 1900 1000 4000 > /dev/null; sleep 0.8
+  ui drag 420 300 1000 620 "" 500; sleep 0.8
+  for _ in 1 2 3 4 5 6; do ui key 124; sleep 0.12; done; for _ in 1 2 3; do ui key 125 shift; sleep 0.2; done; sleep 0.6
+  ui move 1300 640; ui hold cmd 5200 & sleep 0.6; ui move 1338 700; sleep 0.5; ui move 1342 778; sleep 1.6; photo magnifier; wait $!
+  ui key 48; sleep 0.4; ui type 1200; sleep 0.8; photo typed; ui key 36; sleep 1.2; ui key 36; closed > /dev/null; sleep 2; photo card
+  cut; quit; kill "$PAD_PID"; PAD_PID=""
+}
+
 magnifier() {
   part magnifier
   open_selector; ui move 760 300; photo without; ui hold cmd 1800 & sleep 0.8; photo with-command; wait $!; photo without-again; ui key 53; note "magnifier: Escape closed it after $(closed) ms"
@@ -228,7 +241,7 @@ recording_area() {
   alive; kill "$PAD_PID"; PAD_PID=""
 }
 
-keyboard; magnifier; crosshair_lines; over_another_app; scrolling; full_screen; settings; recording_area
+demo; keyboard; magnifier; crosshair_lines; over_another_app; scrolling; full_screen; settings; recording_area
 quit
 grep -h "proof\]" "$ROOT"/keyboard/app.log | head -60
 exit $failed
