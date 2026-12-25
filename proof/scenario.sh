@@ -147,7 +147,7 @@ quit; python3 proof/old.py "$LIBRARY" 40; pref bs_r2_enabled -bool false; launch
 section "5 sharing is off, and the limit by age"; roll 05-age-limit 28
 link "capture/region?$area&action=upload"; toast 05-sharing-is-off
 settings; reveal AXPopUpButton "Remove captures older than"; press BetterShot AXPopUpButton "Remove captures older than"; sleep 0.8; shot 05-age-choices
-press BetterShot AXMenuItem "1 month"; sleep 2; shot 05-age-question
+press BetterShot AXMenuItem "1 month"; spot BetterShot AXButton "Remove Older Captures" > /dev/null; sleep 1; shot 05-age-question
 press BetterShot AXButton "Remove Older Captures"; sleep 3; shot 05-age-limit-on; count "after the age limit"; close 780 600
 wait "$FILM_PID"; alive
 
