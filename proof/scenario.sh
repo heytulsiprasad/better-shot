@@ -116,7 +116,7 @@ note "editor after $(ui wait BetterShot 700 500 15000) ms"; check "Open With ope
 press BetterShot AXButton '["Share",' $(frame BetterShot 700 500); sleep 1                # not “Share with Apps”
 press BetterShot AXCheckBox "Protect with a password"; sleep 0.8; around 02-share-password 280 250
 press BetterShot AXPopUpButton "Link stops working after"; sleep 0.8; shot 02-share-end-date-menu
-press BetterShot AXMenuItem "7 days"; sleep 0.8; around 02-share-end-date 280 250
+press BetterShot AXMenuItem "7 days"; sleep 2; around 02-share-end-date 280 250
 ui key 53; sleep 0.5; close 700 500
 wait "$FILM_PID"
 
@@ -134,7 +134,7 @@ typed() { [ "$(cat "$WORK/pad.txt")" = "$1" ]; }
 pad 1180 600 520 300
 for one in "capture/previous?action=save" "capture/fullscreen?display=1&delay=1&cursor=true&action=save" "ocr?x=200&y=300&width=640&height=400&linebreaks=false" \
            "ocr?filepath=$FILES/Guide.png" "open?filepath=$FILES/Broken.png" "history" "history" "restore" "desktop-icons/hide" "desktop-icons/show" "erase" "capture/region?x=1"; do
-  link "$one"; sleep 1.8; name=${one%%\?*}; shot "04-$(printf %02d $((n = ${n:-0} + 1)))-${name//\//-}"
+  link "$one"; sleep 1.8; name=${one%%\?*}; n=$((${n:-0} + 1)); shot "04-$(printf %02d $n)-${name//\//-}"
 done
 osascript -e "set the clipboard to (POSIX file \"$FILES/Walkthrough.mp4\")"; ui key 14 cmd,shift
 note "studio after $(ui wait BetterShot 700 500 15000) ms"; sleep 2.5; shot 04-movie-from-the-clipboard; close 700 500
