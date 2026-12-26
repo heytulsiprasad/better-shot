@@ -276,8 +276,8 @@ final class ScrollCaptureController {
             let rest = min(max(rows - offset, min(0, lateRows)), max(0, lateRows))
             self.way.all += points(offset + rest) - way.all
             self.way.forward += points(min(forward, max(0, rest))) - way.forward
-            self.isFollowed = pixels(self.way.all) == offset
         }
+        self.isFollowed = recent.isEmpty || pixels(self.way.all) == offset
         guard offset >= 0 else { return .above(-offset) }
         guard isNext else { return .tooSmall }
         guard offset > 0 || final else {

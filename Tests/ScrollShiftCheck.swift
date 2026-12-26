@@ -136,8 +136,9 @@ enum ScrollShiftCheck {
                 }
             }
             for way in stride(from: 24, through: 360, by: 24) {
-                for more in [0, 14] {
-                    let got = shift(from: app(at: 0), to: app(at: way), way: way + more, less: way + more)
+                // The last one is a mouse wheel.
+                for (more, less) in [(0, way), (14, way + 14), (40, nil)] {
+                    let got = shift(from: app(at: 0), to: app(at: way), way: way + more, less: less)
                     precondition(got == way || got == nil, "The sheet went \(way) beside its side bar, and not \(String(describing: got))")
                 }
             }

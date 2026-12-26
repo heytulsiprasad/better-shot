@@ -254,13 +254,13 @@ private func checkScrollDirections(page: CGImage) async {
         extra(context)
         return ScrollCaptureController.turned(context.makeImage()!)!
     }
-    func capture(_ frames: [CGImage], steps: [CGFloat] = [60]) async -> CGImage? {
+    func capture(_ frames: [CGImage], steps: [CGFloat] = [60], isExact: Bool = true) async -> CGImage? {
         let controller = ScrollCaptureController(captureRect: CGRect(x: -9000, y: -9000, width: 400, height: 640), screen: NSScreen.main!)
         var shown = frames[0]
         controller.frameSource = { shown }
         await controller.startSession()
         for (i, frame) in frames.dropFirst().dropLast().enumerated() {
-            if i < steps.count { controller.handScrolled(by: CGSize(width: 0, height: -steps[i])) }
+            if i < steps.count { controller.handScrolled(by: CGSize(width: 0, height: -steps[i]), isExact: isExact) }
             shown = frame
             await controller.settledCapture()
         }
@@ -348,10 +348,11 @@ private func checkScrollDirections(page: CGImage) async {
         expect(controller.stitchedPixelSize.height == 1120, "A page that follows late must be complete, got \(controller.stitchedPixelSize.height) after \(places)")
     }
     // After a short step of the hand, a key or the scroll bar moves the page. No event tells how far.
-    // The third time the hand first goes back.
-    for (places, steps, height) in [([0, 30, 510], [30], 1150), ([0, 30, 510, 510], [30], 1150), ([0, 300, 90, 90, 510], [300, -210], 1150),
-                                    ([0, 30, 300, 360, 360], [30, 0, 60], 1000)] as [([Int], [CGFloat], Int)] {
-        let keyed = await capture(places.map { view(page, at: $0) { _ in } }, steps: steps.map { $0 / NSScreen.main!.backingScaleFactor })
+    // The last two times the hand first goes back, with a trackpad and with a mouse wheel.
+    for (places, steps, isExact, height) in [([0, 30, 510], [30], true, 1150), ([0, 30, 510, 510], [30], true, 1150),
+                                             ([0, 30, 300, 360, 360], [30, 0, 60], true, 1000), ([0, 300, 90, 90, 510], [300, -210], true, 1150),
+                                             ([0, 300, 90, 90, 510], [320, -240], false, 1150)] as [([Int], [CGFloat], Bool, Int)] {
+        let keyed = await capture(places.map { view(page, at: $0) { _ in } }, steps: steps.map { $0 / NSScreen.main!.backingScaleFactor }, isExact: isExact)
         expect(keyed.map(rgba) == rgba(ScrollCaptureController.turned(page.cropping(to: CGRect(x: 0, y: 0, width: height, height: 400))!)!),
             "A page that a key has moved must be complete, got \(keyed?.height ?? 0) after \(places)")
     }

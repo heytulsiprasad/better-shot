@@ -272,10 +272,11 @@ nonisolated enum ScrollFrameAnalyzer {
         /// Of equal cards, the borders fit again one card further on, but the words contradict. The less fits, the less may contradict.
         func isLikely(_ shift: Int) -> Bool {
             let (fitting, contradicting) = lines.compare(at: shift)!
-            if !isKnown || abs(shift - way) <= nearly { return true }
-            // After a way longer than the view, the page can also have passed by unseen.
-            if shift == 0 { return lines.rests && (abs(way) < around.count || lines.still >= 4 * contradicting) }
-            return fitting >= (3 * fitting >= around.count ? 2 : 5) * contradicting
+            if shift == 0, abs(way) > nearly {
+                // After a way longer than the view, the page can also have passed by unseen.
+                return lines.rests && (abs(way) < around.count || lines.still >= 4 * contradicting)
+            }
+            return !isKnown || abs(shift - way) <= nearly || fitting >= (3 * fitting >= around.count ? 2 : 5) * contradicting
         }
         let found = isSmall ? nil : (changed.count > current.height / 4 ? findShift(of: columns, in: changed) : nil)
             ?? (around.count > changed.count ? findShift(of: columns, in: around) : nil)
