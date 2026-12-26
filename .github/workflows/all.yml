@@ -3,7 +3,7 @@ name: Live proof of all lanes
 # and on the plain one of these Macs for films. This branch is never merged.
 on:
   push:
-    branches: ["proof/all"]
+    branches: ["proof/hover-all"]
 concurrency:
   group: all-lanes-${{ github.ref }}
   cancel-in-progress: true
@@ -22,7 +22,7 @@ jobs:
       lanes: ${{ steps.lanes.outputs.lanes }}
     steps:
       - run: |
-          eval "$GET"; get proof/merged app && cp -R app/. . && rm -rf app && git log -1 --format='%H %s'
+          eval "$GET"; get proof/hover app && cp -R app/. . && rm -rf app && git log -1 --format='%H %s'
       # Which lanes run is in lanes.json of this branch. A lane alone needs no new build, because the app is in the cache.
       - run: eval "$GET"; get "$GITHUB_SHA" here
       - id: lanes
