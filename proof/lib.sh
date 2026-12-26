@@ -56,6 +56,12 @@ wallpaper() {
 }
 shot() { screencapture -x "$OUT/$1.png"; }                       # the whole screen
 shotrect() { screencapture -x -R "$2,$3,$4,$5" "$OUT/$1.png"; }  # name x y width height
-film() { FILM="$1"; if [ "${STAGE:-}" = retina ]; then sleep 0 & else screencapture -v -V "$2" -x "$WORK/$FILM.mov" & fi; FILM_PID=$!; sleep 2; }  # name seconds, starts in the background
+# name seconds, starts in the background. This can stop the screen of a Mac without a graphics card for more than 10 s, so it
+# waits until a small picture is quick again.
+film() {
+  FILM="$1"; if [ "${STAGE:-}" = retina ]; then sleep 0 & else screencapture -v -V "$2" -x "$WORK/$FILM.mov" & fi; FILM_PID=$!; sleep 2
+  local try; [ "${STAGE:-}" = retina ] || for try in $(seq 1 12); do perl -e 'alarm 1; exec @ARGV' screencapture -x -R 0,0,60,60 "$WORK/look.png" 2> /dev/null && break; done
+  [ "${try:-1}" = 1 ] || note "the screen answers again after $try looks"
+}
 cut() { wait "$FILM_PID"; avconvert --source "$WORK/$FILM.mov" --output "$OUT/$FILM.mp4" --preset Preset1280x720 --replace >/dev/null || cp "$WORK/$FILM.mov" "$OUT/"; }
 trap 'quit; [ -n "${PAD_PID:-}" ] && kill "$PAD_PID" 2>/dev/null' EXIT
