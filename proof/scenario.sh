@@ -129,6 +129,14 @@ press "Recording options" 0.8; shot 5-bar; press "Display - record the whole scr
 ui type "Hi"; check "letters go to the app in front" is 'cat "$WORK/pad.txt"' "Hi"; shot 5-recording
 press "Discard recording" 0.8; press Discard 0.8; ui type " there"; check "and after Discard" is 'cat "$WORK/pad.txt"' "Hi there"
 
+section "6 Escape during the countdown"
+# The app before has the front again while it counts, so this key does not arrive in BetterShot.
+quit; pref bs_showCaptureBarAtLaunch -bool false; pref recordingStartDelaySeconds -int 3; launch 4; ui click 760 740
+area Video 6-bar; ui key 36; sleep 1.2; shot 6-countdown; note "while it counts: $(ui front)"; ui key 53; sleep 4.5
+check "Escape stops the countdown, and nothing is recorded" is 'ui item BetterShot | grep -c recording' 0; shot 6-after-escape
+area Video 6-bar-again; ui key 36; check "without Escape, it records" shows "recording, 00:0"
+press "Discard recording" 0.8; press Discard 0.8; check "and Discard ends it" is 'ui item BetterShot | grep -c recording' 0
+
 ui windows > "$OUT/windows.txt"; ui ax tree BetterShot 14 > "$OUT/tree.txt"; kill $STAGE_PID
 alive; note "$WRONG steps went wrong, $((SECONDS - START)) seconds"
 [ "$WRONG" = 0 ]
