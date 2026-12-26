@@ -119,6 +119,14 @@ over_another_app() {
   ui type "after the capture, "; sleep 0.5; escape "Escape and then type"; sleep 0.3; ui type "after Escape"; sleep 0.7
   note "$(ui front); the other app has: $(cat "$WORK/pad.txt")"
 
+  # The capture bar has the keyboard while it is open. The picture shows the other app as it was before, and that app gets the letters again.
+  last=$(newest); ui key 19 cmd,shift; ui wait BetterShot 500 80 > /dev/null; sleep 1; photo capture-bar
+  ui ax press BetterShot "$(ui ax tree BetterShot | grep -o '"Area[^"]*"' | head -1 | tr -d '"')" || fail "no button for an area in the bar"
+  ui wait BetterShot 1900 1000 4000 > /dev/null; sleep 0.7; ui key 36; closed > /dev/null
+  note "from the bar: picture $(shape "$last" 24) (expected 320 120)"; cp "$(newest)" "$OUT/title-bar-from-the-bar.png"
+  ui type ", and from the bar"; sleep 0.7
+  if [[ "$(cat "$WORK/pad.txt")" = *", and from the bar" ]]; then note "the other app has the letters after a picture from the bar"; else fail "the letters after a picture from the bar are lost: $(cat "$WORK/pad.txt"), $(ui front)"; fi
+
   quit; area 1500 100 200 150; pref bs_snapRegionToWindows -bool true; launch 4; last=$(newest); open_selector
   ui drag 304 204 1196 696; sleep 0.3; photo snapped; ui key 36; closed > /dev/null; note "snapped to the window: picture $(shape "$last") (expected 900 500)"
   quit; pref bs_snapRegionToWindows -bool false; pref bs_captureRegionOnRelease -bool true; area 1500 100 200 150; launch 4; last=$(newest); open_selector
@@ -145,15 +153,20 @@ article = ("<style>body{margin:0;font:17px/1.5 -apple-system}header{position:sti
 banner = article + ("<div style='position:fixed;left:0;right:0;bottom:0;height:580px;box-sizing:border-box;padding:24px;background:#1d2433;color:#fff'><b>We value your privacy</b>"
                     + "".join("<p>" + " ".join(random.choices(words, k=60)) + ".</p>" for _ in range(3)) + "<button>Accept</button></div>")
 # A bar floats over this one after the first step, and twice more of the page comes 0.4 s after its gray boxes are in view.
+# The third time nothing comes, the last box goes away, and the page is shorter.
 more = ["".join(text() for _ in range(6)), "".join(text() for _ in range(4)) + "<p><b>This is the end.</b></p>"]
 feed = ("<style>body{margin:0;font:17px/1.5 -apple-system}main,#boxes{max-width:720px;margin:0 auto}nav{position:fixed;top:12px;left:50%%;width:480px;margin-left:-240px;box-sizing:border-box;"
         "padding:14px 22px;border-radius:26px;background:#ffffffcc;-webkit-backdrop-filter:blur(10px);box-shadow:0 1px 6px #0003;font-weight:600;opacity:0}"
         "#boxes div{height:110px;margin:0 0 20px;background:#e4e6ea;border-radius:10px}</style><nav>Harbor Journal</nav><main id=page>%s</main><div id=boxes><div></div><div></div><div></div></div>"
         "<script>const parts=%s;let waits=false;const bar=document.querySelector('nav'),page=document.getElementById('page'),boxes=document.getElementById('boxes');"
-        "function look(){bar.style.opacity=scrollY>10?1:0;if(waits||!parts.length||innerHeight+scrollY<boxes.offsetTop)return;waits=true;"
-        "setTimeout(()=>{page.insertAdjacentHTML('beforeend',parts.shift());if(!parts.length)boxes.remove();waits=false;look()},400)}addEventListener('scroll',look)</script>") % ("".join(text() for _ in range(12)), __import__("json").dumps(more))
+        "function look(){bar.style.opacity=scrollY>10?1:0;if(waits||!boxes.isConnected||innerHeight+scrollY<boxes.offsetTop)return;waits=true;"
+        "setTimeout(()=>{if(!parts.length)boxes.remove();else page.insertAdjacentHTML('beforeend',parts.shift());if(!parts.length)while(boxes.children.length>1)boxes.lastChild.remove();"
+        "waits=false;look()},400)}addEventListener('scroll',look)</script>") % ("".join(text() for _ in range(12)), __import__("json").dumps(more))
+# A film that is higher than the window hides every step.
+storm = ("<style>body{margin:0;font:17px/1.5 -apple-system}main{max-width:720px;margin:0 auto}canvas{display:block;width:100%%;height:3000px;image-rendering:pixelated}</style><main>%s</main><canvas width=110 height=300></canvas><main>%s</main>"
+         "<script>const c=document.querySelector('canvas').getContext('2d'),d=c.createImageData(110,300);setInterval(()=>{for(let i=0;i<d.data.length;i++)d.data[i]=i%%4==3?255:Math.random()*256;c.putImageData(d,0,0)},60)</script>") % ("".join(text() for _ in range(9)), "".join(text() for _ in range(9)))
 # The wide table is lower than the window, so that only the bar at the bottom appears.
-for name, page in (("wide-table", table(18, 60, "left")), ("tall-table", table(100, 10, "top")), ("article", article), ("banner", banner), ("feed", feed)):
+for name, page in (("wide-table", table(18, 60, "left")), ("tall-table", table(100, 10, "top")), ("article", article), ("banner", banner), ("feed", feed), ("storm", storm)):
     open("%s/%s.html" % (sys.argv[1], name), "w").write("<!doctype html><meta charset=utf-8><title>%s</title>" % name + page)
 PY
 }
@@ -188,7 +201,7 @@ scroll() {
   ui ax press BetterShot "Start Automatic Scrolling"
   picture=$(result "$last" 300); shot "$name-4-end"
   [ -n "$picture" ] && cp "$picture" "$OUT/$name-result.png"; note "$name: picture ${picture:+$(size "$picture")}"
-  [ -z "$picture" ] && { ui ax tree BetterShot 8 > "$OUT/$name-tree.txt"; ui key 53; }
+  [ -z "$picture" ] && { fail "$name: Auto Scroll did not end"; ui ax tree BetterShot 8 > "$OUT/$name-tree.txt"; ui key 53; }
   alive
 }
 
@@ -209,6 +222,17 @@ banner() {
   alive
 }
 
+# Auto Scroll cannot find its way through the film. It says so, and that stays there until a hand goes on.
+storm() {
+  local left=$((SX + SW - 1100)) top try; top=$(page_top); quit; area "$left" $((H - top - 600)) 1100 600; launch 4
+  ui key 1 cmd,shift; ui wait BetterShot 1900 1000 4000 > /dev/null; sleep 0.7; ui key 36; closed > /dev/null; sleep 1.5
+  ui ax press BetterShot "Start Automatic Scrolling"
+  for try in $(seq 1 160); do lost && break; sleep 0.25; done; note "storm: the message came after $try looks"
+  sleep 3; if lost; then note "storm: the message is still there after 3 s"; else fail "storm: the message has gone"; fi; shot storm-lost
+  ui key 53; sleep 0.5; alive
+}
+lost() { ui ax tree BetterShot 10 | grep -q "Auto Scroll lost its place"; }
+
 scrolling() {
   part scrolling; pages; fresh
   pref bs_hotkey_26 -data "$(printf '{"keyCode":1,"modifiers":768,"enabled":true}' | xxd -p | tr -d '\n')"   # ⌘⇧S
@@ -216,6 +240,7 @@ scrolling() {
   show tall-table; scroll tall-table $((SX + SW - 800)) "$(page_top)" 800 600 0 -60
   show article; scroll article $((SX + SW - 1100)) "$(page_top)" 1100 600 0 -60
   show feed; scroll feed $((SX + SW - 1100)) "$(page_top)" 1100 600 0 -60
+  show storm; storm
   show banner; banner
 }
 
