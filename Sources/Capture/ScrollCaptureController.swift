@@ -49,8 +49,10 @@ final class ScrollCaptureController {
     /// The frame of the last strip. The first one is the whole picture.
     private var joined: CGImage?
     /// How far a hand, or Auto Scroll, has gone to the right and down since `shotA`. The end of the page can have cut off up to
-    /// `forward` of it. That leaves out the way back, and a mouse wheel: it counts lines, and the page can go further than that.
-    private var way = (all: CGSize.zero, forward: CGSize.zero)
+    /// `forward` of it. That leaves out the way back. A mouse wheel counts lines, so its way is only a guess.
+    private var way = (all: SIMD2<Double>.zero, forward: SIMD2<Double>.zero, isGuess: false)
+    /// The steps of a hand in the last quarter of a second. The page can show them later. Auto Scroll waits for the page.
+    private var recent: [(time: TimeInterval, step: SIMD2<Double>, isExact: Bool)] = []
     /// The bars of the last strip, and the page that the top of this strip has covered.
     private var bars = ScrollFrameAnalyzer.Bars()
     private var covered: CGImage?
@@ -197,6 +199,8 @@ final class ScrollCaptureController {
                 try? await Task.sleep(nanoseconds: 30_000_000)
                 continue
             }
+            // In front of a film this would wait for a long time. Meanwhile the hand can scroll on, and no other look would see the page.
+            if settlementTimer?.isValid == true { return frame }
             let tiff = await onCaptureQueue { NSBitmapImageRep(cgImage: frame).tiffRepresentation }
             guard !isCancelled, !Task.isCancelled else { return nil }
             if let tiff, tiff == previousTIFF { return frame }
@@ -242,7 +246,9 @@ final class ScrollCaptureController {
             return .unmatched
         }
         // The hand can go on while this looks for the place.
-        var way = self.way
+        let way = self.way, now = ProcessInfo.processInfo.systemUptime
+        recent.removeAll { now - $0.time > settlementInterval }
+        let late = recent.reduce(.zero) { $0 + $1.step }
         if isHandSideways, let step = await findDirection(from: last, to: upright, final: final) {
             return step
         }
@@ -251,24 +257,26 @@ final class ScrollCaptureController {
         if !rightMarginDetected { detectRightMargin(current: frame, previous: previous) }
 
         let excludedRight = rightMarginPx
-        let (rows, forward) = (pixels(way.all), pixels(way.forward))
+        let (rows, forward, lateRows) = (pixels(way.all), pixels(way.forward), pixels(late))
         let offset = await onCaptureQueue {
-            ScrollFrameAnalyzer.rowShift(current: frame, previous: previous, rightMarginPx: excludedRight, way: rows, less: forward)
+            ScrollFrameAnalyzer.rowShift(current: frame, previous: previous, rightMarginPx: excludedRight, way: rows, less: way.isGuess ? nil : forward)
         }
         guard isActive, !isCancelled, !Task.isCancelled else { return .unmatched }
         guard let offset else { return .lost }
-        self.way.forward = CGSize(width: self.way.forward.width - way.forward.width, height: self.way.forward.height - way.forward.height)
-        if rows > offset, rows - offset <= forward {
-            // The page ended before the way did.
-            way.all = shortened(way.all, by: rows - offset)
-            self.way.all = shortened(self.way.all, by: rows - offset)
+        let isNext = final || offset == 0 || offset >= frame.height / 10
+        // Where the way is only a guess, the place is less certain too. Then the sum of all steps says more.
+        if isNext || !way.isGuess {
+            // Of the rest of the way, the page can still show the last steps. Its end has cut off the others.
+            let rest = min(max(rows - offset, min(0, lateRows)), max(0, lateRows))
+            self.way.all += points(offset + rest) - way.all
+            self.way.forward += points(min(forward, max(0, rest))) - way.forward
         }
         guard offset >= 0 else { return .above(-offset) }
+        guard isNext else { return .tooSmall }
         guard offset > 0 || final else {
-            compareNext(with: frame, after: way.all)
+            compareNext(with: frame, at: offset)
             return .unchanged
         }
-        guard final || offset >= frame.height / 10 else { return .tooSmall }
 
         guard let existing = stitchedImage else { return .unmatched }
         let (findsHeaders, lastBars, covered, joined) = (frozenDetectionEnabled, bars, self.covered, self.joined ?? existing)
@@ -296,7 +304,7 @@ final class ScrollCaptureController {
         self.joined = frame
         bars = strip.bars
         self.covered = strip.covered
-        compareNext(with: frame, after: way.all)
+        compareNext(with: frame, at: offset)
         stripCount += 1
         await emitPreview()
         onStripAdded?(stripCount)
@@ -304,25 +312,25 @@ final class ScrollCaptureController {
         return .appended
     }
 
-    private func compareNext(with frame: CGImage, after done: CGSize) {
+    private func compareNext(with frame: CGImage, at offset: Int) {
         shotA = frame
-        way.all = CGSize(width: way.all.width - done.width, height: way.all.height - done.height)
+        way.all -= points(offset)
+        way.isGuess = recent.contains { !$0.isExact }
     }
 
-    private func shortened(_ way: CGSize, by rows: Int) -> CGSize {
-        let points = CGFloat(rows) / backingScale
-        return isTurned ? CGSize(width: way.width - points, height: way.height) : CGSize(width: way.width, height: way.height - points)
-    }
-
-    private func go(right: CGFloat, down: CGFloat, isExact: Bool = true) {
-        way.all = CGSize(width: way.all.width + right, height: way.all.height + down)
-        guard isExact else { return }
-        way.forward = CGSize(width: way.forward.width + max(0, right), height: way.forward.height + max(0, down))
+    private func go(by step: SIMD2<Double>, isExact: Bool = true) {
+        way.all += step
+        if isExact { way.forward += pointwiseMax(step, .zero) } else { way.isGuess = true }
     }
 
     /// The part of a way along the capture.
-    private func pixels(_ way: CGSize) -> Int {
-        Int(((isTurned ? way.width : way.height) * backingScale).rounded())
+    private func pixels(_ way: SIMD2<Double>) -> Int {
+        Int(((isTurned ? way.x : way.y) * backingScale).rounded())
+    }
+
+    private func points(_ rows: Int) -> SIMD2<Double> {
+        let points = Double(rows) / backingScale
+        return isTurned ? [points, 0] : [0, points]
     }
 
     /// Pixels the content moved to the left and up between two frames; nil where no shift explains the change.
@@ -516,7 +524,7 @@ final class ScrollCaptureController {
 
     private func scroll(by step: Int32, sideways: Bool, at point: CGPoint) {
         guard step != 0 else { return }
-        go(right: sideways ? CGFloat(step) : 0, down: sideways ? 0 : CGFloat(step))
+        go(by: sideways ? [Double(step), 0] : [0, Double(step)])
         let event = Self.scrollEvent(step: step, sideways: sideways)
         event?.location = point
         event?.setIntegerValueField(.eventSourceUserData, value: Self.ownEvent)
@@ -560,7 +568,9 @@ final class ScrollCaptureController {
     }
 
     func handScrolled(by delta: CGSize, isExact: Bool = true) {
-        go(right: -delta.width, down: -delta.height, isExact: isExact)
+        let step = SIMD2<Double>(-delta.width, -delta.height)
+        go(by: step, isExact: isExact)
+        recent.append((ProcessInfo.processInfo.systemUptime, step, isExact))
         scrolled.width += abs(delta.width)
         scrolled.height += abs(delta.height)
     }
@@ -583,7 +593,8 @@ final class ScrollCaptureController {
         Task { await grabAndProcess() }
     }
 
-    private func grabAndProcess() async {
+    /// A look while the hand scrolls. The page can still be behind it.
+    func grabAndProcess() async {
         guard isActive, !isStopping, !isCapturing, let frame = captureFrame() else { return }
         isCapturing = true
         defer { isCapturing = false }
@@ -595,6 +606,7 @@ final class ScrollCaptureController {
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
         guard isActive, final || (!isStopping && !autoScrollActive) else { return }
+        if !final { recent = [] }  // The page has had the time to follow.
         isCapturing = true
         defer { isCapturing = false }
         var step = Step.lost
@@ -610,7 +622,7 @@ final class ScrollCaptureController {
 
     /// The parts join again as soon as they overlap. After a short way, it is a film that has changed the page.
     private func message(for step: Step) -> String? {
-        step == .lost && abs(way.all.width) + abs(way.all.height) > min(captureRect.width, captureRect.height) / 3
+        step == .lost && abs(way.all.x) + abs(way.all.y) > min(captureRect.width, captureRect.height) / 3
             ? "Moved too far. Scroll back a little." : nil
     }
 

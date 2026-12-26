@@ -253,8 +253,8 @@ nonisolated enum ScrollFrameAnalyzer {
     /// Registration goes wrong where pinned columns hold it in place, where the page has moved too far, and in a sheet,
     /// because it looks the same again one row further on. So this tries every shift on the pixels.
     /// `way` is how far somebody has scrolled between the frames, as far as anyone knows. The end of the page can have cut off
-    /// up to `less` of it.
-    static func rowShift(current: CGImage, previous: CGImage, rightMarginPx: Int = 0, way: Int = 0, less: Int = 0) -> Int? {
+    /// up to `less` of it. That is nil when the way is only a guess.
+    static func rowShift(current: CGImage, previous: CGImage, rightMarginPx: Int = 0, way: Int = 0, less: Int? = nil) -> Int? {
         guard let movement = movement(current: current, previous: previous, rightMarginPx: rightMarginPx) else { return nil }
         let (columns, changed, around) = (movement.columns, movement.changed, movement.around)
         guard !columns.isEmpty else { return 0 }
@@ -266,17 +266,29 @@ nonisolated enum ScrollFrameAnalyzer {
 
         // A caret, or the knob of a scroll bar.
         let isSmall = columns.count <= 2 && changed.count < current.height / 4
+        let lines = Lines(of: columns, in: around)
+        // The page has most likely gone as far as the hand, and a few pixels more when it also moves by itself.
+        let nearly = current.height / 40, isKnown = less != nil && (way, less) != (0, 0), less = less ?? 0
+        /// Of equal cards, the borders fit again one card further on, but the words contradict. The less fits, the less may contradict.
+        func isLikely(_ shift: Int) -> Bool {
+            let (fitting, contradicting) = lines.compare(at: shift)!
+            return !isKnown || abs(shift - way) <= nearly || fitting >= (3 * fitting >= around.count ? 2 : 5) * contradicting
+        }
         if !isSmall, let shift = (changed.count > current.height / 4 ? findShift(of: columns, in: changed) : nil)
-            ?? (around.count > changed.count ? findShift(of: columns, in: around) : nil) {
+            ?? (around.count > changed.count ? findShift(of: columns, in: around) : nil), isLikely(shift) {
             if isInReach, shift != way {
                 // The search needs a third of the view. After a longer way, a sheet fits almost as well one row before.
                 if let there = error(at: way, needed: enough), there < error(at: shift) ?? 1 { return way }
-                if let there = lineShift(of: columns, in: around, way: way, not: shift) { return there }
+                if let there = lineShift(of: lines, way: way, not: shift) { return there }
             }
             // Far from the last strip, the page can look as if it had moved the other way. At its end it springs back a little
-            // while the hand still goes on.
+            // while the hand still goes on, and at the end of a feed a large gray box can go away. Then the page fits exactly.
             let far = current.height / 4
-            return shift > 0 && way < -far || shift < -far && way > far ? nil : shift
+            if shift > 0 && way < -far || shift < -far && way > far {
+                return isInReach && shift < 0 && error(at: shift, needed: enough) != nil ? shift : nil
+            }
+            // Without a hand, for example after a key, the page can go anywhere.
+            if !isKnown || way - less - nearly...way + nearly ~= shift || 3 * abs(shift) <= 2 * around.count { return shift }
         }
 
         // Now only the way can tell the place.
@@ -301,36 +313,87 @@ nonisolated enum ScrollFrameAnalyzer {
         if isSmall { return 0 }
         // Whatever was there is still there, unless it passed by unseen.
         if abs(way) <= around.count, columns.allSatisfy({ $0.keepsEdges(around) }) { return 0 }
-        return abs(way) < around.count ? lineShift(of: columns, in: around, way: way, less: less) : nil
+        return lineShift(of: lines, way: way, less: less).flatMap { isLikely($0) ? $0 : nil }
     }
 
-    /// A film can fill most of the view. Then a few lines of the page are enough when they fit where the way ended, and at no
-    /// place before, nor at `other`. Where the page ended earlier, they fit at one place only.
-    private static func lineShift(of columns: [ChangedColumn], in moving: ClosedRange<Int>, way: Int, less: Int = 0, not other: Int? = nil) -> Int? {
-        let width = max(1, columns.count / 4)
-        let parts = stride(from: 0, through: columns.count - width, by: width).map { left in
-            let part = columns[left..<left + width]
-            return (columns: part, lines: moving.filter { row in part.lazy.filter { $0.newEdges[row + 1] > $0.newEdges[row] }.count >= 2 })
-        }
-        /// Which lines of each part are in both frames and fit there.
-        func fits(_ shift: Int) -> [[Bool]] {
-            parts.map { part in
-                part.lines.filter { moving.contains($0 + shift) }.map { row in part.columns.allSatisfy { abs($0.new[row] - $0.old[row + shift]) <= 8 } }
+    /// The rows of the new frame that show letters or lines, in each quarter of its width. What fits without a movement is not
+    /// among them: it is pinned, or the page rests.
+    private struct Lines {
+        /// `paper` is the most frequent brightness in the row.
+        private var parts: [(columns: ArraySlice<ChangedColumn>, rows: [(row: Int, paper: Int)])] = []
+        let moving: ClosedRange<Int>
+
+        init(of columns: [ChangedColumn], in moving: ClosedRange<Int>) {
+            self.moving = moving
+            let width = max(1, columns.count / 4)
+            for left in stride(from: 0, through: columns.count - width, by: width) {
+                let part = columns[left..<left + width]
+                parts.append((part, moving.compactMap { row in
+                    guard part.lazy.filter({ $0.newEdges[row + 1] > $0.newEdges[row] }).count >= 2,
+                          part.contains(where: { abs($0.new[row] - $0.old[row]) > 8 }) else { return nil }
+                    let values = part.map { $0.new[row] }
+                    return (row, values.max { a, b in values.filter { abs($0 - a) <= 8 }.count < values.filter { abs($0 - b) <= 8 }.count }!)
+                }))
             }
         }
-        func fitting(_ shift: Int) -> Int { fits(shift).joined().filter { $0 }.count }
-        func best(_ shifts: ClosedRange<Int>, not others: [Int]) -> Int? {
-            guard let (shift, lines) = shifts.map({ ($0, fitting($0)) }).max(by: { $0.1 < $1.1 }), shift != 0, lines >= max(8, moving.count / 40),
-                  !others.contains(where: { abs($0 - shift) > 1 && 2 * fitting($0) > lines }) else { return nil }
-            return shift
+
+        /// How many of them are in both frames and fit there, and how many contradict: they show other words on the same paper.
+        /// A film does not: where its two pictures differ, neither of them shows the paper. Nor does a gray box that has made way
+        /// for the words. Nil when less than `least` fit.
+        func compare(at shift: Int, least: Int = 0) -> (fitting: Int, contradicting: Int)? {
+            let fitting = fitting(at: shift)
+            guard fitting >= least else { return nil }
+            return (fitting, count { columns, line in
+                let row = line.row + shift
+                guard moving.contains(row) else { return false }
+                if columns.lazy.filter({ $0.oldEdges[row + 1] > $0.oldEdges[row] }).count < 2,
+                   columns.contains(where: { abs($0.old[row] - line.paper) > 8 }) { return false }
+                var (both, one, none) = (0, 0, 0)
+                for column in columns {
+                    let (new, old) = (column.new[line.row], column.old[row])
+                    switch (abs(new - line.paper) <= 8, abs(old - line.paper) <= 8) {
+                    case (true, true): both += 1
+                    case (false, false): none += abs(new - old) > 8 ? 1 : 0
+                    default: one += abs(new - old) > 8 ? 1 : 0
+                    }
+                }
+                return 4 * both >= columns.count && one > 0 && one >= 2 * none
+            })
         }
-        // The page stops at a whole pixel. What stays pinned fits at 0.
-        if way != 0, let shift = best(way - 1...way + 1, not: (1..<abs(way)).map { $0 * way.signum() } + (other.map { [$0] } ?? [])) { return shift }
-        guard less > 0, other == nil else { return nil }
-        let places = max(way - less, 1 - moving.count)...way
-        guard let shift = best(places, not: Array(places) + [0]) else { return nil }
-        // A film is one block that does not fit. Beside a list that scrolls by itself, letters of the page fit here and there.
-        return fits(shift).allSatisfy { part in zip(part, part.dropFirst()).filter { $0 != $1 }.count <= 4 } ? shift : nil
+
+        /// How many of them fit at all of these places.
+        func fitting(at shifts: Int...) -> Int {
+            count { columns, line in
+                shifts.allSatisfy { shift in
+                    moving.contains(line.row + shift) && columns.allSatisfy { abs($0.new[line.row] - $0.old[line.row + shift]) <= 8 }
+                }
+            }
+        }
+
+        private func count(_ condition: (ArraySlice<ChangedColumn>, (row: Int, paper: Int)) -> Bool) -> Int {
+            parts.reduce(0) { sum, part in sum + part.rows.filter { condition(part.columns, $0) }.count }
+        }
+    }
+
+    /// A film can fill most of the view. Then a few lines of the page are enough when they fit where the way ended, and most of
+    /// them at no place before, nor at `other`. Where the page ended earlier, they fit at one place only.
+    private static func lineShift(of lines: Lines, way: Int, less: Int = 0, not other: Int? = nil) -> Int? {
+        guard way != 0 || less > 0 else { return nil }
+        let count = lines.moving.count, least = max(8, count / 40)
+        let places = (1 - count...count - 1).compactMap { shift in
+            lines.compare(at: shift, least: least).map { (shift: shift, fitting: $0, score: $0 - 2 * $1) }
+        }
+        // The page stops at a whole pixel.
+        let there = places.filter { abs($0.shift - way) <= 1 }.max { $0.fitting < $1.fitting }
+        if let there, !places.contains(where: {
+            guard $0.shift == other || $0.shift * way > 0 && abs($0.shift) < abs(way) else { return false }
+            // A line that is two rows high or more fits also one row too far.
+            if abs($0.shift - there.shift) <= 1 { return $0.fitting + ($0.shift < there.shift ? 1 : 0) > there.fitting }
+            return 2 * $0.fitting > there.fitting && 2 * lines.fitting(at: $0.shift, there.shift) > there.fitting
+        }) { return there.shift }
+        guard less > 0, other == nil, let best = places.max(by: { $0.score < $1.score }), best.score >= least, way - less...way ~= best.shift,
+              !places.contains(where: { abs($0.shift - best.shift) > 1 && 2 * $0.score > best.score }) else { return nil }
+        return best.shift
     }
 
     private static func findShift(of columns: [ChangedColumn], in moving: ClosedRange<Int>) -> Int? {
@@ -414,6 +477,10 @@ nonisolated enum ScrollFrameAnalyzer {
         var page = signs  // What moves in plain sight. Nothing covers it.
         var bands = [[Int]](repeating: signs, count: 64)
         var plain = bands  // The same as `page` for each band.
+        // Below the last row that has moved, a banner can stay. The old frame shows it in place of this part of the page.
+        let movement = movement(current: current, previous: previous, rightMarginPx: rightMarginPx) ?? Movement()
+        let last = movement.changed.upperBound
+        let hasBanner = movement.columns.filter { $0.newEdges.firstEdge(in: min(last + 2, a.height)..<a.height) != nil }.count > movement.columns.count / 8
         for x in stride(from: 0, to: max(1, a.width - rightMarginPx), by: max(1, a.width / 512)) {   // The foot of one letter counts too.
             let band = x * 64 / a.width
             let (new, old) = (a.column(x), b.column(x))
@@ -432,7 +499,7 @@ nonisolated enum ScrollFrameAnalyzer {
                 let sign: Int
                 if stays <= 8, below <= 8 {
                     // One of the two is blank, and the other one is a header, or a banner of the old frame that covers the page.
-                    sign = moves * moves * (signs.count - 2 * row) / a.height
+                    sign = hasBanner && row + shift > last ? -moves * moves : moves * moves * (signs.count - 2 * row) / a.height
                 } else if row + shift < a.height / 5, 2 * stays >= moves, 2 * below < moves {
                     continue  // In the old frame, the header covers this part of the page.
                 } else {

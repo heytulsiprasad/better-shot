@@ -7,7 +7,7 @@ enum ScrollSessionCheck {
     static func main() async {
         await checkScrollDirections(page: widePage())
         precondition(failures == 0, "\(failures) checks of scrolling capture failed")
-        print("PASS sideways and downward scrolling capture, a hand that is too fast, bars that float or stay, late photos, a film at the end, and the last look")
+        print("PASS sideways and downward scrolling capture, a hand that is too fast, bars that float or stay, late photos, a film at the end, a page that follows late, and the last look")
     }
 }
 
@@ -327,6 +327,25 @@ private func checkScrollDirections(page: CGImage) async {
     expect(watched?.height == 1140, "A page that ends in a film must be complete, got \(watched?.height ?? 0)")
     expect(around.allSatisfy { rect in watched.flatMap { ScrollCaptureController.turned($0)!.cropping(to: rect) }.map(rgba) == rgba(page.cropping(to: rect)!) },
         "The page around a film must be right")
+    // The page follows the hand late, so a look while it scrolls shows less than the hand has done. The last one comes after a pause.
+    for places in [[0, 130, 280, 430, 480], [0, 0, 150, 300, 480], [0, 150, 290, 410, 465]] {
+        let controller = ScrollCaptureController(captureRect: CGRect(x: -9000, y: -9000, width: 400, height: 640), screen: NSScreen.main!)
+        var shown = 0, hand = 0
+        controller.frameSource = { cinema(at: shown) }
+        await controller.startSession()
+        for (place, next) in zip(places, [150, 300, 440, 480, 480]) {
+            controller.handScrolled(by: CGSize(width: 0, height: -CGFloat(next - hand) / NSScreen.main!.backingScaleFactor))
+            (shown, hand) = (place, next)
+            await controller.grabAndProcess()
+        }
+        shown = hand
+        await controller.settledCapture()
+        await withCheckedContinuation { continuation in
+            controller.onSessionDone = { _ in continuation.resume() }
+            controller.stopSession()
+        }
+        expect(controller.stitchedPixelSize.height == 1120, "A page that follows late must be complete, got \(controller.stitchedPixelSize.height) after \(places)")
+    }
     func photo(_ context: CGContext) { context.draw(part(0, 100), in: CGRect(x: 10, y: 40, width: 100, height: 300)) }
     let late = await capture([view(headlines, at: 100) { _ in }, view(headlines, at: 220) { _ in }, view(headlines, at: 220, photo)])
     let first = view(headlines, at: 100) { _ in }, last = view(headlines, at: 220, photo)

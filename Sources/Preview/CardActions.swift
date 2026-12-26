@@ -62,6 +62,12 @@ struct KeyboardLoan {
         }
     }
 
+    /// Whoever works there gets the front back after a capture. Without a window, BetterShot is there only for a moment.
+    static var appInFront: NSRunningApplication? {
+        guard isInFront else { return NSWorkspace.shared.frontmostApplication }
+        return NSApp.mainWindow == nil ? before : nil
+    }
+
     /// The capture bar and a link bring BetterShot to the front without a window of its own. Then the app before gets the front back.
     @discardableResult
     static func endWithoutWindow() -> NSRunningApplication? {
@@ -73,7 +79,7 @@ struct KeyboardLoan {
     }
 
     /// macOS lets another app come to the front only when the active one makes way for it.
-    private static func give(to app: NSRunningApplication) -> NSRunningApplication? {
+    static func give(to app: NSRunningApplication) -> NSRunningApplication? {
         NSApp.yieldActivation(to: app)
         return app.activate(from: .current) ? app : nil
     }
@@ -86,8 +92,9 @@ struct KeyboardLoan {
         await waitFor(cameWithLink() ? end() : endWithoutWindow())
     }
 
+    /// An app says that it is active as soon as BetterShot makes way, but then it is not in front yet.
     static func waitFor(_ app: NSRunningApplication?) async {
-        for _ in 0..<25 where app?.isActive == false { try? await Task.sleep(for: .milliseconds(20)) }
+        for _ in 0..<25 where app != nil && (isInFront || app?.isActive == false) { try? await Task.sleep(for: .milliseconds(20)) }
     }
 
     private let owner = isInFront ? nil : NSWorkspace.shared.frontmostApplication

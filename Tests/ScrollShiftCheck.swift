@@ -16,6 +16,9 @@ enum ScrollShiftCheck {
         precondition(shift(from: start, to: start) == 0)
         precondition(shift(from: start, to: sheet(at: 0, isLit: true)) == 0, "One cell that lights up is no movement")
         precondition(shift(from: start, to: sheet(at: 1500)) == nil, "Frames that share nothing have no shift")
+        // The hand is a little ahead of the page. Next to the right place, many lines fit too.
+        let ahead = shift(from: start, to: sheet(at: 80), way: 82)
+        precondition(ahead == 80, "The page went 80, and not \(String(describing: ahead))")
         for way in [31, 96] {
             precondition(shift(from: start, to: sheet(at: 0, down: way)) == nil, "Scrolling down is no sideways movement")
         }
@@ -60,6 +63,33 @@ enum ScrollShiftCheck {
             let resting = shift(from: before, to: cinema(at: 0, time: 2), way: way, less: way)
             precondition(resting == nil || resting == 0, "The page rests while the film goes on, and it did not go \(String(describing: resting))")
         }
+        // Equal cards with other titles, and a banner that hides more than half of the view. After a long step, no card is in
+        // both frames, but the borders and the buttons fit again one card further on.
+        func cards(at place: Int, hasBanner: Bool = true) -> CGImage {
+            frame { x, y in
+                if hasBanner, x >= 216 { return noise(x / 4, y / 4) % 7 == 0 && x > 250 ? 230 : 60 }
+                let (card, line) = ((x + place) / 90, (x + place) % 90)
+                if line < 6 { return 235 }
+                if line == 6 || line == 89 { return 180 }
+                if (18..<34).contains(line), y < 200 { return noise(card, y / 3, line / 3) % 2 == 0 ? 30 : 250 }
+                return (60..<72).contains(line) && (240..<290).contains(y) && noise(y / 3, line / 3) % 2 == 0 ? 90 : 250
+            }
+        }
+        for way in [30, 75, 110] {
+            let got = shift(from: cards(at: 0), to: cards(at: way), way: way, less: way)
+            precondition(got == way, "Expected \(way) above a banner and got \(String(describing: got))")
+        }
+        for way in stride(from: 30, through: 210, by: 20) {
+            let rows = headerRows(from: cards(at: 0), to: cards(at: way), way)
+            precondition(rows == (0, 0), "What the banner has covered is no header, got \(rows) after \(way)")
+        }
+        for way in [240, 290, 380] {
+            let got = shift(from: cards(at: 0), to: cards(at: way), way: way, less: way)
+            precondition(got == nil, "No card is in both frames after \(way), but it went \(String(describing: got))")
+        }
+        // At the end of a feed, a large gray box goes away. The page gets shorter while the hand goes on.
+        let shorter = shift(from: cards(at: 400, hasBanner: false), to: cards(at: 250, hasBanner: false), way: 180, less: 180)
+        precondition(shorter == -150, "The page is 150 shorter, got \(String(describing: shorter))")
         func photos(areLoaded: Bool) -> CGImage {
             frame { x, y in
                 let isPhoto = (20..<110).contains(x) || (340..<430).contains(x)
@@ -166,7 +196,7 @@ enum ScrollShiftCheck {
             let rows = headerRows(from: table(at: 400, pointer: 240), to: table(at: 400 + way, pointer: 240), way)
             precondition(rows == (0, 0), "A lit row is no header, got \(rows) after \(way)")
         }
-        print("PASS sideways shifts and pinned columns under a scroll bar, a lit cell, equal columns, a thin row, a film, a banner, late photos, blank space, equal rows, headers that the page shines through, a floating bar, a side bar, and a lit row")
+        print("PASS sideways shifts and pinned columns under a scroll bar, a lit cell, equal columns, a thin row, a film, banners, equal cards, a shorter page, late photos, blank space, equal rows, headers that the page shines through, a floating bar, a side bar, and a lit row")
     }
 
     static func headerRows(from previous: CGImage, to current: CGImage, _ way: Int) -> (header: Int, kept: Int) {
@@ -174,7 +204,7 @@ enum ScrollShiftCheck {
         return (rows.header, rows.kept)
     }
 
-    static func shift(from previous: CGImage, to current: CGImage, way: Int = 0, less: Int = 0) -> Int? {
+    static func shift(from previous: CGImage, to current: CGImage, way: Int = 0, less: Int? = nil) -> Int? {
         ScrollFrameAnalyzer.rowShift(current: current, previous: previous, way: way, less: less)
     }
 
