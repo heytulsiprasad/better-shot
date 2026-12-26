@@ -5,14 +5,15 @@ swiftc -O proof/page.swift -o "$WORK/page" || exit 1
 defaults write com.apple.dock autohide -bool true; killall Dock     # room for the whole page
 
 # Names are what VoiceOver reads. A slow Mac needs time to draw them.
-seek() { local try at; for try in 1 2 3 4 5 6 7 8; do at=$(ui ax center BetterShot "$1") && { echo "$at"; return; }; sleep 0.5; done; return 1; }
+seek() { local try at; for try in 1 2 3 4 5 6 7 8; do at=$(ui ax "${2:-center}" BetterShot "$1") && { echo "$at"; return; }; sleep 0.5; done; return 1; }
 press() { ui ax press BetterShot "$1" || note "could not press: $1"; sleep 0.3; }
 choose() {
   local at try line
   for try in 1 2 3 4; do                                            # a slow Mac loses a click now and then
     at=$(seek "$1") || continue
     ui click $at; sleep 0.5
-    at=$(seek "$2") && { ui click $at; sleep 0.4; line=$(ui ax tree BetterShot 26 | grep -F "\"$1\"" | head -1)
+    # "top" takes whole names only: while the menu is not open yet, "Dashed" is also a part of the name of an icon.
+    at=$(seek "$2" top) && { ui click $at; sleep 0.4; line=$(ui ax tree BetterShot 26 | grep -F "\"$1\"" | head -1)
       case "$line" in *"\"$2\""*) return ;; esac; note "chosen again: $1, $2, it has ${line##*\[}"; }
     [ -z "$(ui windows BetterShot | awk '$2 >= 100')" ] || { ui key 53; sleep 0.5; }
   done
