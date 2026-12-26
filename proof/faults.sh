@@ -92,6 +92,12 @@ steps() {                                                                     # 
   ui key 2 ctrl,opt; sleep 2; shot "$which-question"; ui key 53; sleep 1.5; letters=$(typed); ui type hello; sleep 1; shot "$which-after-question"
   row "$which" "Cancel after Start Over, then \"hello\" typed in the app" "$(($(typed) - letters)) of 5 letters arrive"; ui key 15 ctrl,opt; sleep 10; kill "$PAD_PID"; PAD_PID=""; quit
 
+  # The buttons of the capture bar.
+  launch 4; pad 600 380 720 400; sleep 1; ui key 19 cmd,shift; ui wait BetterShot 500 80 > /dev/null; sleep 1; last=$(newest)
+  ui ax press BetterShot "$(ui ax tree BetterShot | grep -oE '"Screen( \([^"]*)?"' | head -1 | tr -d '"')" || note "$which: NO BUTTON FOR A SCREENSHOT OF THE SCREEN"
+  for try in $(seq 1 40); do [ "$(newest)" != "$last" ] && break; sleep 0.25; done; sleep 1; cp "$(newest)" "$OUT/$which-from-the-bar.png"
+  letters=$(typed); ui type hello; sleep 1; row "$which" "A screenshot from the capture bar, then \"hello\" typed in the app" "$(($(typed) - letters)) of 5 letters arrive"; kill "$PAD_PID"; PAD_PID=""; quit
+
   # Nothing moves on this part of the screen.
   launch 4; ui key 0 ctrl,opt; ui wait BetterShot 1900 1000 6000 > /dev/null; sleep 0.8; ui drag 500 300 1000 640; sleep 0.5; ui key 36; recording
   sleep 6; shot "$which-still-screen-runs"; ui key 15 ctrl,opt; sleep 8; shot "$which-still-screen"
