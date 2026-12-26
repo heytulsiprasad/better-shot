@@ -6,50 +6,60 @@ struct MenuBarPanelView: View {
     var dismissPopover: @MainActor () -> Void
     @State private var isVisible = false
 
-    private let arrowWidth: CGFloat = 22
-    private let arrowHeight: CGFloat = 10
-    private let panelRadius: CGFloat = 12
+    private static let arrowHeight: CGFloat = 9
 
     var body: some View {
-        VStack(spacing: 0) {
-            PopoverArrow()
-                .fill(Color(nsColor: .windowBackgroundColor))
-                .frame(width: arrowWidth, height: arrowHeight)
-
-            MenuBarContentView(dismissPopover: dismissPopover)
-                .background(Color(nsColor: .windowBackgroundColor))
-                .clipShape(RoundedRectangle(cornerRadius: panelRadius, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: panelRadius, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                )
-        }
-        .shadow(color: .black.opacity(0.18), radius: 20, y: 8)
-        .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
-        .scaleEffect(isVisible ? 1 : 0.92, anchor: .top)
-        .opacity(isVisible ? 1 : 0)
-        .blur(radius: isVisible ? 0 : 4)
-        .onAppear {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                isVisible = true
+        MenuBarContentView(dismissPopover: dismissPopover)
+            .padding(.top, Self.arrowHeight)
+            .glassSurface(in: MenuBarPanelShape(arrowHeight: Self.arrowHeight), depth: .raised)
+            .scaleEffect(isVisible ? 1 : 0.94, anchor: .top)
+            .opacity(isVisible ? 1 : 0)
+            .blur(radius: isVisible ? 0 : 4)
+            .padding(.horizontal, 8)
+            .padding(.bottom, 8)
+            .onAppear {
+                withAnimation(RecordingMotion.showHideSpring) {
+                    isVisible = true
+                }
             }
-        }
     }
 }
 
-// MARK: - Arrow Shape
+// MARK: - Panel Shape
 
-private struct PopoverArrow: Shape {
+/// One continuous outline for the arrow and the body: two adjacent shapes would show a seam where their strokes meet.
+private struct MenuBarPanelShape: Shape {
+    var arrowHeight: CGFloat
+    var arrowWidth: CGFloat = 22
+    var cornerRadius: CGFloat = 12
+    var tipRadius: CGFloat = 2.5
+
     func path(in rect: CGRect) -> Path {
         var path = Path()
-        let radius: CGFloat = 2.5
-        path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.midX - radius, y: rect.minY + radius))
+        let top = rect.minY + arrowHeight
+        let r = cornerRadius
+        let half = arrowWidth / 2
+
+        path.move(to: CGPoint(x: rect.minX + r, y: top))
+        path.addLine(to: CGPoint(x: rect.midX - half, y: top))
+        path.addLine(to: CGPoint(x: rect.midX - tipRadius, y: rect.minY + tipRadius))
         path.addQuadCurve(
-            to: CGPoint(x: rect.midX + radius, y: rect.minY + radius),
+            to: CGPoint(x: rect.midX + tipRadius, y: rect.minY + tipRadius),
             control: CGPoint(x: rect.midX, y: rect.minY)
         )
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.midX + half, y: top))
+        path.addLine(to: CGPoint(x: rect.maxX - r, y: top))
+        path.addArc(center: CGPoint(x: rect.maxX - r, y: top + r), radius: r,
+                    startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - r))
+        path.addArc(center: CGPoint(x: rect.maxX - r, y: rect.maxY - r), radius: r,
+                    startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false)
+        path.addLine(to: CGPoint(x: rect.minX + r, y: rect.maxY))
+        path.addArc(center: CGPoint(x: rect.minX + r, y: rect.maxY - r), radius: r,
+                    startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
+        path.addLine(to: CGPoint(x: rect.minX, y: top + r))
+        path.addArc(center: CGPoint(x: rect.minX + r, y: top + r), radius: r,
+                    startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
         path.closeSubpath()
         return path
     }
@@ -61,107 +71,89 @@ struct MenuBarContentView: View {
     var dismissPopover: @MainActor () -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: 10) {
             captureGrid
-                .padding(.horizontal, 10)
-                .padding(.top, 10)
-                .padding(.bottom, 8)
 
-            TrayDivider()
-
-            utilityGrid
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+            utilityStack
 
             if PinnedScreenshotController.shared.hasPinnedWindows {
-                TrayDivider()
-
-                TrayFullWidthButton(title: "Unpin All", icon: "pin.slash") {
+                TrayFullWidthButton(title: "Unpin All Windows", icon: "pin.slash") {
                     PinnedScreenshotController.shared.unpinAll()
                     dismissPopover()
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
             }
 
             TrayDivider()
 
             footerGrid
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
 
             versionLabel
-                .padding(.bottom, 8)
         }
-        .frame(width: 290)
+        .padding(.horizontal, 12)
+        .padding(.top, 12)
+        .padding(.bottom, 10)
+        .frame(width: 296)
     }
 
     // MARK: - Capture Grid
 
+    private static let columns = [
+        GridItem(.flexible(), spacing: 6),
+        GridItem(.flexible(), spacing: 6),
+    ]
+
     private var captureGrid: some View {
-        let columns = [
-            GridItem(.flexible(), spacing: 6),
-            GridItem(.flexible(), spacing: 6),
-        ]
+        VStack(spacing: 6) {
+            LazyVGrid(columns: Self.columns, spacing: 6) {
+                TrayGridButton(title: "Region", icon: "rectangle.dashed", action: .region) {
+                    dismissAndRun(.region)
+                }
 
-        return LazyVGrid(columns: columns, spacing: 6) {
-            TrayGridButton(title: "Region", icon: "rectangle.dashed", shortcut: "\u{2318}4") {
-                dismissAndRun(.region)
-            }
+                TrayGridButton(title: "Screen", icon: "desktopcomputer", action: .fullscreen) {
+                    dismissAndRun(.fullscreen)
+                }
 
-            TrayGridButton(title: "Screen", icon: "desktopcomputer", shortcut: "\u{2318}3") {
-                dismissAndRun(.fullscreen)
-            }
+                TrayGridButton(title: "Window", icon: "macwindow", action: .window) {
+                    dismissAndRun(.window)
+                }
 
-            TrayGridButton(title: "Window", icon: "macwindow") {
-                dismissAndRun(.window)
-            }
-
-            TrayGridButton(title: "Pick Color", icon: "eyedropper") {
-                dismissAndRun(.colorPicker)
-            }
-
-            TrayGridMenu(title: "Record", icon: "record.circle", menuItems: [
-                TrayMenuItem(title: "Full Screen", icon: "desktopcomputer") {
-                    nonisolated(unsafe) let screen = originScreen
+                TrayGridButton(title: "Record", icon: "record.circle", action: .recordingOptions) {
                     dismissPopover()
-                    Task.detached {
-                        try? await Task.sleep(nanoseconds: 200_000_000)
-                        await startRecording(mode: .fullScreen, on: screen)
-                    }
-                },
-                TrayMenuItem(title: "Area", icon: "rectangle.dashed") {
-                    nonisolated(unsafe) let screen = originScreen
-                    dismissPopover()
-                    Task.detached {
-                        try? await Task.sleep(nanoseconds: 200_000_000)
-                        await startRecording(mode: .area, on: screen)
-                    }
-                },
-            ])
+                    RecordingBarPresenter.shared.showPicker(recordingOptions: true)
+                }
+            }
+
+            TrayGridButton(title: "Scrolling Capture", icon: "rectangle.expand.vertical", action: .scrollCapture) {
+                dismissAndRun(.scrollCapture)
+            }
+            .accessibilityIdentifier("scrollCaptureStart")
         }
     }
 
     // MARK: - Utility Grid
 
-    private var utilityGrid: some View {
-        let columns = [
-            GridItem(.flexible(), spacing: 6),
-            GridItem(.flexible(), spacing: 6),
-        ]
+    private var utilityStack: some View {
+        VStack(spacing: 6) {
+            LazyVGrid(columns: Self.columns, spacing: 6) {
+                TrayGridButton(title: "OCR", icon: "doc.text.viewfinder", action: .ocr) {
+                    dismissAndRun(.ocr)
+                }
 
-        return LazyVGrid(columns: columns, spacing: 6) {
-            TrayGridButton(title: "OCR", icon: "doc.text.viewfinder", shortcut: "\u{2318}O") {
-                dismissAndRun(.ocr)
+                TrayGridButton(title: "Pick Color", icon: "eyedropper", action: .colorPicker) {
+                    dismissAndRun(.colorPicker)
+                }
             }
 
-            TrayGridButton(title: "History", icon: "clock.arrow.circlepath", shortcut: "\u{2318}\u{21E7}H") {
-                nonisolated(unsafe) let screen = originScreen
+            TrayGridButton(title: "History", icon: "clock.arrow.circlepath", action: .history) {
+                let screen = originScreen
                 dismissPopover()
-                Task.detached {
-                    try? await Task.sleep(nanoseconds: 200_000_000)
-                    await CaptureHistoryOverlay.shared.show(on: screen)
-                }
+                DispatchQueue.main.async { CaptureHistoryOverlay.shared.toggle(on: screen) }
+            }
+
+            TrayFullWidthButton(title: "Media Gallery", icon: "photo.on.rectangle") {
+                let screen = originScreen
+                dismissPopover()
+                DispatchQueue.main.async { MediaGalleryWindowController.shared.open(on: screen) }
             }
         }
     }
@@ -169,17 +161,12 @@ struct MenuBarContentView: View {
     // MARK: - Footer
 
     private var footerGrid: some View {
-        let columns = [
-            GridItem(.flexible(), spacing: 6),
-            GridItem(.flexible(), spacing: 6),
-        ]
-
-        return LazyVGrid(columns: columns, spacing: 6) {
-            TrayGridButton(title: "Settings", icon: "gearshape", shortcut: "\u{2318},") {
+        LazyVGrid(columns: Self.columns, spacing: 6) {
+            TrayGridButton(title: "Settings", icon: "gearshape") {
                 openSettings()
             }
 
-            TrayGridButton(title: "Quit", icon: "power", shortcut: "\u{2318}Q") {
+            TrayGridButton(title: "Quit", icon: "power") {
                 NSApplication.shared.terminate(nil)
             }
         }
@@ -189,17 +176,24 @@ struct MenuBarContentView: View {
 
     private var versionLabel: some View {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-        return HStack(spacing: 4) {
+        let update = AppUpdater.shared.latestAvailableVersion
+
+        return HStack(spacing: 5) {
             Text("Version \(version)")
                 .font(.system(size: 10))
-                .foregroundStyle(.quaternary)
+                .foregroundStyle(.tertiary)
 
-            if AppUpdater.shared.latestAvailableVersion != nil {
-                Circle()
-                    .fill(.blue)
-                    .frame(width: 6, height: 6)
+            if let update {
+                Text("\u{00B7}")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+
+                Text("\(update) available in Settings")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.tint)
             }
         }
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - Actions
@@ -209,10 +203,9 @@ struct MenuBarContentView: View {
     }
 
     private func dismissAndRun(_ action: ShortcutService.Action) {
-        nonisolated(unsafe) let screen = originScreen
+        let screen = ActiveDisplayResolver.screenForScreenshotCapture() ?? originScreen
         dismissPopover()
-        Task.detached {
-            try? await Task.sleep(nanoseconds: 200_000_000)
+        Task { @MainActor in
             await CaptureOrchestrator.shared.performCapture(action, on: screen)
         }
     }
@@ -223,28 +216,6 @@ struct MenuBarContentView: View {
         SettingsWindowController.shared.open(on: screen)
     }
 
-    private enum RecordingMode {
-        case fullScreen, area
-    }
-
-    @MainActor
-    private func startRecording(mode: RecordingMode = .fullScreen, on screen: NSScreen? = nil) async {
-        do {
-            let started: Bool
-            switch mode {
-            case .fullScreen:
-                started = try await ScreenRecordingManager.shared.startFullScreenRecording(on: screen)
-            case .area:
-                started = try await ScreenRecordingManager.shared.startAreaRecording()
-            }
-            if started {
-                RecordingStatusBarController.shared.show(on: screen)
-            }
-        } catch {
-            print("Recording failed: \(error.localizedDescription)")
-        }
-    }
-
 }
 
 // MARK: - Grid Button
@@ -252,228 +223,62 @@ struct MenuBarContentView: View {
 struct TrayGridButton: View {
     let title: String
     let icon: String
-    var shortcut: String? = nil
-    let action: () -> Void
+    var action: ShortcutService.Action? = nil
+    let perform: () -> Void
 
     @State private var isHovered = false
 
+    private var shortcut: ShortcutService.Shortcut? {
+        action.flatMap { ShortcutService.shared.effectiveShortcut(for: $0) }
+    }
+
     var body: some View {
-        Button(action: action) {
+        Button(action: perform) {
             HStack(spacing: 6) {
                 Image(systemName: icon)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.primary.opacity(0.7))
+                    .foregroundStyle(.secondary)
                     .frame(width: 16)
 
                 Text(title)
                     .font(.system(size: 12, weight: .medium))
-                    .lineLimit(1)
+                    .fixedSize()
 
                 Spacer(minLength: 2)
 
                 if let shortcut {
-                    Text(shortcut)
-                        .font(.system(size: 9, weight: .medium, design: .rounded))
-                        .foregroundStyle(.primary.opacity(0.25))
+                    Text(shortcut.displayString)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.tertiary)
+                        .fixedSize()
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isHovered ? Color.primary.opacity(0.15) : Color.primary.opacity(0.08))
-            )
+            .padding(.horizontal, 9)
+            .frame(height: 32)
+            .background(TrayButtonBackground(isHovered: isHovered))
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TrayButtonStyle())
         .onHover { isHovered = $0 }
+        .accessibilityLabel(title)
+        .accessibilityValue(shortcut?.accessibilityDescription ?? "")
     }
 }
 
-// MARK: - Grid Menu (dropdown matching grid button style via NSMenu)
+private struct TrayButtonBackground: View {
+    let isHovered: Bool
 
-struct TrayGridMenu: NSViewRepresentable {
-    let title: String
-    let icon: String
-    let menuItems: [TrayMenuItem]
-
-    func makeNSView(context: Context) -> TrayGridMenuButton {
-        let button = TrayGridMenuButton(title: title, icon: icon, menuItems: menuItems)
-        return button
-    }
-
-    func updateNSView(_ nsView: TrayGridMenuButton, context: Context) {
-        nsView.menuItems = menuItems
+    var body: some View {
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(Color.primary.opacity(isHovered ? 0.14 : 0.06))
+            .animation(.easeOut(duration: 0.12), value: isHovered)
     }
 }
 
-struct TrayMenuItem {
-    let title: String
-    let icon: String
-    let action: () -> Void
-    var isDestructive: Bool = false
-    var isSeparator: Bool = false
-    var isDisabled: Bool = false
-    var submenu: [TrayMenuItem]? = nil
-
-    static func separator() -> TrayMenuItem {
-        TrayMenuItem(title: "", icon: "", action: {}, isSeparator: true)
-    }
-}
-
-final class TrayGridMenuButton: NSView {
-    var menuItems: [TrayMenuItem]
-    private let titleText: String
-    private let iconName: String
-    private var isHovered = false
-    private var trackingArea: NSTrackingArea?
-
-    init(title: String, icon: String, menuItems: [TrayMenuItem]) {
-        self.titleText = title
-        self.iconName = icon
-        self.menuItems = menuItems
-        super.init(frame: .zero)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override var intrinsicContentSize: NSSize {
-        NSSize(width: NSView.noIntrinsicMetric, height: 32)
-    }
-
-    override func updateTrackingAreas() {
-        if let existing = trackingArea { removeTrackingArea(existing) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
-        addTrackingArea(area)
-        trackingArea = area
-        super.updateTrackingAreas()
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        needsDisplay = true
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        needsDisplay = true
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        let menu = NSMenu()
-        for item in menuItems {
-            if item.isSeparator {
-                menu.addItem(.separator())
-                continue
-            }
-            if let submenuItems = item.submenu {
-                let parentItem = NSMenuItem(title: item.title, action: nil, keyEquivalent: "")
-                if let img = NSImage(systemSymbolName: item.icon, accessibilityDescription: nil) {
-                    parentItem.image = img
-                }
-                let sub = NSMenu()
-                for subItem in submenuItems {
-                    if subItem.isSeparator {
-                        sub.addItem(.separator())
-                        continue
-                    }
-                    let mi = NSMenuItem(title: subItem.title, action: #selector(menuAction(_:)), keyEquivalent: "")
-                    mi.target = self
-                    mi.representedObject = subItem.action
-                    if let img = NSImage(systemSymbolName: subItem.icon, accessibilityDescription: nil) {
-                        mi.image = img
-                    }
-                    if subItem.isDestructive {
-                        mi.attributedTitle = NSAttributedString(string: subItem.title, attributes: [.foregroundColor: NSColor.systemRed])
-                    }
-                    mi.isEnabled = !subItem.isDisabled
-                    sub.addItem(mi)
-                }
-                parentItem.submenu = sub
-                menu.addItem(parentItem)
-            } else {
-                let mi = NSMenuItem(title: item.title, action: #selector(menuAction(_:)), keyEquivalent: "")
-                mi.target = self
-                mi.representedObject = item.action
-                if let img = NSImage(systemSymbolName: item.icon, accessibilityDescription: nil) {
-                    mi.image = img
-                }
-                if item.isDestructive {
-                    mi.attributedTitle = NSAttributedString(string: item.title, attributes: [.foregroundColor: NSColor.systemRed])
-                }
-                mi.isEnabled = !item.isDisabled
-                menu.addItem(mi)
-            }
-        }
-        let point = NSPoint(x: 0, y: bounds.height + 4)
-        menu.popUp(positioning: nil, at: point, in: self)
-    }
-
-    @objc private func menuAction(_ sender: NSMenuItem) {
-        if let action = sender.representedObject as? () -> Void {
-            action()
-        }
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let bgColor: NSColor = isHovered
-            ? NSColor.labelColor.withAlphaComponent(0.15)
-            : NSColor.labelColor.withAlphaComponent(0.08)
-
-        let path = NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8)
-        bgColor.setFill()
-        path.fill()
-
-        let iconColor = NSColor.labelColor.withAlphaComponent(0.7)
-        let iconConfig = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
-
-        let iconX: CGFloat = 8
-        let textX: CGFloat = 30
-        let chevronWidth: CGFloat = 20
-        let centerY = bounds.midY
-
-        if let img = NSImage(systemSymbolName: iconName, accessibilityDescription: nil)?
-            .withSymbolConfiguration(iconConfig) {
-            let tinted = tintImage(img, color: iconColor)
-            let imgSize = tinted.size
-            let imgRect = NSRect(x: iconX, y: centerY - imgSize.height / 2, width: imgSize.width, height: imgSize.height)
-            tinted.draw(in: imgRect)
-        }
-
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-            .foregroundColor: NSColor.labelColor,
-        ]
-        let textSize = (titleText as NSString).size(withAttributes: attrs)
-        let textPoint = NSPoint(x: textX, y: centerY - textSize.height / 2)
-        (titleText as NSString).draw(at: textPoint, withAttributes: attrs)
-
-        let chevronColor = NSColor.labelColor.withAlphaComponent(0.25)
-        let chevronConfig = NSImage.SymbolConfiguration(pointSize: 8, weight: .bold)
-        if let chevron = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
-            .withSymbolConfiguration(chevronConfig) {
-            let tinted = tintImage(chevron, color: chevronColor)
-            let chevronSize = tinted.size
-            let chevronRect = NSRect(
-                x: bounds.maxX - chevronWidth,
-                y: centerY - chevronSize.height / 2,
-                width: chevronSize.width,
-                height: chevronSize.height
-            )
-            tinted.draw(in: chevronRect)
-        }
-    }
-
-    private func tintImage(_ image: NSImage, color: NSColor) -> NSImage {
-        let tinted = image.copy() as! NSImage
-        tinted.isTemplate = false
-        tinted.lockFocus()
-        color.set()
-        let rect = NSRect(origin: .zero, size: tinted.size)
-        rect.fill(using: .sourceAtop)
-        tinted.unlockFocus()
-        return tinted
+private struct TrayButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
 
@@ -491,7 +296,7 @@ private struct TrayFullWidthButton: View {
             HStack(spacing: 6) {
                 Image(systemName: icon)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.primary.opacity(0.7))
+                    .foregroundStyle(.secondary)
                     .frame(width: 16)
 
                 Text(title)
@@ -499,15 +304,12 @@ private struct TrayFullWidthButton: View {
 
                 Spacer()
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isHovered ? Color.primary.opacity(0.15) : Color.primary.opacity(0.08))
-            )
+            .padding(.horizontal, 9)
+            .frame(height: 32)
+            .background(TrayButtonBackground(isHovered: isHovered))
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TrayButtonStyle())
         .onHover { isHovered = $0 }
     }
 }
@@ -517,6 +319,6 @@ private struct TrayFullWidthButton: View {
 private struct TrayDivider: View {
     var body: some View {
         Divider()
-            .padding(.horizontal, 12)
+            .opacity(0.6)
     }
 }

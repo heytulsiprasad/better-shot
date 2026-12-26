@@ -6,27 +6,33 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     static let shared = SettingsWindowController()
 
     private var window: NSWindow?
+    private let navigation = SettingsNavigation()
+
+    var hasOpenWindow: Bool { window != nil }
 
     private override init() { super.init() }
 
-    func open(on screen: NSScreen? = nil) {
-        if let existing = window, existing.isVisible {
-            existing.orderFrontRegardless()
+    func open(on screen: NSScreen? = nil, section: SettingsSection? = nil) {
+        if let window {
+            if let section { navigation.page = section }
+            if window.isMiniaturized { window.deminiaturize(nil) }
             NSApp.activate(ignoringOtherApps: true)
-            existing.makeKeyAndOrderFront(nil)
+            window.makeKeyAndOrderFront(nil)
             return
         }
 
-        let hostingView = NSHostingView(rootView: PreferencesView())
+        navigation.page = section ?? .home
+        let controller = NSHostingController(rootView: PreferencesView(navigation: navigation) { [weak self] in
+            self?.window?.title = $0.title
+        })
 
-        let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 680, height: 560),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        win.contentView = hostingView
-        win.title = "Settings"
+        let win = NSWindow(contentViewController: controller)
+        win.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        win.setContentSize(NSSize(width: 820, height: 660))
+        win.minSize = NSSize(width: 780, height: 620)
+        win.titlebarAppearsTransparent = true
+        win.toolbarStyle = .unified
+        win.title = navigation.page.title
         win.isReleasedWhenClosed = false
         win.delegate = self
         win.collectionBehavior = [.transient, .moveToActiveSpace]
@@ -36,19 +42,18 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         window = win
 
         win.orderFrontRegardless()
-        NSApp.setActivationPolicy(.regular)
+        AppActivationPolicy.enter()
         win.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func close() {
+        window?.performClose(nil)
     }
 
     func windowWillClose(_ notification: Notification) {
+        guard notification.object as? NSWindow === window else { return }
         window = nil
-        DispatchQueue.main.async {
-            if !EditorWindowController.shared.hasOpenWindows
-                && !VideoEditorWindowController.shared.hasOpenWindow {
-                NSApp.setActivationPolicy(.accessory)
-            }
-        }
+        AppActivationPolicy.leave()
     }
 
     private func centerOnCurrentScreen(_ window: NSWindow, preferring preferred: NSScreen? = nil) {

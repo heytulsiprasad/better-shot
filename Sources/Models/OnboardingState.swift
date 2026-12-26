@@ -1,0 +1,44 @@
+import Foundation
+
+/// Completion is independent of app releases; updates never repeat completed setup.
+enum OnboardingState {
+    static let currentVersion = 2
+    static let seenVersionKey = "bs_onboardingSeenVersion"
+    static let stepKey = "bs_onboardingStep"
+
+    /// An install that predates onboarding: it has preferences but no marker.
+    static func isUnmarkedUpgrade(defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: seenVersionKey) == nil && defaults.dictionaryRepresentation().keys.contains {
+            $0.hasPrefix("bs_") || $0.hasPrefix("recordingStudio.")
+        }
+    }
+
+    /// Run before launch migrations create preferences. Returns true only for a new install,
+    /// not a permission restart or an upgrade with unfinished setup.
+    @discardableResult
+    static func prepareForLaunch(defaults: UserDefaults = .standard) -> Bool {
+        guard defaults.object(forKey: seenVersionKey) == nil else { return false }
+        let existingUser = isUnmarkedUpgrade(defaults: defaults)
+        defaults.set(existingUser ? currentVersion : 0, forKey: seenVersionKey)
+        return !existingUser
+    }
+
+    /// A saved step means setup was interrupted, such as by a permission restart.
+    static func shouldPresent(defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: stepKey) != nil || defaults.integer(forKey: seenVersionKey) == 0
+    }
+
+    static func savedStep(defaults: UserDefaults = .standard) -> Int {
+        defaults.integer(forKey: stepKey)
+    }
+
+    static func save(step: Int, defaults: UserDefaults = .standard) {
+        defaults.set(step, forKey: stepKey)
+    }
+
+    /// Closing and skipping count as seen, so an optional introduction never nags.
+    static func markSeen(defaults: UserDefaults = .standard) {
+        defaults.set(max(currentVersion, defaults.integer(forKey: seenVersionKey)), forKey: seenVersionKey)
+        defaults.removeObject(forKey: stepKey)
+    }
+}

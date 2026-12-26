@@ -1,0 +1,50 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Release build
+    # An Intel image with Xcode 26 and its macOS 26 SDK; see checks.yml for why.
+    # The Release build is universal, so it still compiles for Apple silicon.
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          sw_vers
+
+      # Homebrew has no ready-made package for this system and would compile it for minutes.
+      - name: Install XcodeGen
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.45.4/xcodegen.zip
+          echo "090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP" && echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+
+      # `make release` already builds unsigned (CODE_SIGN_IDENTITY=""
+      # CODE_SIGNING_REQUIRED=NO), so it works without the maintainer's
+      # Developer ID. `make build` does not — it inherits DEVELOPMENT_TEAM
+      # from project.yml and fails on any fork.
+      - name: Build
+        run: make release
+
+      - name: Confirm the app was produced
+        run: |
+          app=".build/Build/Products/Release/BetterShot.app"
+          test -d "$app" || { echo "::error::$app was not produced"; exit 1; }
+          archs=$(lipo -archs "$app/Contents/MacOS/BetterShot")
+          [[ $archs == *arm64* && $archs == *x86_64* ]] || { echo "::error::the app is for $archs only"; exit 1; }
+          echo "Built $app for $archs"

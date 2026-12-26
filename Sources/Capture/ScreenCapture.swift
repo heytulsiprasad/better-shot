@@ -1,5 +1,4 @@
 import AppKit
-import Vision
 import CoreGraphics
 
 @MainActor
@@ -13,9 +12,6 @@ final class ScreenCapture {
 
     // MARK: - Fullscreen 
 
-    /// Captures one whole display. Without an explicit `screen`, targets the display
-    /// under the cursor — `screencapture` defaults to the main display otherwise,
-    /// which is wrong on a multi-display setup.
     func captureFullscreen(on screen: NSScreen? = nil) async throws -> URL? {
         guard !isCapturing else { return nil }
         isCapturing = true
@@ -24,99 +20,120 @@ final class ScreenCapture {
         try? await Task.sleep(for: .milliseconds(200))
 
         let tempPath = makeTempPath()
-        var args = ["-x"]
-        if let target = screen ?? NSScreen.underCursor ?? NSScreen.main {
-            args += ["-D", String(target.screencaptureDisplayIndex)]
+        var args = ["-x", "-t", "png"]
+        // Without -D, screencapture always grabs the main display, regardless
+        // of which one is actually active -- so on a multi-monitor setup a
+        // capture triggered with the mouse on a secondary screen would
+        // silently save the wrong display's content while the preview card
+        // still showed up on the right one. Resolve the same screen the
+        // caller already picked (or fall back to the same follow-mouse /
+        // pinned-display resolution the preview card uses) and target it
+        // explicitly.
+        let targetDisplayID = screen.flatMap(ActiveDisplayResolver.displayID(for:))
+            ?? ActiveDisplayResolver.screenForScreenshotCapture().flatMap(ActiveDisplayResolver.displayID(for:))
+        if let targetDisplayID, let index = ActiveDisplayResolver.screencaptureDisplayIndex(for: targetDisplayID) {
+            args.append(contentsOf: ["-D", String(index)])
+        } else {
+            // Falling through here means screencapture grabs the main
+            // display regardless of which one was actually active -- the
+            // exact silent-wrong-display bug this whole fix exists to
+            // prevent. Only expected to happen in a narrow race (e.g. the
+            // target display disconnected between resolution and the sleep
+            // above), but it should be diagnosable if it does.
+            print("BetterShot: could not resolve target display for -D; screencapture will fall back to the main display")
         }
-        args += ["-t", "png", tempPath]
+        args.append(tempPath)
 
-        let success = await runScreencapture(args)
+        let success = try await runScreencapture(args, output: tempPath)
         guard success, FileManager.default.fileExists(atPath: tempPath) else { return nil }
         return URL(fileURLWithPath: tempPath)
     }
 
     // MARK: - Region
 
+    /// Uses the native macOS selector when enabled, else BetterShot's, over a frozen frame when that setting is on.
     func captureRegion() async throws -> URL? {
         guard !isCapturing else { return nil }
         isCapturing = true
         defer { isCapturing = false }
 
+        if AppPreferences.nativeRegionSelector {
+            return try await interactiveShot(window: false, includeShadow: false)
+        }
+
+        var frozenFrames = AppPreferences.freezeScreenDuringRegionCapture ? try await FrozenScreenCapture.capture() : [:]
+        switch await RegionSelectionOverlay().selectRegion(frozenFrames: frozenFrames) {
+        case .cancelled:
+            return nil
+        case .window:
+            frozenFrames.removeAll()
+            return try await interactiveShot(window: true, includeShadow: false)
+        case .region(let selection):
+            if !frozenFrames.isEmpty {
+                guard let frame = frozenFrames[selection.displayID], frame.pointsRect == CGDisplayBounds(selection.displayID) else {
+                    throw NSError(domain: "BetterShot.FrozenScreenCapture", code: 2, userInfo: [
+                        NSLocalizedDescriptionKey: "The selected display changed during capture. Try capturing again."
+                    ])
+                }
+                frozenFrames.removeAll()
+                let url = URL(fileURLWithPath: makeTempPath())
+                try await Task.detached(priority: .userInitiated) {
+                    try frame.writePNG(in: selection.pointsRect, to: url)
+                }.value
+                return url
+            }
+            return try await regionShot(selection.pointsRect)
+        }
+    }
+
+    /// Captures the remembered rectangle straight away, no selection overlay.
+    func captureLastRegion() async throws -> URL? {
+        guard !isCapturing, let globalRect = AppPreferences.lastRegionRect else { return nil }
+        isCapturing = true
+        defer { isCapturing = false }
+        let pointsRect = RegionGeometry.pointsRect(global: globalRect, primaryHeight: CGDisplayBounds(CGMainDisplayID()).height)
+        return try await regionShot(pointsRect)
+    }
+
+    private func regionShot(_ pointsRect: CGRect) async throws -> URL? {
+        try? await Task.sleep(for: .milliseconds(80))
         let tempPath = makeTempPath()
-        let success = await runScreencapture(["-s", "-x", "-t", "png", tempPath])
+        let region = RegionGeometry.screencaptureArgument(pointsRect)
+        let success = try await runScreencapture(["-R", region, "-x", "-t", "png", tempPath], output: tempPath)
         guard success, FileManager.default.fileExists(atPath: tempPath) else { return nil }
         return URL(fileURLWithPath: tempPath)
     }
 
-    // MARK: - Window (CLI screencapture -w)
+    // MARK: - Window
 
     func captureWindow(includeShadow: Bool = false) async throws -> URL? {
         guard !isCapturing else { return nil }
         isCapturing = true
         defer { isCapturing = false }
+        return try await interactiveShot(window: true, includeShadow: includeShadow)
+    }
 
+    private func interactiveShot(window: Bool, includeShadow: Bool) async throws -> URL? {
         let tempPath = makeTempPath()
-        var args = ["-w"]
-        if !includeShadow { args.append("-o") }
-        args.append(contentsOf: ["-x", "-t", "png", tempPath])
-
-        let success = await runScreencapture(args)
+        var arguments = ["-i", "-x", "-t", "png"]
+        if window { arguments.append("-w") }
+        if !includeShadow { arguments.append("-o") }
+        arguments.append(tempPath)
+        let success = try await runScreencapture(arguments, output: tempPath)
         guard success, FileManager.default.fileExists(atPath: tempPath) else { return nil }
         return URL(fileURLWithPath: tempPath)
     }
 
     // MARK: - OCR Region
 
-    func captureAndOCR() async throws -> String? {
-        guard let url = try await captureRegion() else { return nil }
+    func captureAndOCR(onRecognizing: () -> Void = {}) async throws -> String? {
+        guard !isCapturing else { return nil }
+        isCapturing = true
+        defer { isCapturing = false }
+        guard let url = try await interactiveShot(window: false, includeShadow: false) else { return nil }
         defer { try? FileManager.default.removeItem(at: url) }
-
-        guard let image = NSImage(contentsOf: url),
-              let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-            return nil
-        }
-
-        return try await recognizeContent(in: cgImage)
-    }
-
-    private func recognizeContent(in image: CGImage) async throws -> String {
-        return try await withCheckedThrowingContinuation { continuation in
-            let textRequest = VNRecognizeTextRequest()
-            textRequest.recognitionLevel = .accurate
-            textRequest.usesLanguageCorrection = true
-
-            let barcodeRequest = VNDetectBarcodesRequest()
-
-            let handler = VNImageRequestHandler(cgImage: image)
-            do {
-                try handler.perform([textRequest, barcodeRequest])
-
-                var parts: [String] = []
-
-                // QR/Barcode results first
-                if let barcodeResults = barcodeRequest.results {
-                    for barcode in barcodeResults {
-                        if let payload = barcode.payloadStringValue, !payload.isEmpty {
-                            parts.append(payload)
-                        }
-                    }
-                }
-
-                // Text results
-                if let textResults = textRequest.results {
-                    let text = textResults
-                        .compactMap { $0.topCandidates(1).first?.string }
-                        .joined(separator: "\n")
-                    if !text.isEmpty {
-                        parts.append(text)
-                    }
-                }
-
-                continuation.resume(returning: parts.joined(separator: "\n"))
-            } catch {
-                continuation.resume(throwing: error)
-            }
-        }
+        onRecognizing()
+        return try await ImageTextRecognizer.recognizeContent(at: url)
     }
 
     // MARK: - Sound
@@ -133,52 +150,24 @@ final class ScreenCapture {
     // MARK: - Helpers
 
     private func makeTempPath() -> String {
-        let dir = NSTemporaryDirectory()
-        let stamp = Int(Date().timeIntervalSince1970 * 1000)
-        return "\(dir)bettershot_\(stamp).png"
+        ScreenshotFileNaming.scratchURL("Capture", extension: "png").path
     }
 
-    private func runScreencapture(_ arguments: [String]) async -> Bool {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-                process.arguments = arguments
-                do {
-                    try process.run()
-                    process.waitUntilExit()
-                    continuation.resume(returning: process.terminationStatus == 0)
-                } catch {
-                    continuation.resume(returning: false)
-                }
-            }
+    private func runScreencapture(_ arguments: [String], output: String) async throws -> Bool {
+        switch try await ScreencaptureRunner.run(arguments, output: output) {
+        case .saved: true
+        case let .exited(status, diagnostic): try Self.validateCommandResult(status: status, diagnostic: diagnostic)
         }
     }
-}
 
-// MARK: - Display targeting
-
-extension NSScreen {
-    /// The display the pointer is on — what "capture the screen I'm working on" means
-    /// when several are connected. Nil only if the pointer is between display bounds.
-    static var underCursor: NSScreen? {
-        let mouse = NSEvent.mouseLocation
-        return screens.first { $0.frame.contains(mouse) }
+    /// Interactive cancellation has no diagnostic; actual failures must reach the user.
+    nonisolated static func validateCommandResult(status: Int32, diagnostic: String) throws -> Bool {
+        if status == 0 { return true }
+        let message = diagnostic.trimmingCharacters(in: .whitespacesAndNewlines)
+        if status == 1 && message.isEmpty { return false }
+        throw NSError(domain: "BetterShot.ScreenCapture", code: Int(status), userInfo: [
+            NSLocalizedDescriptionKey: "\(message.isEmpty ? "macOS could not create the screenshot." : message) Try again. If this continues, quit and reopen BetterShot and check Screen & System Audio Recording permission in System Settings."
+        ])
     }
 
-    var displayID: CGDirectDisplayID {
-        deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
-            ?? CGMainDisplayID()
-    }
-
-    /// 1-based index for `screencapture -D` (1 = main). That flag indexes
-    /// `CGGetActiveDisplayList`, whose order is not `NSScreen.screens` order, so
-    /// resolve through the display ID rather than assuming the two line up.
-    var screencaptureDisplayIndex: Int {
-        var count: UInt32 = 0
-        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return 1 }
-        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
-        guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return 1 }
-        return ids.firstIndex(of: displayID).map { $0 + 1 } ?? 1
-    }
 }
