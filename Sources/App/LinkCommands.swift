@@ -126,8 +126,7 @@ enum LinkCommands {
             RecordingCaptureEntry.recordFullscreen(display)
             return
         }
-        await CaptureCountdownPresenter.shared.runIfNeeded(seconds: BetterShotPreferences.recordingStartDelaySeconds, displayID: displayID)
-        ScreenRecordingManager.shared.startRecording(source: ScreenRecordingSource(kind: .area(display: display, rect: area)))
+        RecordingCaptureEntry.start(ScreenRecordingSource(kind: .area(display: display, rect: area)), countdownOn: displayID)
     }
 
     private static func refuse(_ problem: String, on screen: NSScreen?) {

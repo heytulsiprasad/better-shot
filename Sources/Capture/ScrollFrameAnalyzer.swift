@@ -273,8 +273,9 @@ nonisolated enum ScrollFrameAnalyzer {
         func isLikely(_ shift: Int) -> Bool {
             let (fitting, contradicting) = lines.compare(at: shift)!
             if !isKnown || abs(shift - way) <= nearly { return true }
-            // Prices and clocks change on a page that rests.
-            return shift == 0 ? lines.still >= contradicting : fitting >= (3 * fitting >= around.count ? 2 : 5) * contradicting
+            // After a way longer than the view, the page can also have passed by unseen.
+            if shift == 0 { return lines.rests && (abs(way) < around.count || lines.still >= 4 * contradicting) }
+            return fitting >= (3 * fitting >= around.count ? 2 : 5) * contradicting
         }
         let found = isSmall ? nil : (changed.count > current.height / 4 ? findShift(of: columns, in: changed) : nil)
             ?? (around.count > changed.count ? findShift(of: columns, in: around) : nil)
@@ -325,34 +326,53 @@ nonisolated enum ScrollFrameAnalyzer {
     /// The rows of the new frame that show letters or lines, in each quarter of its width. What fits without a movement is not
     /// among them: it is pinned, or the page rests.
     private struct Lines {
-        /// `paper` is the most frequent brightness in the row.
-        private var parts: [(columns: ArraySlice<ChangedColumn>, rows: [(row: Int, paper: Int)])] = []
-        /// How many rows with letters or lines have not changed.
-        private(set) var still = 0
+        /// `paper` is the most frequent brightness in the row. `still` counts the rows with letters that have not changed.
+        private var parts: [(columns: ArraySlice<ChangedColumn>, rows: [(row: Int, paper: Int)], still: Int)] = []
         let moving: ClosedRange<Int>
+        var still: Int { parts.reduce(0) { $0 + $1.still } }
 
         init(of columns: [ChangedColumn], in moving: ClosedRange<Int>) {
             self.moving = moving
             let width = max(1, columns.count / 4)
             for left in stride(from: 0, through: columns.count - width, by: width) {
                 let part = columns[left..<left + width]
-                var rows: [(row: Int, paper: Int)] = []
-                for row in moving where part.lazy.filter({ $0.newEdges[row + 1] > $0.newEdges[row] }).count >= 2 {
+                // One word can fill a narrow part, but not all of them.
+                let wide = width < 8 ? columns[...] : part
+                var (rows, still): ([(row: Int, paper: Int)], Int) = ([], 0)
+                for row in moving {
+                    func edges(_ columns: ArraySlice<ChangedColumn>) -> Int { columns.lazy.filter { $0.newEdges[row + 1] > $0.newEdges[row] }.count }
+                    guard edges(part) >= 2 else { continue }
                     guard part.contains(where: { abs($0.new[row] - $0.old[row]) > 8 }) else {
-                        still += 1
+                        // The lines of a sheet are in the same place again after a way of whole rows.
+                        if 4 * edges(wide) < 3 * wide.count { still += 1 }
                         continue
                     }
                     let values = part.map { $0.new[row] }
                     rows.append((row, values.max { a, b in values.filter { abs($0 - a) <= 8 }.count < values.filter { abs($0 - b) <= 8 }.count }!))
                 }
-                parts.append((part, rows))
+                parts.append((part, rows, still))
             }
+        }
+
+        /// Whether the page rests while prices or a clock change on it. A side bar rests too when the page beside it has moved. So
+        /// each quarter must show it, except for one word, and no other place may fit.
+        var rests: Bool {
+            let quarters = parts.map { part in
+                var quarter = self
+                quarter.parts = [part]
+                return quarter
+            }
+            let least = max(8, moving.count / 40), contradicting = quarters.map { $0.compare(at: 0)!.contradicting }
+            return zip(quarters, contradicting).allSatisfy { $0.still + least >= $1 } && still >= contradicting.reduce(0, +)
+                && !(1 - moving.count..<moving.count).contains { shift in
+                    shift != 0 && fitting(at: shift) >= least && quarters.reduce(0) { $0 + max(0, $1.score(at: shift) - $1.still) } >= least
+                }
         }
 
         /// How much speaks for a place.
         func score(at shift: Int) -> Int {
             let (fitting, contradicting) = compare(at: shift)!
-            return (shift == 0 ? still : fitting) - 2 * contradicting
+            return (shift != 0 ? fitting : rests ? still : 0) - 2 * contradicting
         }
 
         /// How many of them are in both frames and fit there, and how many contradict: they show other words on the same paper.

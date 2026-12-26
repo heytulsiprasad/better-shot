@@ -259,9 +259,12 @@ final class ScrollCaptureController {
         if !rightMarginDetected { detectRightMargin(current: frame, previous: previous) }
 
         let excludedRight = rightMarginPx
-        let (rows, forward, lateRows, isUnknown) = (pixels(way.all), pixels(way.forward), pixels(late), way.isGuess || isFollowed)
+        let (rows, forward, lateRows, isFollowed) = (pixels(way.all), pixels(way.forward), pixels(late), self.isFollowed)
+        let less = way.isGuess || isFollowed ? nil : forward
         let offset = await onCaptureQueue {
-            ScrollFrameAnalyzer.rowShift(current: frame, previous: previous, rightMarginPx: excludedRight, way: rows, less: isUnknown ? nil : forward)
+            ScrollFrameAnalyzer.rowShift(current: frame, previous: previous, rightMarginPx: excludedRight, way: rows, less: less)
+                // A key can have moved the page far from where the hand has left it.
+                ?? (isFollowed ? ScrollFrameAnalyzer.rowShift(current: frame, previous: previous, rightMarginPx: excludedRight) : nil)
         }
         guard isActive, !isCancelled, !Task.isCancelled else { return .unmatched }
         guard let offset else { return .lost }
@@ -272,7 +275,7 @@ final class ScrollCaptureController {
             let rest = min(max(rows - offset, min(0, lateRows)), max(0, lateRows))
             self.way.all += points(offset + rest) - way.all
             self.way.forward += points(min(forward, max(0, rest))) - way.forward
-            isFollowed = pixels(self.way.all) == offset
+            self.isFollowed = pixels(self.way.all) == offset
         }
         guard offset >= 0 else { return .above(-offset) }
         guard isNext else { return .tooSmall }

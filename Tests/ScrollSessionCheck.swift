@@ -347,7 +347,9 @@ private func checkScrollDirections(page: CGImage) async {
         expect(controller.stitchedPixelSize.height == 1120, "A page that follows late must be complete, got \(controller.stitchedPixelSize.height) after \(places)")
     }
     // After a short step of the hand, a key or the scroll bar moves the page. No event tells how far.
-    for (places, steps, height) in [([0, 30, 510], [30], 1150), ([0, 30, 510, 510], [30], 1150), ([0, 30, 300, 360, 360], [30, 0, 60], 1000)] as [([Int], [CGFloat], Int)] {
+    // The third time the hand first goes back.
+    for (places, steps, height) in [([0, 30, 510], [30], 1150), ([0, 30, 510, 510], [30], 1150), ([0, 300, 90, 90, 510], [300, -210], 1150),
+                                    ([0, 30, 300, 360, 360], [30, 0, 60], 1000)] as [([Int], [CGFloat], Int)] {
         let keyed = await capture(places.map { view(page, at: $0) { _ in } }, steps: steps.map { $0 / NSScreen.main!.backingScaleFactor })
         expect(keyed.map(rgba) == rgba(ScrollCaptureController.turned(page.cropping(to: CGRect(x: 0, y: 0, width: height, height: 400))!)!),
             "A page that a key has moved must be complete, got \(keyed?.height ?? 0) after \(places)")

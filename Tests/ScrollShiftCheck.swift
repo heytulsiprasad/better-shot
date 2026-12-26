@@ -122,6 +122,26 @@ enum ScrollShiftCheck {
         for way in [0, 60, 200, 300] {
             precondition(shift(from: prices(1), to: prices(2), way: way, less: way) == 0, "The page rests while prices change, also after \(way)")
         }
+        // Beside a side bar with words, which stays, a sheet with few words goes on by whole rows. The top bar gets a shadow then.
+        for (every, seed) in [(3, 0), (5, 50), (8, 100), (8, 150)] {
+            func app(at place: Int) -> CGImage {
+                frame { x, y in
+                    if x < 40 { return noise(x / 4, y / 4) % 5 == 0 ? 60 : 245 }
+                    let shadow = place > 0 && x < 46 ? 30 : 0
+                    if y < 110 { return ((10..<20).contains((x - 40) % 30) && (10..<90).contains(y) && noise(x, y / 4) % 2 == 0 ? 30 : 250) - shadow }
+                    let (row, line, column) = ((x + place) / 24, (x + place) % 24, y / 42)
+                    if line == 23 || y % 42 == 41 { return 210 - shadow }
+                    let hasWord = noise(row, column + seed) % every == 0 && (8..<18).contains(line) && (6..<34).contains(y % 42)
+                    return (hasWord && noise(row * 40 + line, y / 3) % 2 == 0 ? 30 : 250) - shadow
+                }
+            }
+            for way in stride(from: 24, through: 360, by: 24) {
+                for more in [0, 14] {
+                    let got = shift(from: app(at: 0), to: app(at: way), way: way + more, less: way + more)
+                    precondition(got == way || got == nil, "The sheet went \(way) beside its side bar, and not \(String(describing: got))")
+                }
+            }
+        }
         func photos(areLoaded: Bool) -> CGImage {
             frame { x, y in
                 let isPhoto = (20..<110).contains(x) || (340..<430).contains(x)
@@ -228,7 +248,7 @@ enum ScrollShiftCheck {
             let rows = headerRows(from: table(at: 400, pointer: 240), to: table(at: 400 + way, pointer: 240), way)
             precondition(rows == (0, 0), "A lit row is no header, got \(rows) after \(way)")
         }
-        print("PASS sideways shifts and pinned columns under a scroll bar, a lit cell, equal columns, a thin row, a film, banners, equal cards, a blank page, a shorter page, a key, prices, late photos, blank space, equal rows, headers that the page shines through, a floating bar, a side bar, and a lit row")
+        print("PASS sideways shifts and pinned columns under a scroll bar, a lit cell, equal columns, a thin row, a film, banners, equal cards, a blank page, a shorter page, a key, prices, a sheet beside a side bar, late photos, blank space, equal rows, headers that the page shines through, a floating bar, a side bar, and a lit row")
     }
 
     static func headerRows(from previous: CGImage, to current: CGImage, _ way: Int) -> (header: Int, kept: Int) {
