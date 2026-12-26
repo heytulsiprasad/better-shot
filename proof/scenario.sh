@@ -68,7 +68,17 @@ options() {                                                                    #
     note "NO EXPORT OPTIONS after press $try"; shot "no-options-$SECONDS"
   done; WRONG=$((WRONG + 1))
 }
-sizes() { press Resolution 0.6; ui windows BetterShot | awk '$2 >= 101 { menu = 1 } END { exit !menu }' || press Original 0.6; }
+menu_is_open() { ui windows BetterShot | awk '$2 >= 101 { menu = 1 } END { exit !menu }'; }
+sizes() {                                                                      # opens the list of sizes
+  local name look
+  for name in Resolution Original Resolution; do
+    press "$name" 0.3; for look in $(seq 1 12); do menu_is_open && { sleep 0.4; return; }; sleep 0.25; done
+  done; WRONG=$((WRONG + 1)); note "NO SIZES"
+}
+size() {                                                                       # types it, and waits until the list is closed
+  local look; ui type "$1"; sleep 0.6; ui key 36
+  for look in $(seq 1 24); do menu_is_open || { sleep 0.4; return; }; sleep 0.25; done; WRONG=$((WRONG + 1)); note "THE SIZES STAY OPEN"
+}
 area() {                                                                       # Video or GIF, from the bar
   ui key 23 cmd,shift; ui wait BetterShot 500 100 > /dev/null; sleep 0.5       # ⇧⌘5 Recording Options
   press "$1"; shot "$2"; press "Area - drag to select the region to record" 0.8
@@ -124,7 +134,7 @@ check "macOS asks for a file" more "$WINDOWS"; sleep 0.8; shot 4-panel
 ui key 5 cmd,shift; sleep 1; ui type "$HARBOR"; sleep 0.6; ui key 36; sleep 0.8; ui key 36
 note "the chosen film opens after $(studio 15000) ms"
 press Effects; pick Mono; inspector 4-sound; shot 4-studio
-options; sizes; shot 4-sizes; ui type 1440; ui key 36; sleep 0.4; shot 4-size-chosen
+options; sizes; shot 4-sizes; size 1440; shot 4-size-chosen
 press GIF 1.5; shot 4-export-gif; ui key 36
 TRIES=160 check "the GIF of the film is in the save folder" is 'files gif' 2; shot 4-gif-exported
 note "$("$WORK/media" info "$(newest gif)")"; cp "$(newest gif)" "$OUT/4-harbor.gif"
