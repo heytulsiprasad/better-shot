@@ -30,12 +30,14 @@ launch() {
 }
 quit() { [ -n "${APP_PID:-}" ] && { kill "$APP_PID" 2>/dev/null; wait "$APP_PID" 2>/dev/null; APP_PID=""; sleep 1; }; return 0; }
 alive() {
-  if kill -0 "$APP_PID" 2>/dev/null; then
-    ui answers BetterShot && { note "app still running: yes"; return; }
-    note "THE APP IS STUCK, see stuck.txt"; sample "$APP_PID" 2 -file "$OUT/stuck.txt" > /dev/null 2>&1
+  kill -0 "$APP_PID" 2>/dev/null && ui answers BetterShot && { note "app still running: yes"; return; }
+  WRONG=$((${WRONG:-0} + 1)); failed=1
+  if kill -0 "$APP_PID" 2>/dev/null; then                             # or macOS still writes the report of a crash
+    note "THE APP IS STUCK OR CRASHED, see stuck.txt"; sample "$APP_PID" 2 -file "$OUT/stuck.txt" > /dev/null 2>&1; sleep 10
   else
-    note "THE APP CRASHED"; cp ~/Library/Logs/DiagnosticReports/BetterShot* "$OUT/" 2>/dev/null
+    note "THE APP CRASHED"
   fi
+  cp ~/Library/Logs/DiagnosticReports/BetterShot* "$OUT/" 2>/dev/null
 }
 # Another app in front, for keys and clicks that must not reach BetterShot, and for files to drag: see pad.swift.
 # pad <x> <y> <width> <height> [file]... ; what was typed there is in $WORK/pad.txt
