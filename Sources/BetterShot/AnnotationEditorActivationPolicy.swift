@@ -28,6 +28,7 @@ enum AppActivationPolicy {
         }
         applyVisibility()
         NSApp.unhide(nil)
+        KeyboardLoan.openedWindow()
         NSApp.activate(ignoringOtherApps: true)
     }
 

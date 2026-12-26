@@ -39,33 +39,51 @@ struct KeyboardLoan {
     /// Not `NSApp.isActive`: that is true also while a pin or the bar of a recording has the keyboard and another app is in front.
     static var isInFront: Bool { NSWorkspace.shared.frontmostApplication == .current }
 
-    static let repaired = ProcessInfo.processInfo.environment["LOAN"] == "1"
-    static func log(_ text: String) {
-        fputs("LOAN \(Int(ProcessInfo.processInfo.systemUptime * 1000)) \(text); front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "none") active=\(NSApp.isActive) main=\(NSApp.mainWindow != nil) key=\(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "none")\n", stderr)
-    }
-
     /// The last other app that owned the menu bar, whether BetterShot was in front after it, and since when. A launcher owns no
     /// menu bar, and it goes away by itself.
     private static var before = NSWorkspace.shared.menuBarOwningApplication.flatMap { $0 == .current ? nil : $0 }
     private static var isAfter = false
     private static var since = 0.0
+    /// When BetterShot has opened a window, and how often another Space has come.
+    private static var opened = 0.0
+    private static let old = ProcessInfo.processInfo.environment["OLD"] == "1"  // The probe compares.
+    private static var space = 0
 
     /// macOS tells which app is in front, but not which one was.
     static func watchFront() {
         _ = before
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { note in
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                space += 1
+                // The capture bar is in every Space. The app before would bring its own Space back.
+                guard isInFront, !old else { return }
+                before = OnScreenWindow.all().first { $0.layer == 0 && $0.ownerPID != getpid() }
+                    .flatMap { NSRunningApplication(processIdentifier: $0.ownerPID) }
+            }
+        }
+        center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
             MainActor.assumeIsolated {
-                log("now in front: \(app.localizedName ?? "?")")
                 if app != .current {
                     guard app.activationPolicy == .regular else { return }
                     before = app
                 } else if !isAfter {
-                    since = ProcessInfo.processInfo.systemUptime
+                    let now = ProcessInfo.processInfo.systemUptime
+                    since = now - opened < 0.5 ? 0 : now
                 }
                 isAfter = app == .current
             }
         }
+    }
+
+    /// BetterShot comes to the front for a window of its own. The next link must not send it back.
+    static func openedWindow() { if !old { (since, opened) = (0, ProcessInfo.processInfo.systemUptime) } }
+
+    /// Whoever works there gets the front back after a capture. Without a window, BetterShot is there only for a moment.
+    static var appInFront: NSRunningApplication? {
+        guard isInFront else { return NSWorkspace.shared.frontmostApplication }
+        return NSApp.mainWindow == nil ? before : nil
     }
 
     /// The capture bar and a link bring BetterShot to the front without a window of its own. Then the app before gets the front back.
@@ -79,11 +97,9 @@ struct KeyboardLoan {
     }
 
     /// macOS lets another app come to the front only when the active one makes way for it.
-    private static func give(to app: NSRunningApplication) -> NSRunningApplication? {
+    static func give(to app: NSRunningApplication) -> NSRunningApplication? {
         NSApp.yieldActivation(to: app)
-        let did = app.activate(from: .current)
-        log("give to \(app.localizedName ?? "?"): \(did)")
-        return did ? app : nil
+        return app.activate(from: .current) ? app : nil
     }
 
     /// Returns once the app before is in front again, so that a capture shows it as it was. macOS brings BetterShot to the
@@ -94,39 +110,20 @@ struct KeyboardLoan {
         await waitFor(cameWithLink() ? end() : endWithoutWindow())
     }
 
+    /// An app says that it is active as soon as BetterShot makes way, but then it is not in front yet.
     static func waitFor(_ app: NSRunningApplication?) async {
-        let start = ProcessInfo.processInfo.systemUptime
-        if repaired {
-            for i in 1...100 where app?.isActive == false {
-                try? await Task.sleep(for: .milliseconds(20))
-                if i % 10 == 0, isInFront, let app { _ = give(to: app) }
-            }
-        } else {
-            for _ in 0..<25 where app?.isActive == false { try? await Task.sleep(for: .milliseconds(20)) }
-        }
-        log("waited \(Int((ProcessInfo.processInfo.systemUptime - start) * 1000)) ms for \(app?.localizedName ?? "nobody"), active: \(app?.isActive ?? false)")
+        for _ in 0..<25 where app != nil && (isInFront || app?.isActive == false) { try? await Task.sleep(for: .milliseconds(20)) }
     }
 
     private let owner = isInFront ? nil : NSWorkspace.shared.frontmostApplication
+    private let space = Self.space
 
-    init() {
-        Self.log("loan from \(owner?.localizedName ?? "nobody")")
-        NSApp.activate(ignoringOtherApps: true)
-    }
-
-    /// For the area selector.
-    static func appBefore() -> NSRunningApplication? {
-        if !isInFront { return NSWorkspace.shared.frontmostApplication }
-        return repaired && NSApp.mainWindow == nil ? before : nil
-    }
-    static func giveFront(to app: NSRunningApplication) {
-        if repaired { _ = give(to: app) } else { log("activate \(app.localizedName ?? "?"): \(app.activate())") }
-    }
+    init() { NSApp.activate(ignoringOtherApps: true) }
 
     /// Whoever went to a third app meanwhile stays there.
     @discardableResult
     func giveBack() -> NSRunningApplication? {
-        Self.isInFront ? owner.flatMap(Self.give) : nil
+        Self.isInFront ? (Self.old || space == Self.space ? owner : Self.before).flatMap(Self.give) : nil
     }
 }
 
