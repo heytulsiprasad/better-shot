@@ -63,6 +63,18 @@ recording() {                                                                 # 
   local try; for try in $(seq 1 300); do ui ax tree BetterShot | grep -q 'Stop and save recording, [0-9:]*[1-9] ' && return; sleep 0.2; done; note "NOT RECORDING"
 }
 
+from_the_bar() {                                                              # name: a screenshot from the capture bar, over another app that has the keyboard
+  local which=$1 letters last button="" try
+  launch 4; pad 600 380 720 400; sleep 1; ui key 19 cmd,shift
+  for try in $(seq 1 20); do button=$(ui ax tree BetterShot | grep -oE '"Screen( \([^"]*)?"' | head -1 | tr -d '"'); [ -n "$button" ] && break; sleep 0.25; done
+  shot "$which-bar"; ui windows BetterShot > "$OUT/$which-bar.txt"; note "$which: the button is '$button' after $try looks"
+  last=$(newest); ui ax press BetterShot "$button" || note "$which: NO BUTTON FOR A SCREENSHOT OF THE SCREEN"
+  for try in $(seq 1 40); do [ "$(newest)" != "$last" ] && break; sleep 0.25; done; sleep 1
+  if [ "$(newest)" != "$last" ]; then cp "$(newest)" "$OUT/$which-from-the-bar.png"; else note "$which: NO PICTURE FROM THE BAR"; fi
+  letters=$(typed); ui type hello; sleep 1; shot "$which-after-the-bar"
+  row "$which" "A screenshot from the capture bar, then \"hello\" typed in the app" "$(($(typed) - letters)) of 5 letters arrive"; kill "$PAD_PID"; PAD_PID=""; quit
+}
+
 steps() {                                                                     # name, app
   local which=$1 letters windows last picture try; APP="$2"
   fresh; pref bs_overlayDismissDelay -float 16
@@ -92,11 +104,7 @@ steps() {                                                                     # 
   ui key 2 ctrl,opt; sleep 2; shot "$which-question"; ui key 53; sleep 1.5; letters=$(typed); ui type hello; sleep 1; shot "$which-after-question"
   row "$which" "Cancel after Start Over, then \"hello\" typed in the app" "$(($(typed) - letters)) of 5 letters arrive"; ui key 15 ctrl,opt; sleep 10; kill "$PAD_PID"; PAD_PID=""; quit
 
-  # The buttons of the capture bar.
-  launch 4; pad 600 380 720 400; sleep 1; ui key 19 cmd,shift; ui wait BetterShot 500 80 > /dev/null; sleep 1; last=$(newest)
-  ui ax press BetterShot "$(ui ax tree BetterShot | grep -oE '"Screen( \([^"]*)?"' | head -1 | tr -d '"')" || note "$which: NO BUTTON FOR A SCREENSHOT OF THE SCREEN"
-  for try in $(seq 1 40); do [ "$(newest)" != "$last" ] && break; sleep 0.25; done; sleep 1; cp "$(newest)" "$OUT/$which-from-the-bar.png"
-  letters=$(typed); ui type hello; sleep 1; row "$which" "A screenshot from the capture bar, then \"hello\" typed in the app" "$(($(typed) - letters)) of 5 letters arrive"; kill "$PAD_PID"; PAD_PID=""; quit
+  from_the_bar "$which"
 
   # Nothing moves on this part of the screen.
   launch 4; ui key 0 ctrl,opt; ui wait BetterShot 1900 1000 6000 > /dev/null; sleep 0.8; ui drag 500 300 1000 640; sleep 0.5; ui key 36; recording
