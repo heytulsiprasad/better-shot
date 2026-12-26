@@ -61,6 +61,13 @@ close() {                                                                      #
 timer() { perl -MTime::HiRes=time -e 'printf "%.1f", time - $ARGV[0]' "${1:-0}"; }
 large() { ui windows | awk '$5 >= 400 && $6 >= 200' | wc -l | tr -d ' '; }     # windows of every app, because macOS draws the file panels
 more() { [ "$(large)" -gt "$1" ]; }
+options() {                                                                    # ⌃⌥E, until the export options are there
+  local try look
+  for try in 1 2 3; do
+    ui key 14 ctrl,opt; for look in $(seq 1 20); do ui ax center BetterShot "Export Options" > /dev/null && { sleep 0.4; return; }; sleep 0.25; done
+    note "NO EXPORT OPTIONS after press $try"; shot "no-options-$SECONDS"
+  done; WRONG=$((WRONG + 1))
+}
 sizes() { press Resolution 0.6; ui windows BetterShot | awk '$2 >= 101 { menu = 1 } END { exit !menu }' || press Original 0.6; }
 area() {                                                                       # Video or GIF, from the bar
   ui key 23 cmd,shift; ui wait BetterShot 500 100 > /dev/null; sleep 0.5       # ⇧⌘5 Recording Options
@@ -106,7 +113,7 @@ for round in 1 2; do ui click 760 520; ui key 40 cmd,shift; sleep 0.7; ui click 
 ui key 15 ctrl,opt; note "the film opens after $(studio) ms"
 press Cursor; pick Filled; pick Large; inspector 3-click-looks
 press Effects; pick Light; inspector 3-caption-looks; ui key 49; sleep 1.2; ui key 49; sleep 0.3; shot 3-studio
-ui key 14 ctrl,opt; sleep 0.8; press "30 fps"; ui key 36; EXPORT=$(timer); sleep 0.8; shot 3-export-progress
+options; press "30 fps"; ui key 36; EXPORT=$(timer); sleep 0.8; shot 3-export-progress
 TRIES=240 check "the finished film is in the save folder" is 'files mp4' 1
 note "$(timer "$EXPORT") s for the export: $("$WORK/media" info "$(newest mp4)")"; shot 3-exported; cp "$(newest mp4)" "$OUT/3-film.mp4"
 close
@@ -117,7 +124,7 @@ check "macOS asks for a file" more "$WINDOWS"; sleep 0.8; shot 4-panel
 ui key 5 cmd,shift; sleep 1; ui type "$HARBOR"; sleep 0.6; ui key 36; sleep 0.8; ui key 36
 note "the chosen film opens after $(studio 15000) ms"
 press Effects; pick Mono; inspector 4-sound; shot 4-studio
-ui key 14 ctrl,opt; sleep 0.8; sizes; shot 4-sizes; ui type 1440; ui key 36; sleep 0.4; shot 4-size-chosen
+options; sizes; shot 4-sizes; ui type 1440; ui key 36; sleep 0.4; shot 4-size-chosen
 press GIF 1.5; shot 4-export-gif; ui key 36
 TRIES=160 check "the GIF of the film is in the save folder" is 'files gif' 2; shot 4-gif-exported
 note "$("$WORK/media" info "$(newest gif)")"; cp "$(newest gif)" "$OUT/4-harbor.gif"
