@@ -14,6 +14,7 @@
 //   ui ax tree <app name> [depth]             accessibility tree with roles, names, frames
 //   ui ax press <app name> <name>             presses the first element with that title, description, or help text
 //   ui ax center <app name> <name>            x y of that element, for click, drag, or move
+//   ui item <app name>                        its icon in the menu bar: x y w h names
 //   ui service <menu title> <file>            asks macOS to run a service of another app on a file
 //   ui wallpaper <picture>                    the desktop picture of every screen
 import AppKit
@@ -213,6 +214,10 @@ case "answers":
     AXUIElementSetMessagingTimeout(app, 3)
     var role: CFTypeRef?
     exit(AXUIElementCopyAttributeValue(app, kAXRoleAttribute as CFString, &role) == .success ? 0 : 6)
+case "item":
+    guard let bar = attribute(application(args[2]), "AXExtrasMenuBar"), let item = children(bar as! AXUIElement).first else { exit(4) }
+    let place = frame(item)
+    print(Int(place.minX), Int(place.minY), Int(place.width), Int(place.height), names(item).joined(separator: " | "))
 case "ax":
     let app = application(args[3])
     switch args[2] {
