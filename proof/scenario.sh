@@ -121,7 +121,7 @@ over_another_app() {
 
   # The capture bar has the keyboard while it is open. The picture shows the other app as it was before, and that app gets the letters again.
   last=$(newest); ui key 19 cmd,shift; ui wait BetterShot 500 80 > /dev/null; sleep 1; photo capture-bar
-  ui ax press BetterShot "$(ui ax tree BetterShot | grep -o '"Area[^"]*"' | head -1 | tr -d '"')" || fail "no button for an area in the bar"
+  ui ax press BetterShot "$(ui ax tree BetterShot | grep -oE '"Area( \([^"]*)?"' | head -1 | tr -d '"')" || fail "no button for an area in the bar"
   ui wait BetterShot 1900 1000 4000 > /dev/null; sleep 0.7; ui key 36; closed > /dev/null
   note "from the bar: picture $(shape "$last" 24) (expected 320 120)"; cp "$(newest)" "$OUT/title-bar-from-the-bar.png"
   ui type ", and from the bar"; sleep 0.7
