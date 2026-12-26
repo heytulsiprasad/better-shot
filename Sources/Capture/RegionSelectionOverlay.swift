@@ -61,7 +61,7 @@ final class RegionSelectionOverlay {
         if let app = previousApp {
             previousApp = nil
             app.activate()
-            for _ in 0..<25 where !app.isActive { try? await Task.sleep(for: .milliseconds(20)) }
+            await KeyboardLoan.waitFor(app)
         }
         return outcome
     }

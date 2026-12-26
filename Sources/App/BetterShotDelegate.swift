@@ -12,6 +12,7 @@ final class BetterShotDelegate: NSObject, NSApplicationDelegate {
     /// calls back to reveal the file.
     func applicationWillFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = RecordingExportNotificationDelegate.shared
+        KeyboardLoan.watchFront()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

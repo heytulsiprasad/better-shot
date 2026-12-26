@@ -823,6 +823,23 @@ final class PreviewOverlay {
 /// deck with the keyboard still gets there.
 private final class PreviewDeckHostingView: NSHostingView<PreviewDeckView> {
     override var needsPanelToBecomeKey: Bool { false }
+
+    /// While another app is in front, macOS sends the movements of the pointer only some time after it came in. A quick one
+    /// rests on a card by then.
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        Task {
+            for _ in 0..<5 {
+                try? await Task.sleep(for: .milliseconds(100))
+                PreviewOverlay.shared.updateHover()
+            }
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        PreviewOverlay.shared.updateHover()
+    }
 }
 
 private final class PreviewDeckPanel: NSPanel {

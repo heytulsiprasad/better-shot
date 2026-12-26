@@ -252,8 +252,9 @@ nonisolated enum ScrollFrameAnalyzer {
     ///
     /// Registration goes wrong where pinned columns hold it in place, where the page has moved too far, and in a sheet,
     /// because it looks the same again one row further on. So this tries every shift on the pixels.
-    /// `way` is how far somebody has scrolled between the frames, as far as anyone knows.
-    static func rowShift(current: CGImage, previous: CGImage, rightMarginPx: Int = 0, way: Int = 0) -> Int? {
+    /// `way` is how far somebody has scrolled between the frames, as far as anyone knows. The end of the page can have cut off
+    /// up to `less` of it.
+    static func rowShift(current: CGImage, previous: CGImage, rightMarginPx: Int = 0, way: Int = 0, less: Int = 0) -> Int? {
         guard let movement = movement(current: current, previous: previous, rightMarginPx: rightMarginPx) else { return nil }
         let (columns, changed, around) = (movement.columns, movement.changed, movement.around)
         guard !columns.isEmpty else { return 0 }
@@ -267,8 +268,11 @@ nonisolated enum ScrollFrameAnalyzer {
         let isSmall = columns.count <= 2 && changed.count < current.height / 4
         if !isSmall, let shift = (changed.count > current.height / 4 ? findShift(of: columns, in: changed) : nil)
             ?? (around.count > changed.count ? findShift(of: columns, in: around) : nil) {
-            // The search needs a third of the view. After a longer way, a sheet fits almost as well one row before.
-            if isInReach, let there = error(at: way, needed: enough), there < error(at: shift) ?? 1 { return way }
+            if isInReach, shift != way {
+                // The search needs a third of the view. After a longer way, a sheet fits almost as well one row before.
+                if let there = error(at: way, needed: enough), there < error(at: shift) ?? 1 { return way }
+                if let there = lineShift(of: columns, in: around, way: way, not: shift) { return there }
+            }
             // Far from the last strip, the page can look as if it had moved the other way. At its end it springs back a little
             // while the hand still goes on.
             let far = current.height / 4
@@ -296,7 +300,37 @@ nonisolated enum ScrollFrameAnalyzer {
         }
         if isSmall { return 0 }
         // Whatever was there is still there, unless it passed by unseen.
-        return abs(way) <= around.count && columns.allSatisfy { $0.keepsEdges(around) } ? 0 : nil
+        if abs(way) <= around.count, columns.allSatisfy({ $0.keepsEdges(around) }) { return 0 }
+        return abs(way) < around.count ? lineShift(of: columns, in: around, way: way, less: less) : nil
+    }
+
+    /// A film can fill most of the view. Then a few lines of the page are enough when they fit where the way ended, and at no
+    /// place before, nor at `other`. Where the page ended earlier, they fit at one place only.
+    private static func lineShift(of columns: [ChangedColumn], in moving: ClosedRange<Int>, way: Int, less: Int = 0, not other: Int? = nil) -> Int? {
+        let width = max(1, columns.count / 4)
+        let parts = stride(from: 0, through: columns.count - width, by: width).map { left in
+            let part = columns[left..<left + width]
+            return (columns: part, lines: moving.filter { row in part.lazy.filter { $0.newEdges[row + 1] > $0.newEdges[row] }.count >= 2 })
+        }
+        /// Which lines of each part are in both frames and fit there.
+        func fits(_ shift: Int) -> [[Bool]] {
+            parts.map { part in
+                part.lines.filter { moving.contains($0 + shift) }.map { row in part.columns.allSatisfy { abs($0.new[row] - $0.old[row + shift]) <= 8 } }
+            }
+        }
+        func fitting(_ shift: Int) -> Int { fits(shift).joined().filter { $0 }.count }
+        func best(_ shifts: ClosedRange<Int>, not others: [Int]) -> Int? {
+            guard let (shift, lines) = shifts.map({ ($0, fitting($0)) }).max(by: { $0.1 < $1.1 }), shift != 0, lines >= max(8, moving.count / 40),
+                  !others.contains(where: { abs($0 - shift) > 1 && 2 * fitting($0) > lines }) else { return nil }
+            return shift
+        }
+        // The page stops at a whole pixel. What stays pinned fits at 0.
+        if way != 0, let shift = best(way - 1...way + 1, not: (1..<abs(way)).map { $0 * way.signum() } + (other.map { [$0] } ?? [])) { return shift }
+        guard less > 0, other == nil else { return nil }
+        let places = max(way - less, 1 - moving.count)...way
+        guard let shift = best(places, not: Array(places) + [0]) else { return nil }
+        // A film is one block that does not fit. Beside a list that scrolls by itself, letters of the page fit here and there.
+        return fits(shift).allSatisfy { part in zip(part, part.dropFirst()).filter { $0 != $1 }.count <= 4 } ? shift : nil
     }
 
     private static func findShift(of columns: [ChangedColumn], in moving: ClosedRange<Int>) -> Int? {
@@ -350,28 +384,36 @@ nonisolated enum ScrollFrameAnalyzer {
         }
     }
 
-    /// The first row in which two frames differ, or their height when they are the same.
-    static func firstChange(current: CGImage, previous: CGImage, rightMarginPx: Int = 0) -> Int {
+    /// The first row in which two frames differ, or their height when they are the same, in each of 64 parts of their width.
+    static func firstChanges(current: CGImage, previous: CGImage, above least: Int = 8) -> [(columns: Range<Int>, row: Int)] {
         guard current.width == previous.width, current.height == previous.height,
-              let a = frame(for: current), let b = frame(for: previous) else { return 0 }
-        let columns = 0..<max(1, a.width - rightMarginPx)
-        return (0..<a.height).first { row in columns.contains { abs(a.brightness(x: $0, y: row) - b.brightness(x: $0, y: row)) > 8 } } ?? a.height
+              let a = frame(for: current), let b = frame(for: previous) else { return [] }
+        return (0..<64).map { $0 * a.width / 64..<($0 + 1) * a.width / 64 }.map { columns in
+            (columns, (0..<a.height).first { row in columns.contains { abs(a.brightness(x: $0, y: row) - b.brightness(x: $0, y: row)) > least } } ?? a.height)
+        }
     }
 
-    /// Rows at the top that stay in place while the page moves up by `shift` rows below them.
-    ///
-    /// `header` is what covers the page there. The page may shine through it. `kept` can reach further, for example beside a
-    /// pinned side bar: these rows look better in the frame before, where they are nearer to the middle. There, only the
-    /// columns of `bar` stay in place.
+    /// What stays in place at the top of a frame while the page moves up below it.
+    struct Bars {
+        /// The rows that the whole page is covered in. It may shine through.
+        var header = 0
+        /// This can reach further, for example beside a pinned side bar: these rows look better in the frame before, where they
+        /// are nearer to the middle. There, only `columns` stay in place.
+        var kept = 0
+        var columns: [Range<Int>] = []
+    }
+
+    /// The rows at the top that stay in place while the page moves up by `shift` rows.
     ///
     /// Where both frames show the same, it does not matter from which one a row comes. So only pixels that differ count:
     /// for a header when the new one stays, and against it when the page itself has changed, such as a photo that has loaded.
-    static func headerRows(current: CGImage, previous: CGImage, shift: Int, rightMarginPx: Int = 0) -> (header: Int, kept: Int, bar: Range<Int>) {
+    static func bars(current: CGImage, previous: CGImage, shift: Int, rightMarginPx: Int = 0) -> Bars {
         guard current.width == previous.width, current.height == previous.height, shift < current.height,
-              let a = frame(for: current), let b = frame(for: previous) else { return (0, 0, 0..<0) }
+              let a = frame(for: current), let b = frame(for: previous) else { return Bars() }
         var signs = [Int](repeating: 0, count: a.height - shift)
         var page = signs  // What moves in plain sight. Nothing covers it.
         var bands = [[Int]](repeating: signs, count: 64)
+        var plain = bands  // The same as `page` for each band.
         for x in stride(from: 0, to: max(1, a.width - rightMarginPx), by: max(1, a.width / 512)) {   // The foot of one letter counts too.
             let band = x * 64 / a.width
             let (new, old) = (a.column(x), b.column(x))
@@ -380,7 +422,10 @@ nonisolated enum ScrollFrameAnalyzer {
                 let stays = abs(new[row] - old[row])
                 guard moves > 8 else {
                     // Below glass, the page has less contrast.
-                    if stays > 255 { page[row] += stays * stays }
+                    if stays > 255 {
+                        page[row] += stays * stays
+                        plain[band][row] += stays * stays
+                    }
                     continue
                 }
                 let below = abs(new[row + shift] - old[row + shift])
@@ -411,12 +456,21 @@ nonisolated enum ScrollFrameAnalyzer {
             if sum > most, row - kept < a.height / 16 || sum - most > seen / 8 { (kept, most, seen) = (row + 1, sum, 0) }
             if seen > 0, row - kept >= a.height / 8 { break }
         }
-        guard kept > 0 else { return (0, 0, 0..<0) }
+        guard kept > 0 else { return Bars() }
         header = min(header, kept)
-        let bar = bands.indices.filter { bands[$0][header..<kept].reduce(0, +) > 0 }
-        guard let first = bar.first, let last = bar.last else { return (header, kept, 0..<a.width) }
-        // It can begin and end within the next band.
-        return (header, kept, max(0, first - 1) * a.width / 64..<min(64, last + 2) * a.width / 64)
+        // Two side bars have the page between them. A part of a bar can look the same as the page behind it.
+        var (columns, isOpen) = ([Range<Int>](), false)
+        for band in bands.indices {
+            guard bands[band][header..<kept].reduce(0, +) > 0 else {
+                if plain[band][header..<kept].contains(where: { $0 > 0 }) { isOpen = false }
+                continue
+            }
+            // It can begin and end within the next band.
+            let (start, end) = (max(0, band - 1) * a.width / 64, min(64, band + 2) * a.width / 64)
+            if let last = columns.last, isOpen || last.upperBound >= start { columns[columns.count - 1] = last.lowerBound..<end } else { columns.append(start..<end) }
+            isOpen = true
+        }
+        return Bars(header: header, kept: kept, columns: columns.isEmpty ? [0..<a.width] : columns)
     }
 }
 

@@ -42,9 +42,9 @@ final class RecordingBarPresenter {
     var barFrameInPanel: CGRect = .zero
 
     @ObservationIgnored private var panel: NSPanel?
-    /// The app that had focus before the picker activated BetterShot, so
-    /// closing the bar (or starting a recording) hands the keyboard back.
-    @ObservationIgnored private var previousApp: NSRunningApplication?
+    /// From the app that had focus before the picker activated BetterShot, so
+    /// closing the bar (or starting a capture or a recording) hands the keyboard back.
+    @ObservationIgnored private var keyboard: KeyboardLoan?
 
     private init() {}
 
@@ -70,23 +70,26 @@ final class RecordingBarPresenter {
         // only reach the panel while BetterShot is the active app. Focus is
         // handed back when the picker leaves.
         guard activate else { return }
-        if !NSApp.isActive { previousApp = NSWorkspace.shared.frontmostApplication }
-        NSApp.activate(ignoringOtherApps: true)
+        if keyboard == nil || !KeyboardLoan.isInFront { keyboard = KeyboardLoan() }
         panel?.makeKey()
         warmCameraPreviewIfEnabled()
     }
 
     /// All screenshot entry points clear the shared picker before capturing.
+    /// The capture shows the app before as it was, and that app gets what somebody types.
     func hidePickerForCapture() async {
         MenuBarPopoverController.shared.closePopover()
         guard mode == .picker, !ScreenRecordingManager.shared.isActive else { return }
+        let wasVisible = isVisible
         hide()
+        if wasVisible { await KeyboardLoan.waitFor(restoreFocus()) }
         await CameraRecordingManager.shared.stopPreview()
     }
 
-    private func restoreFocus() {
-        if let previousApp { previousApp.activate() } else { KeyboardLoan.endWithoutWindow() }
-        previousApp = nil
+    @discardableResult
+    private func restoreFocus() -> NSRunningApplication? {
+        defer { keyboard = nil }
+        return keyboard?.giveBack() ?? KeyboardLoan.endWithoutWindow()
     }
 
     /// Return goes on: it opens the recording options, and there it records the display that the bar is on.

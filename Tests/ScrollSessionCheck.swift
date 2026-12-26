@@ -7,7 +7,7 @@ enum ScrollSessionCheck {
     static func main() async {
         await checkScrollDirections(page: widePage())
         precondition(failures == 0, "\(failures) checks of scrolling capture failed")
-        print("PASS sideways and downward scrolling capture, a hand that is too fast, bars that float or stay, late photos, and the last look")
+        print("PASS sideways and downward scrolling capture, a hand that is too fast, bars that float or stay, late photos, a film at the end, and the last look")
     }
 }
 
@@ -16,7 +16,7 @@ private var failures = 0
 private func expect(_ condition: Bool, _ message: @autoclosure () -> String = "", line: UInt = #line) {
     if condition { return }
     failures += 1
-    print("FAIL line \(line): \(message())")
+    fputs("FAIL line \(line): \(message())\n", stderr)  // A failed precondition loses what is still in the buffer of stdout.
 }
 
 // What the controller uses from the rest of the app. Without the permission, no check can scroll the Mac that it runs on.
@@ -254,13 +254,16 @@ private func checkScrollDirections(page: CGImage) async {
         extra(context)
         return ScrollCaptureController.turned(context.makeImage()!)!
     }
-    func capture(_ frames: [CGImage]) async -> CGImage? {
+    func capture(_ frames: [CGImage], steps: [CGFloat] = [60]) async -> CGImage? {
         let controller = ScrollCaptureController(captureRect: CGRect(x: -9000, y: -9000, width: 400, height: 640), screen: NSScreen.main!)
         var shown = frames[0]
         controller.frameSource = { shown }
         await controller.startSession()
-        controller.handScrolled(by: CGSize(width: 0, height: -60))
-        for frame in frames.dropFirst().dropLast() { shown = frame; await controller.settledCapture() }
+        for (i, frame) in frames.dropFirst().dropLast().enumerated() {
+            if i < steps.count { controller.handScrolled(by: CGSize(width: 0, height: -steps[i])) }
+            shown = frame
+            await controller.settledCapture()
+        }
         shown = frames.last!
         await withCheckedContinuation { continuation in
             controller.onSessionDone = { _ in continuation.resume() }
@@ -286,9 +289,44 @@ private func checkScrollDirections(page: CGImage) async {
         context.setFillColor(CGColor(gray: 0, alpha: 0.008))  // Its shadow ends too softly to look like a part of it.
         context.fill(CGRect(x: 60, y: 116, width: 8, height: 168))
     }
-    let open = await capture([view(page, at: 0) { _ in }] + [150, 330, 500, 500].map { view(page, at: $0, floating) })
-    expect(open.map(rgba) == rgba(ScrollCaptureController.turned(page.cropping(to: CGRect(x: 0, y: 0, width: 1140, height: 400))!)!),
-        "A bar that floats over the page must not be in the result")
+    for end in [500, 505, 520, 540] {
+        let open = await capture([view(page, at: 0) { _ in }] + [150, 330, 500, end].map { view(page, at: $0, floating) })
+        expect(open.map(rgba) == rgba(ScrollCaptureController.turned(page.cropping(to: CGRect(x: 0, y: 0, width: 640 + end, height: 400))!)!),
+            "A bar that floats over the page must not be in the result, also after a short way at the end, to \(end)")
+    }
+    // On a long page, the knob of the scroll bar is still at the height of the bar. It lies on the blank edge of the page, and it has gone
+    // at the last look.
+    func edge(_ context: CGContext, knob: Int?) {
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 640, height: 60))
+        context.setFillColor(CGColor(gray: 0, alpha: 0.5))
+        if let knob { context.fill(CGRect(x: knob, y: 4, width: 30, height: 8)) }
+    }
+    let faded = await capture([view(page, at: 0) { edge($0, knob: nil) }]
+        + [150, 330, 500].map { place in view(page, at: place) { floating($0); edge($0, knob: 10 + place / 20) } }
+        + [view(page, at: 500) { floating($0); edge($0, knob: nil) }])
+    let left = CGRect(x: 0, y: 0, width: 1140, height: 340)
+    expect(faded.flatMap { ScrollCaptureController.turned($0)!.cropping(to: left) }.map(rgba) == rgba(page.cropping(to: left)!),
+        "A knob that goes away must not bring the bar into the result")
+    // A film fills two thirds of the last view. The page ends after 500, but the hand goes on.
+    var seed = 1
+    func cinema(at place: Int) -> CGImage {
+        view(page, at: place) { context in
+            for x in 0..<22 {
+                for y in 0..<20 {
+                    seed = (seed &* 1_103_515_245 &+ 12_345) & 0x7fff_ffff
+                    context.setFillColor(CGColor(gray: CGFloat(seed >> 16 & 255) / 255, alpha: 1))
+                    context.fill(CGRect(x: 640 - place + x * 20, y: y * 20, width: 20, height: 20))
+                }
+            }
+        }
+    }
+    let places = [0, 150, 300, 450, 500, 500, 500]
+    let watched = await capture(places.map(cinema), steps: [150, 150, 150, 150, 150])
+    let around = [CGRect(x: 0, y: 0, width: 640, height: 400), CGRect(x: 1080, y: 0, width: 60, height: 400)]
+    expect(watched?.height == 1140, "A page that ends in a film must be complete, got \(watched?.height ?? 0)")
+    expect(around.allSatisfy { rect in watched.flatMap { ScrollCaptureController.turned($0)!.cropping(to: rect) }.map(rgba) == rgba(page.cropping(to: rect)!) },
+        "The page around a film must be right")
     func photo(_ context: CGContext) { context.draw(part(0, 100), in: CGRect(x: 10, y: 40, width: 100, height: 300)) }
     let late = await capture([view(headlines, at: 100) { _ in }, view(headlines, at: 220) { _ in }, view(headlines, at: 220, photo)])
     let first = view(headlines, at: 100) { _ in }, last = view(headlines, at: 220, photo)
@@ -303,11 +341,16 @@ private func checkScrollDirections(page: CGImage) async {
         context.fill(CGRect(x: 200, y: 160, width: 120, height: 200))
         return context.makeImage()!
     }
-    func bar(_ context: CGContext) { context.draw(sheet.cropping(to: CGRect(x: 0, y: 0, width: 640, height: 60))!, in: CGRect(x: 0, y: 0, width: 640, height: 60)) }
-    let beside = await capture([view(article(isLoaded: false), at: 0, bar)] + [150, 330, 500, 500].map { view(article(isLoaded: true), at: $0, bar) })
-    let right = CGRect(x: 0, y: 0, width: 1140, height: 340)
-    expect(beside.flatMap { ScrollCaptureController.turned($0)!.cropping(to: right) }.map(rgba) == rgba(article(isLoaded: true).cropping(to: right)!),
-        "A photo must stay in the result beside a side bar")
+    for bars in [[0], [0, 340]] {
+        func pinned(_ context: CGContext) {
+            for y in bars { context.draw(sheet.cropping(to: CGRect(x: 0, y: y, width: 640, height: 60))!, in: CGRect(x: 0, y: y, width: 640, height: 60)) }
+        }
+        let beside = await capture([view(article(isLoaded: false), at: 0, pinned)] + [150, 330, 500, 500].map { view(article(isLoaded: true), at: $0, pinned) })
+        // A few columns next to a bar can keep the older look.
+        let between = CGRect(x: 0, y: 70 * (bars.count - 1), width: 1140, height: 330 - 70 * (bars.count - 1))
+        expect(beside.flatMap { ScrollCaptureController.turned($0)!.cropping(to: between) }.map(rgba) == rgba(article(isLoaded: true).cropping(to: between)!),
+            "A photo must stay in the result beside \(bars.count) side bars")
+    }
 }
 
 /// The pixels in one fixed format, so that images with different formats compare.

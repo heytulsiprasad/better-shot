@@ -44,14 +44,16 @@ The features of CleanShot X that BetterShot did not have. This version belongs t
 - The film of the camera goes on after a pause. Before, a pause could end it, and the recording had no camera.
 - What you type while you record an area, or after a question about Start Over or Discard, goes to the app in front. Before, BetterShot kept the keyboard until you clicked in that app.
 - After a `bettershot://` link, the app that was in front is there again. Before, its windows looked inactive in the capture, and a recording did not show what you typed.
+- A screenshot from the capture bar shows the app in front as it was, and what you type next goes to that app.
 - A click on a preview card leaves the keyboard with the app in front. While another card was up, everything you typed next went nowhere.
 - A new preview card shows your capture. Its buttons come with the pointer. While VoiceOver is on, the card and its buttons stay.
 - Save, Copy, and Share on a preview card keep the crop and the replaced soundtrack of an edited recording. The file could show and say what you had cut away.
 - The messages at the top of the screen show their last word on Retina displays too.
 - With a mouse connected, the side panel of the image editor shows its whole width. A scroll bar cut off its right edge.
+- Closing the window of an editor no longer crashes BetterShot. This was rare.
 - An arrow that is attached to an object ends in the same place in the saved picture as in the editor.
 - A `bettershot://` link or a file from Finder no longer opens an empty image editor beside the window it asks for.
-- Scrolling Capture joins pages whose header or first row stays in place, also when the page shines through that header, pages with a bar that floats over the text, a film, a banner, or photos that load late, sheets and lists whose rows look alike, and pages with much blank space. When a page has moved too far, it asks you to scroll back a little. Auto Scroll goes back by itself, and it tells you when it cannot find its place. Before, the parts were joined in a wrong place.
+- Scrolling Capture joins pages whose header or first row stays in place, also when the page shines through that header, pages with a bar that floats over the text, a film, a banner, or photos that load late, pages that load more at their end, sheets and lists whose rows look alike, and pages with much blank space. When a page has moved too far, it asks you to scroll back a little. Auto Scroll goes back by itself, and it tells you when it cannot find its place. Before, the parts were joined in a wrong place.
 - `Escape` closes the region selector while the keys of its shortcut are still down.
 
 ## [0.5.9] - 2026-10-11

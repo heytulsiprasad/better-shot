@@ -45,6 +45,21 @@ enum ScrollShiftCheck {
             precondition(got == way, "Expected \(way) beside a film and got \(String(describing: got))")
         }
         precondition(shift(from: page(at: 0, time: 1), to: page(at: 1500, time: 2)) == nil, "The banner alone does not say that the page rests")
+        // This film fills most of the view. The few lines beside it tell the place only together with the way.
+        func cinema(at place: Int, time: Int) -> CGImage {
+            frame { x, y in (130..<450).contains(x + place) ? hash((x + place) / 6, y / 6, time) % 256 : cell(x + place, y) }
+        }
+        for way in [40, 60, 90] {
+            let (before, after) = (cinema(at: 0, time: 1), cinema(at: way, time: 2))
+            let got = shift(from: before, to: after, way: way)
+            precondition(got == way, "Expected \(way) around a large film and got \(String(describing: got))")
+            let less = shift(from: before, to: after, way: way + 30)
+            precondition(less == nil || less == way, "The page went only \(way) and not \(String(describing: less))")
+            let ended = shift(from: before, to: after, way: way + 30, less: way + 30)
+            precondition(ended == way, "The page ended after \(way) and not \(String(describing: ended))")
+            let resting = shift(from: before, to: cinema(at: 0, time: 2), way: way, less: way)
+            precondition(resting == nil || resting == 0, "The page rests while the film goes on, and it did not go \(String(describing: resting))")
+        }
         func photos(areLoaded: Bool) -> CGImage {
             frame { x, y in
                 let isPhoto = (20..<110).contains(x) || (340..<430).contains(x)
@@ -130,8 +145,8 @@ enum ScrollShiftCheck {
         }
         for (way, hasLines) in [(50, false), (100, false), (200, false), (100, true), (200, true)] {
             let (start, moved) = (floating(300, hasLines: hasLines), floating(300 + way, hasLines: hasLines))
-            let rows = ScrollFrameAnalyzer.headerRows(current: moved, previous: start, shift: way)
-            precondition((56...72).contains(rows.kept) && (68...80).contains(rows.bar.lowerBound) && (240...252).contains(rows.bar.upperBound),
+            let rows = ScrollFrameAnalyzer.bars(current: moved, previous: start, shift: way)
+            precondition((56...72).contains(rows.kept) && rows.columns.count == 1 && (68...80).contains(rows.columns[0].lowerBound) && (240...252).contains(rows.columns[0].upperBound),
                          "The bar ends at row 72 and has the columns from 80 to 240, got \(rows) after \(way)")
         }
         // Beside a pinned side bar, a photo loads. The bar is no header, or the gray box would come back with the next strip.
@@ -155,12 +170,12 @@ enum ScrollShiftCheck {
     }
 
     static func headerRows(from previous: CGImage, to current: CGImage, _ way: Int) -> (header: Int, kept: Int) {
-        let rows = ScrollFrameAnalyzer.headerRows(current: current, previous: previous, shift: way)
+        let rows = ScrollFrameAnalyzer.bars(current: current, previous: previous, shift: way)
         return (rows.header, rows.kept)
     }
 
-    static func shift(from previous: CGImage, to current: CGImage, way: Int = 0) -> Int? {
-        ScrollFrameAnalyzer.rowShift(current: current, previous: previous, way: way)
+    static func shift(from previous: CGImage, to current: CGImage, way: Int = 0, less: Int = 0) -> Int? {
+        ScrollFrameAnalyzer.rowShift(current: current, previous: previous, way: way, less: less)
     }
 
     /// Equal columns with a pinned one in front, and a scroll bar whose knob starts below the pinned column.
@@ -203,6 +218,12 @@ enum ScrollShiftCheck {
 
     static func noise(_ a: Int, _ b: Int, _ c: Int = 0) -> Int {
         (((a &* 7919 &+ b) &* 104_729 &+ c) &* 1_103_515_245 &+ 12_345) >> 12 & 0xffff
+    }
+
+    /// `noise` gives the same picture again a few rows further on. A film does not do that.
+    static func hash(_ a: Int, _ b: Int, _ c: Int) -> Int {
+        let mixed = a &* 374_761_393 &+ b &* 668_265_263 &+ c &* 2_147_483_647
+        return ((mixed ^ mixed >> 13) &* 1_274_126_177) >> 16 & 0xffff
     }
 
     static func frame(_ gray: (Int, Int) -> Int) -> CGImage {
