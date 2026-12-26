@@ -22,7 +22,8 @@ let source = CGEventSource(stateID: .hidSystemState)
 func number(_ index: Int) -> CGFloat { CGFloat(Double(args[index])!) }
 func flags(_ index: Int) -> CGEventFlags {
     guard args.count > index else { return [] }
-    let names: [String: CGEventFlags] = ["cmd": .maskCommand, "shift": .maskShift, "opt": .maskAlternate, "ctrl": .maskControl]
+    let names: [String: CGEventFlags] = ["cmd": .maskCommand, "shift": .maskShift, "opt": .maskAlternate, "ctrl": .maskControl,
+                                         "fn": [.maskSecondaryFn, .maskNumericPad]]   // macOS sends these with the arrows
     return args[index].split(separator: ",").reduce(into: []) { $0.formUnion(names[String($1)] ?? []) }
 }
 func post(_ event: CGEvent?, _ flags: CGEventFlags = [], wait: useconds_t = 60_000) {
