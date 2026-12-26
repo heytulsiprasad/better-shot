@@ -4,7 +4,9 @@ APP="${APP:-$PWD/dd/Build/Products/Debug/BetterShot.app}"; OUT="$PWD/evidence"; 
 LIBRARY="$HOME/Library/Application Support/BetterShot"; SAVES="$HOME/Pictures/BetterShot"
 swiftc -O proof/ui.swift -o "$WORK/ui" && clang -dynamiclib -fobjc-arc -framework AppKit proof/icon.m -o "$WORK/icon.dylib" || exit 1
 # On a Retina display these Macs draw so slowly that a drag still runs on the screen when its events are out.
-ui() { "$WORK/ui" "$@"; local code=$?; [ "${STAGE:-}" = retina ] && [ "$1" = drag ] && sleep 2; return $code; }
+# Nothing here may wait for ever: macOS sometimes gives no answer to a screenshot, and an app that hangs answers nothing.
+limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }              # seconds, command
+ui() { limit 90 "$WORK/ui" "$@"; local code=$?; [ $code -lt 128 ] || note "NO ANSWER within 90 s: ui $*"; [ "${STAGE:-}" = retina ] && [ "$1" = drag ] && sleep 2; return $code; }
 note() { echo "[$(date +%H:%M:%S)] $*" | tee -a "$OUT/notes.txt"; }
 pref() { defaults write com.bettershot.app "$@"; }
 # A set-up install without a first-run guide, release notes, or capture bar. More settings: pref <key> -bool true
@@ -28,7 +30,14 @@ launch() {
   [ "$try" -lt 40 ] || note "THE APP TAKES NO SHORTCUTS: $(grep BetterShot: "$OUT/app.log" | tail -1)"
   kill -0 $APP_PID 2>/dev/null || note "THE APP DID NOT STAY OPEN"
 }
-quit() { [ -n "${APP_PID:-}" ] && { kill "$APP_PID" 2>/dev/null; wait "$APP_PID" 2>/dev/null; APP_PID=""; sleep 1; }; return 0; }
+quit() {
+  [ -n "${APP_PID:-}" ] || return 0
+  local try; kill "$APP_PID" 2>/dev/null; for try in $(seq 1 80); do kill -0 "$APP_PID" 2>/dev/null || break; sleep 0.25; done
+  if kill -0 "$APP_PID" 2>/dev/null; then
+    WRONG=$((${WRONG:-0} + 1)); note "THE APP DOES NOT END"; limit 30 sample "$APP_PID" 2 -file "$OUT/stuck-$SECONDS.txt" > /dev/null 2>&1; kill -9 "$APP_PID"
+  fi
+  wait "$APP_PID" 2>/dev/null; APP_PID=""; sleep 1
+}
 alive() {
   kill -0 "$APP_PID" 2>/dev/null && ui answers BetterShot && { note "app still running: yes"; return; }
   WRONG=$((${WRONG:-0} + 1)); failed=1
@@ -46,8 +55,8 @@ pad() {
   "$WORK/Pad" "$WORK/pad.txt" "$@" >> "$OUT/pad.log" 2>&1 & PAD_PID=$!
   note "pad after $(ui wait Pad 100 100) ms, $(ui front)"
 }
-shot() { screencapture -x "$OUT/$1.png"; }                       # the whole screen
-shotrect() { screencapture -x -R "$2,$3,$4,$5" "$OUT/$1.png"; }  # name x y width height
+shot() { limit 40 screencapture -x "$OUT/$1.png" || note "NO PICTURE within 40 s: $1"; }                       # the whole screen
+shotrect() { limit 40 screencapture -x -R "$2,$3,$4,$5" "$OUT/$1.png" || note "NO PICTURE within 40 s: $1"; }  # name x y width height
 film() { FILM="$1"; if [ "${STAGE:-}" = retina ]; then sleep 0 & else screencapture -v -V "$2" -x "$WORK/$FILM.mov" & fi; FILM_PID=$!; sleep 2; }  # name seconds, starts in the background
 cut() { wait "$FILM_PID"; avconvert --source "$WORK/$FILM.mov" --output "$OUT/$FILM.mp4" --preset Preset1280x720 --replace >/dev/null || cp "$WORK/$FILM.mov" "$OUT/"; }
 trap 'quit; [ -n "${PAD_PID:-}" ] && kill "$PAD_PID" 2>/dev/null' EXIT

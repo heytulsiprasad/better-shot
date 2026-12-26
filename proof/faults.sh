@@ -4,7 +4,7 @@
 NEW="$APP"; [ -x "$1/Contents/MacOS/BetterShot" ] && [ -x "$NEW/Contents/MacOS/BetterShot" ] || { echo "an app is missing"; exit 1; }
 defaults write com.apple.dock autohide -bool true; killall Dock; sleep 6      # a card stands above a Dock that is still there
 defaults write com.apple.universalaccess reduceMotion -bool true 2>/dev/null
-part() { screencapture -x -C -R "$2,$3,$4,$5" "$OUT/$1.png"; }                # name x y width height, with the pointer
+part() { limit 40 screencapture -x -C -R "$2,$3,$4,$5" "$OUT/$1.png"; }                # name x y width height, with the pointer
 buttons() { ui ax tree BetterShot 14 | grep -c 'AXButton.*"Copy"'; }          # cards that show their buttons
 typed() { wc -c < "$WORK/pad.txt" | tr -d ' '; }
 newest() { ls -t "$SAVES"/*.png 2>/dev/null | head -1; }
@@ -106,12 +106,13 @@ steps() {                                                                     # 
 
   from_the_bar "$which"
 
-  # Nothing moves on this part of the screen.
+  # Nothing moves on this part of the screen. An earlier step made a recording too, so only a new one counts.
+  films() { find "$LIBRARY/Recordings" -name screen.mov 2>/dev/null | sort; }; films > "$WORK/films.txt"
   launch 4; ui key 0 ctrl,opt; ui wait BetterShot 1900 1000 6000 > /dev/null; sleep 0.8; ui drag 500 300 1000 640; sleep 0.5; ui key 36; recording
-  sleep 6; shot "$which-still-screen-runs"; ui key 15 ctrl,opt; sleep 8; shot "$which-still-screen"
-  last=$(find "$LIBRARY/Recordings" -name screen.mov 2>/dev/null | head -1); picture=""
-  [ -n "$last" ] && picture=$(avmediainfo "$last" | awk '/^Duration/ { print $2; exit }')
-  row "$which" "A still part of the screen, recorded for about 7 s" "$([ -n "$picture" ] && echo "is a film of $picture s" || echo "is lost")"; quit
+  sleep 6; shot "$which-still-screen-runs"; try=$(ui ax tree BetterShot | grep -oE 'Stop and save recording, [0-9:]+' | head -1 | grep -oE '[0-9:]+$'); ui key 15 ctrl,opt; sleep 8; shot "$which-still-screen"
+  last=$(films | comm -13 "$WORK/films.txt" - | head -1); picture=""
+  [ -n "$last" ] && picture=$(avmediainfo "$last" | awk '/^Duration/ { print $2; exit }'); note "$which: new film '$last', '$picture' s"
+  row "$which" "A recording of a part of the screen where nothing moves" "$([ -n "$picture" ] && echo "a film of $picture s" || echo "no film") when the bar said ${try:-nothing}"; quit
 
   scrolled "$which" tall-table; row "$which" "Scrolling capture of a table of 61 rows, 2,684 points high" "$([ -n "$HIGH" ] && echo "$HIGH points high" || echo "no picture")"
   scrolled "$which" article; row "$which" "Scrolling capture under a header that the page shines through" "$([ -n "$HIGH" ] && echo "shows the header $(headers "$OUT/$which-article.png") time(s)" || echo "no picture")"
