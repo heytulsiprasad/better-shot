@@ -355,7 +355,7 @@ nonisolated enum ScrollFrameAnalyzer {
         }
 
         /// Whether the page rests while prices or a clock change on it. A side bar rests too when the page beside it has moved. So
-        /// each quarter must show it, except for one word, and no other place may fit.
+        /// each quarter must show it, except for a few rows, and no other place may fit.
         var rests: Bool {
             let quarters = parts.map { part in
                 var quarter = self
@@ -363,7 +363,7 @@ nonisolated enum ScrollFrameAnalyzer {
                 return quarter
             }
             let least = max(8, moving.count / 40), contradicting = quarters.map { $0.compare(at: 0)!.contradicting }
-            return zip(quarters, contradicting).allSatisfy { $0.still + least >= $1 } && still >= contradicting.reduce(0, +)
+            return zip(quarters, contradicting).allSatisfy { $0.still + least / 2 >= $1 } && still >= contradicting.reduce(0, +)
                 && !(1 - moving.count..<moving.count).contains { shift in
                     shift != 0 && fitting(at: shift) >= least && quarters.reduce(0) { $0 + max(0, $1.score(at: shift) - $1.still) } >= least
                 }

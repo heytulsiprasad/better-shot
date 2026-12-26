@@ -330,12 +330,13 @@ private func checkScrollDirections(page: CGImage) async {
     // The page follows the hand late, so a look while it scrolls shows less than the hand has done. The last one comes after a pause.
     for places in [[0, 130, 280, 430, 480], [0, 0, 150, 300, 480], [0, 150, 290, 410, 465]] {
         let controller = ScrollCaptureController(captureRect: CGRect(x: -9000, y: -9000, width: 400, height: 640), screen: NSScreen.main!)
-        var shown = 0, hand = 0
+        var shown = 0, hand = 0, time = 0.0
         controller.frameSource = { cinema(at: shown) }
+        controller.clock = { time }
         await controller.startSession()
         for (place, next) in zip(places, [150, 300, 440, 480, 480]) {
             controller.handScrolled(by: CGSize(width: 0, height: -CGFloat(next - hand) / NSScreen.main!.backingScaleFactor))
-            (shown, hand) = (place, next)
+            (shown, hand, time) = (place, next, time + 0.06)
             await controller.grabAndProcess()
         }
         shown = hand

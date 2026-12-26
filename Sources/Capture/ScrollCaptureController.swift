@@ -33,8 +33,9 @@ final class ScrollCaptureController {
     /// Frames include only windows below this one, so BetterShot's session panels never appear in them.
     var captureBelowWindowID: CGWindowID = kCGNullWindowID
 
-    /// Checks scroll a synthetic page here instead of the screen.
+    /// Checks scroll a synthetic page here instead of the screen, and with a clock of their own a slow machine changes nothing.
     var frameSource: (() -> CGImage?)?
+    var clock = { ProcessInfo.processInfo.systemUptime }
 
     private var autoScrollSpeed = 3
     private var maxScrollHeight = 30_000
@@ -248,7 +249,7 @@ final class ScrollCaptureController {
             return .unmatched
         }
         // The hand can go on while this looks for the place.
-        let way = self.way, now = ProcessInfo.processInfo.systemUptime
+        let way = self.way, now = clock()
         recent.removeAll { now - $0.time > settlementInterval }
         let late = recent.reduce(.zero) { $0 + $1.step }
         if isHandSideways, let step = await findDirection(from: last, to: upright, final: final) {
@@ -577,7 +578,7 @@ final class ScrollCaptureController {
     func handScrolled(by delta: CGSize, isExact: Bool = true) {
         let step = SIMD2<Double>(-delta.width, -delta.height)
         go(by: step, isExact: isExact)
-        recent.append((ProcessInfo.processInfo.systemUptime, step, isExact))
+        recent.append((clock(), step, isExact))
         scrolled.width += abs(delta.width)
         scrolled.height += abs(delta.height)
     }
