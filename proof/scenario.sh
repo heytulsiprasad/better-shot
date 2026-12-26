@@ -92,7 +92,7 @@ TRIES=160 check "the GIF is in the save folder, and nothing else" is 'echo "$(fi
 note "$(timer "$STOP") s after the stop: $("$WORK/media" info "$(newest gif)")"; shot 1-gif-card; cp "$(newest gif)" "$OUT/1-recording.gif"
 
 section "2 the shortcut for a GIF, the menu, and Discard"
-film 2-recording 20
+film 2-recording 48      # until the menu has been open twice, also on a slow Mac
 ui key 5 ctrl,opt; sleep 1; ui key 36; check "it records the same area again" shows "recording, 00:0"
 tray; menu 2-menu-recording; press Pause 0.6; check "the menu bar says that it is paused" shows "recording paused"
 tray; menu 2-menu-paused; press Discard 0.8; shot 2-discard; press Discard 0.6
