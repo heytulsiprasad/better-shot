@@ -289,10 +289,12 @@ settings() {
 
 recording_area() {
   part recording-area; quit; pad 300 200 900 500; area 500 480 300 200; launch 4
-  # The recording area uses the same selector.
+  # The recording area uses the same selector. Return starts the recording, and then all but the area stays dark.
   for key in 53 36; do
     ui key 23 cmd,shift; sleep 1.5; ui ax press BetterShot "Area - drag to select the region to record"; note "recording area opened after $(ui wait BetterShot 1900 1000 4000) ms"
-    sleep 0.7; photo recording-area-$key; ui key $key; note "recording area: key $key closed it after $(closed) ms"; sleep 1; photo recording-area-$key-after; ui key 53; sleep 0.7
+    sleep 0.7; photo recording-area-$key; ui key $key
+    if [ $key = 53 ]; then note "recording area: Escape closed it after $(closed) ms"; else sleep 2.5; ui ax tree BetterShot 24 | grep -q "Stop and save recording" && note "recording area: Return started the recording" || fail "recording area: Return started no recording"; fi
+    sleep 1; photo recording-area-$key-after; ui key 53; sleep 0.7
   done
   alive; kill "$PAD_PID"; PAD_PID=""
 }
