@@ -51,6 +51,8 @@ final class ScrollCaptureController {
     /// How far a hand, or Auto Scroll, has gone to the right and down since `shotA`. The end of the page can have cut off up to
     /// `forward` of it. That leaves out the way back. A mouse wheel counts lines, so its way is only a guess.
     private var way = (all: SIMD2<Double>.zero, forward: SIMD2<Double>.zero, isGuess: false)
+    /// The last look has shown the whole way, and the hand has rested since. Now only something else can move the page, such as a key.
+    private var isFollowed = false
     /// The steps of a hand in the last quarter of a second. The page can show them later. Auto Scroll waits for the page.
     private var recent: [(time: TimeInterval, step: SIMD2<Double>, isExact: Bool)] = []
     /// The bars of the last strip, and the page that the top of this strip has covered.
@@ -257,9 +259,9 @@ final class ScrollCaptureController {
         if !rightMarginDetected { detectRightMargin(current: frame, previous: previous) }
 
         let excludedRight = rightMarginPx
-        let (rows, forward, lateRows) = (pixels(way.all), pixels(way.forward), pixels(late))
+        let (rows, forward, lateRows, isUnknown) = (pixels(way.all), pixels(way.forward), pixels(late), way.isGuess || isFollowed)
         let offset = await onCaptureQueue {
-            ScrollFrameAnalyzer.rowShift(current: frame, previous: previous, rightMarginPx: excludedRight, way: rows, less: way.isGuess ? nil : forward)
+            ScrollFrameAnalyzer.rowShift(current: frame, previous: previous, rightMarginPx: excludedRight, way: rows, less: isUnknown ? nil : forward)
         }
         guard isActive, !isCancelled, !Task.isCancelled else { return .unmatched }
         guard let offset else { return .lost }
@@ -270,6 +272,7 @@ final class ScrollCaptureController {
             let rest = min(max(rows - offset, min(0, lateRows)), max(0, lateRows))
             self.way.all += points(offset + rest) - way.all
             self.way.forward += points(min(forward, max(0, rest))) - way.forward
+            isFollowed = pixels(self.way.all) == offset
         }
         guard offset >= 0 else { return .above(-offset) }
         guard isNext else { return .tooSmall }
@@ -320,6 +323,7 @@ final class ScrollCaptureController {
 
     private func go(by step: SIMD2<Double>, isExact: Bool = true) {
         way.all += step
+        isFollowed = false
         if isExact { way.forward += pointwiseMax(step, .zero) } else { way.isGuess = true }
     }
 

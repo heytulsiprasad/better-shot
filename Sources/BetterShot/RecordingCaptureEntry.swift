@@ -31,17 +31,22 @@ enum RecordingCaptureEntry {
         previous?.cancel()
         pending = Task {
             await previous?.value
-            // For an area the bar is gone, so the countdown listens for Escape itself.
-            let escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-                guard Int(event.keyCode) == kVK_Escape else { return event }
-                RecordingBarPresenter.shared.dismiss()
-                return nil
-            }
+            // For an area the bar is gone, and another app can be in front. So the countdown listens for Escape itself.
+            let escape = [
+                NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                    guard Int(event.keyCode) == kVK_Escape else { return event }
+                    RecordingBarPresenter.shared.dismiss()
+                    return nil
+                },
+                NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in
+                    if Int(event.keyCode) == kVK_Escape { RecordingBarPresenter.shared.dismiss() }
+                },
+            ]
             await CaptureCountdownPresenter.shared.runIfNeeded(
                 seconds: BetterShotPreferences.recordingStartDelaySeconds,
                 displayID: displayID
             )
-            if let escape { NSEvent.removeMonitor(escape) }
+            for monitor in escape { if let monitor { NSEvent.removeMonitor(monitor) } }
             guard !Task.isCancelled else { return }
             pending = nil
             ScreenRecordingManager.shared.startRecording(source: source, output: output)

@@ -83,6 +83,18 @@ enum ScrollShiftCheck {
             let rows = headerRows(from: cards(at: 0), to: cards(at: way), way)
             precondition(rows == (0, 0), "What the banner has covered is no header, got \(rows) after \(way)")
         }
+        // Between a header and a bar at the end, the page can be blank. Nothing covers it there.
+        func hero(at place: Int) -> CGImage {
+            frame { x, y in
+                if x < 56 || x >= 440 { return noise(x / 4, y / 4) % 3 == 0 ? 40 : x < 56 ? 245 : 200 }
+                let line = x + place
+                return (100..<190).contains(line) && line % 30 < 12 && noise(line / 3, y / 3) % 2 == 0 ? 30 : 250
+            }
+        }
+        for way in [120, 220, 300] {
+            let rows = headerRows(from: hero(at: 0), to: hero(at: way), way)
+            precondition(rows == (56, 56), "The header has 56 rows above a blank page, got \(rows) after \(way)")
+        }
         for way in [240, 290, 380] {
             let got = shift(from: cards(at: 0), to: cards(at: way), way: way, less: way)
             precondition(got == nil, "No card is in both frames after \(way), but it went \(String(describing: got))")
@@ -90,6 +102,26 @@ enum ScrollShiftCheck {
         // At the end of a feed, a large gray box goes away. The page gets shorter while the hand goes on.
         let shorter = shift(from: cards(at: 400, hasBanner: false), to: cards(at: 250, hasBanner: false), way: 180, less: 180)
         precondition(shorter == -150, "The page is 150 shorter, got \(String(describing: shorter))")
+        // After a short step of the hand, a key moves the page far. The way says too little then.
+        func text(at place: Int) -> CGImage { frame { x, y in cell(x + place, y) } }
+        for (place, way) in [(240, 18), (360, 20), (360, 40), (400, 20)] {
+            for less in [nil, 0, way] {
+                let got = shift(from: text(at: 0), to: text(at: place), way: way, less: less)
+                precondition(got == place, "Expected \(place) after a key and got \(String(describing: got))")
+            }
+        }
+        precondition(shift(from: text(at: 0), to: text(at: 667), way: 667, less: 667) == nil, "A page that has passed by unseen has no place")
+        // Prices change at the end of a page, and the hand goes on.
+        func prices(_ time: Int) -> CGImage {
+            frame { x, y in
+                let (item, line) = (x / 40, x % 40)
+                guard (14..<26).contains(line), !(220..<240).contains(y) else { return line == 39 ? 210 : 250 }
+                return noise(y >= 240 && item % 4 == 0 ? item + 100 * time : item, y / 4, line / 3) % 2 == 0 ? 30 : 250
+            }
+        }
+        for way in [0, 60, 200, 300] {
+            precondition(shift(from: prices(1), to: prices(2), way: way, less: way) == 0, "The page rests while prices change, also after \(way)")
+        }
         func photos(areLoaded: Bool) -> CGImage {
             frame { x, y in
                 let isPhoto = (20..<110).contains(x) || (340..<430).contains(x)
@@ -196,7 +228,7 @@ enum ScrollShiftCheck {
             let rows = headerRows(from: table(at: 400, pointer: 240), to: table(at: 400 + way, pointer: 240), way)
             precondition(rows == (0, 0), "A lit row is no header, got \(rows) after \(way)")
         }
-        print("PASS sideways shifts and pinned columns under a scroll bar, a lit cell, equal columns, a thin row, a film, banners, equal cards, a shorter page, late photos, blank space, equal rows, headers that the page shines through, a floating bar, a side bar, and a lit row")
+        print("PASS sideways shifts and pinned columns under a scroll bar, a lit cell, equal columns, a thin row, a film, banners, equal cards, a blank page, a shorter page, a key, prices, late photos, blank space, equal rows, headers that the page shines through, a floating bar, a side bar, and a lit row")
     }
 
     static func headerRows(from previous: CGImage, to current: CGImage, _ way: Int) -> (header: Int, kept: Int) {

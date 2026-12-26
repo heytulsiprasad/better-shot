@@ -7,7 +7,7 @@ enum ScrollSessionCheck {
     static func main() async {
         await checkScrollDirections(page: widePage())
         precondition(failures == 0, "\(failures) checks of scrolling capture failed")
-        print("PASS sideways and downward scrolling capture, a hand that is too fast, bars that float or stay, late photos, a film at the end, a page that follows late, and the last look")
+        print("PASS sideways and downward scrolling capture, a hand that is too fast, bars that float or stay, late photos, a film at the end, a page that follows late, a key, and the last look")
     }
 }
 
@@ -345,6 +345,12 @@ private func checkScrollDirections(page: CGImage) async {
             controller.stopSession()
         }
         expect(controller.stitchedPixelSize.height == 1120, "A page that follows late must be complete, got \(controller.stitchedPixelSize.height) after \(places)")
+    }
+    // After a short step of the hand, a key or the scroll bar moves the page. No event tells how far.
+    for (places, steps, height) in [([0, 30, 510], [30], 1150), ([0, 30, 510, 510], [30], 1150), ([0, 30, 300, 360, 360], [30, 0, 60], 1000)] as [([Int], [CGFloat], Int)] {
+        let keyed = await capture(places.map { view(page, at: $0) { _ in } }, steps: steps.map { $0 / NSScreen.main!.backingScaleFactor })
+        expect(keyed.map(rgba) == rgba(ScrollCaptureController.turned(page.cropping(to: CGRect(x: 0, y: 0, width: height, height: 400))!)!),
+            "A page that a key has moved must be complete, got \(keyed?.height ?? 0) after \(places)")
     }
     func photo(_ context: CGContext) { context.draw(part(0, 100), in: CGRect(x: 10, y: 40, width: 100, height: 300)) }
     let late = await capture([view(headlines, at: 100) { _ in }, view(headlines, at: 220) { _ in }, view(headlines, at: 220, photo)])

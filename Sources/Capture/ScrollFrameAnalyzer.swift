@@ -272,14 +272,17 @@ nonisolated enum ScrollFrameAnalyzer {
         /// Of equal cards, the borders fit again one card further on, but the words contradict. The less fits, the less may contradict.
         func isLikely(_ shift: Int) -> Bool {
             let (fitting, contradicting) = lines.compare(at: shift)!
-            return !isKnown || abs(shift - way) <= nearly || fitting >= (3 * fitting >= around.count ? 2 : 5) * contradicting
+            if !isKnown || abs(shift - way) <= nearly { return true }
+            // Prices and clocks change on a page that rests.
+            return shift == 0 ? lines.still >= contradicting : fitting >= (3 * fitting >= around.count ? 2 : 5) * contradicting
         }
-        if !isSmall, let shift = (changed.count > current.height / 4 ? findShift(of: columns, in: changed) : nil)
-            ?? (around.count > changed.count ? findShift(of: columns, in: around) : nil), isLikely(shift) {
+        let found = isSmall ? nil : (changed.count > current.height / 4 ? findShift(of: columns, in: changed) : nil)
+            ?? (around.count > changed.count ? findShift(of: columns, in: around) : nil)
+        if let shift = found, isLikely(shift) {
             if isInReach, shift != way {
                 // The search needs a third of the view. After a longer way, a sheet fits almost as well one row before.
                 if let there = error(at: way, needed: enough), there < error(at: shift) ?? 1 { return way }
-                if let there = lineShift(of: lines, way: way, not: shift) { return there }
+                if let there = lineShift(of: lines, way: way, not: shift), lines.score(at: there) > lines.score(at: shift) { return there }
             }
             // Far from the last strip, the page can look as if it had moved the other way. At its end it springs back a little
             // while the hand still goes on, and at the end of a feed a large gray box can go away. Then the page fits exactly.
@@ -287,8 +290,9 @@ nonisolated enum ScrollFrameAnalyzer {
             if shift > 0 && way < -far || shift < -far && way > far {
                 return isInReach && shift < 0 && error(at: shift, needed: enough) != nil ? shift : nil
             }
-            // Without a hand, for example after a key, the page can go anywhere.
-            if !isKnown || way - less - nearly...way + nearly ~= shift || 3 * abs(shift) <= 2 * around.count { return shift }
+            // Without a hand, for example after a key, the page can go anywhere. Far from the way of a hand, it must fit exactly.
+            if !isKnown || way - less - nearly...way + nearly ~= shift || 3 * abs(shift) <= 2 * around.count
+                || error(at: shift, needed: enough) != nil { return shift }
         }
 
         // Now only the way can tell the place.
@@ -313,7 +317,9 @@ nonisolated enum ScrollFrameAnalyzer {
         if isSmall { return 0 }
         // Whatever was there is still there, unless it passed by unseen.
         if abs(way) <= around.count, columns.allSatisfy({ $0.keepsEdges(around) }) { return 0 }
-        return lineShift(of: lines, way: way, less: less).flatMap { isLikely($0) ? $0 : nil }
+        guard let shift = lineShift(of: lines, way: way, less: less), isLikely(shift) else { return nil }
+        // Not when more speaks for another place, or nothing for a guess.
+        return lines.score(at: shift) > found.map(lines.score) ?? (isKnown ? .min : 0) ? shift : nil
     }
 
     /// The rows of the new frame that show letters or lines, in each quarter of its width. What fits without a movement is not
@@ -321,6 +327,8 @@ nonisolated enum ScrollFrameAnalyzer {
     private struct Lines {
         /// `paper` is the most frequent brightness in the row.
         private var parts: [(columns: ArraySlice<ChangedColumn>, rows: [(row: Int, paper: Int)])] = []
+        /// How many rows with letters or lines have not changed.
+        private(set) var still = 0
         let moving: ClosedRange<Int>
 
         init(of columns: [ChangedColumn], in moving: ClosedRange<Int>) {
@@ -328,13 +336,23 @@ nonisolated enum ScrollFrameAnalyzer {
             let width = max(1, columns.count / 4)
             for left in stride(from: 0, through: columns.count - width, by: width) {
                 let part = columns[left..<left + width]
-                parts.append((part, moving.compactMap { row in
-                    guard part.lazy.filter({ $0.newEdges[row + 1] > $0.newEdges[row] }).count >= 2,
-                          part.contains(where: { abs($0.new[row] - $0.old[row]) > 8 }) else { return nil }
+                var rows: [(row: Int, paper: Int)] = []
+                for row in moving where part.lazy.filter({ $0.newEdges[row + 1] > $0.newEdges[row] }).count >= 2 {
+                    guard part.contains(where: { abs($0.new[row] - $0.old[row]) > 8 }) else {
+                        still += 1
+                        continue
+                    }
                     let values = part.map { $0.new[row] }
-                    return (row, values.max { a, b in values.filter { abs($0 - a) <= 8 }.count < values.filter { abs($0 - b) <= 8 }.count }!)
-                }))
+                    rows.append((row, values.max { a, b in values.filter { abs($0 - a) <= 8 }.count < values.filter { abs($0 - b) <= 8 }.count }!))
+                }
+                parts.append((part, rows))
             }
+        }
+
+        /// How much speaks for a place.
+        func score(at shift: Int) -> Int {
+            let (fitting, contradicting) = compare(at: shift)!
+            return (shift == 0 ? still : fitting) - 2 * contradicting
         }
 
         /// How many of them are in both frames and fit there, and how many contradict: they show other words on the same paper.
@@ -393,7 +411,8 @@ nonisolated enum ScrollFrameAnalyzer {
         }) { return there.shift }
         guard less > 0, other == nil, let best = places.max(by: { $0.score < $1.score }), best.score >= least, way - less...way ~= best.shift,
               !places.contains(where: { abs($0.shift - best.shift) > 1 && 2 * $0.score > best.score }) else { return nil }
-        return best.shift
+        // After a way longer than the view, the page can also have passed by unseen. Then more must fit, and next to nothing contradict.
+        return abs(way) < count || best.score >= 3 * least && 10 * best.score >= 9 * best.fitting ? best.shift : nil
     }
 
     private static func findShift(of columns: [ChangedColumn], in moving: ClosedRange<Int>) -> Int? {
@@ -477,13 +496,15 @@ nonisolated enum ScrollFrameAnalyzer {
         var page = signs  // What moves in plain sight. Nothing covers it.
         var bands = [[Int]](repeating: signs, count: 64)
         var plain = bands  // The same as `page` for each band.
-        // Below the last row that has moved, a banner can stay. The old frame shows it in place of this part of the page.
         let movement = movement(current: current, previous: previous, rightMarginPx: rightMarginPx) ?? Movement()
-        let last = movement.changed.upperBound
-        let hasBanner = movement.columns.filter { $0.newEdges.firstEdge(in: min(last + 2, a.height)..<a.height) != nil }.count > movement.columns.count / 8
+        let moving = movement.columns.isEmpty ? 0...a.height - 1 : movement.changed
         for x in stride(from: 0, to: max(1, a.width - rightMarginPx), by: max(1, a.width / 512)) {   // The foot of one letter counts too.
             let band = x * 64 / a.width
             let (new, old) = (a.column(x), b.column(x))
+            // Below the last row that has moved, a banner can stay. The old frame shows it in place of this part of the page.
+            let next = min(moving.upperBound + 1, a.height - 1)
+            let isPage = moving.lazy.filter { min(abs(new[$0] - new[next]), abs(old[$0] - new[next])) <= 8 }.count >= 8
+            let banner = !isPage ? next : (next + 1..<max(next + 1, a.height)).first { abs(new[$0] - new[$0 - 1]) > 8 } ?? a.height
             for row in signs.indices {
                 let moves = abs(new[row] - old[row + shift])
                 let stays = abs(new[row] - old[row])
@@ -499,7 +520,7 @@ nonisolated enum ScrollFrameAnalyzer {
                 let sign: Int
                 if stays <= 8, below <= 8 {
                     // One of the two is blank, and the other one is a header, or a banner of the old frame that covers the page.
-                    sign = hasBanner && row + shift > last ? -moves * moves : moves * moves * (signs.count - 2 * row) / a.height
+                    sign = row + shift >= banner ? -moves * moves : moves * moves * (signs.count - 2 * row) / a.height
                 } else if row + shift < a.height / 5, 2 * stays >= moves, 2 * below < moves {
                     continue  // In the old frame, the header covers this part of the page.
                 } else {
