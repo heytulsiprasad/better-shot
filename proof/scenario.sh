@@ -124,9 +124,11 @@ wait "$FILM_PID"
 section "3 text from a picture, and services"; roll 03-text 26
 ui click $(ui ax tree BetterShot 3 | grep AXMenuBarItem | tail -1 | sed -E 's/.* (-?[0-9]+),(-?[0-9]+) ([0-9]+)x([0-9]+)$/\1 \2 \3 \4/' | awk '{ print int($1 + $3 / 2), int($2 + $4 / 2) }')
 sleep 1.2; shot 03-menu; press BetterShot AXButton "Recognize Text in Image"; sleep 2; shot 03-panel
-ui key 5 cmd,shift; sleep 1.2; ui type "$FILES/Guide.png"; sleep 0.8; ui key 36; sleep 1.2; shot 03-choose; ui key 36
+# Pasted, because the panel can lose a typed letter while it opens the field.
+printf %s "$FILES/Guide.png" | pbcopy; ui key 5 cmd,shift; sleep 2; ui key 9 cmd; sleep 1; ui key 36; sleep 1.2; shot 03-choose; ui key 36
 for _ in $(seq 40); do [ -n "$(spot BetterShot AXButton "Open Link")" ] && break; sleep 0.3; done
 around 03-text-with-link 200 50 60; pbpaste > "$OUT/recognized.txt"; note "clipboard: $(tr '\n' '|' < "$OUT/recognized.txt")"
+check "the text of a chosen picture is on the clipboard" grep -q "Bring warm clothes and a good book" "$OUT/recognized.txt"
 note "service: $(ui service "Pin with BetterShot" "$FILES/Guide.png")"; sleep 1.5; shot 03-pinned-by-a-service
 wait "$FILM_PID"
 
