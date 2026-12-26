@@ -1,0 +1,33 @@
+name: Probe of the capture bar
+# An install of 0.3.7 with 2,261 captures meets the merged app, the stock 0.5.9, and the merged app again. This branch is never merged.
+on:
+  push:
+    branches: ["proof/bar"]
+concurrency:
+  group: bar-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read
+# The checkout action of GitHub hung for 20 and 45 minutes on these Macs. A fetch with a time limit tries again.
+env:
+  GET: 'get() { for i in 1 2 3 4; do rm -rf "$2"; git init -q "$2"; perl -e "alarm 60; exec @ARGV" git -C "$2" fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$1" && git -C "$2" checkout -q FETCH_HEAD && return; echo "again: $1"; done; return 1; }'
+jobs:
+  bar:
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    steps:
+      - run: |
+          eval "$GET"; get "$GITHUB_SHA" here && cp -R here/. . && rm -rf here && get proof/retina stage
+      - uses: actions/download-artifact@v4
+        with: { path: apps, pattern: "app-*", merge-multiple: true, run-id: 51910186139, github-token: "${{ github.token }}" }
+      - run: |
+          limit() { perl -e 'alarm shift; exec @ARGV' "$@" || true; }
+          agent="gui/$UID/com.apple.iconservices.iconservicesagent"
+          limit 20 launchctl bootout "$agent"; limit 20 launchctl disable "$agent"
+          for app in merged stock; do mkdir -p "$RUNNER_TEMP/$app"; ditto -x -k "apps/$app.zip" "$RUNNER_TEMP/$app"; done
+          clang -fobjc-arc -framework Cocoa stage/proof/retina.m -o "$RUNNER_TEMP/retina" && "$RUNNER_TEMP/retina" paint
+      - run: ONLY_BAR=1 APP="$RUNNER_TEMP/merged/BetterShot.app" bash proof/faults.sh "$RUNNER_TEMP/stock/BetterShot.app"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "live-bar", path: evidence, retention-days: 5 }
