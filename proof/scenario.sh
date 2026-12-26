@@ -59,11 +59,14 @@ part probe; fresh; pref bs_overlayDismissDelay -float 2; pref bs_allowsLinkContr
 # Two links right after each other. The window of the first one must stay in front.
 part links
 cp Resources/Onboarding/coast.png "$WORK/coast.png"
-for old in 1 0 1 0 1 0; do
-  quit; export OLD=$old; launch 4; back; note "OLD=$old, before: $(ui front)"
-  open "bettershot://annotate?filepath=$WORK/coast.png"; note "editor after $(ui wait BetterShot 700 500 15000) ms"; sleep 0.3; note "the editor is open: $(ui front)"; shot "links-old$old-1"
-  open "bettershot://pin?filepath=$WORK/coast.png"; sleep 1.5; note "OLD=$old, after the second link: $(ui front)"; shot "links-old$old-2"
-  # A link while the editor is open behind another app: that app stays in front.
-  ui click 340 210; sleep 1.5; note "OLD=$old, the pad again: $(ui front)"; open "bettershot://pin?filepath=$WORK/coast.png"; sleep 1.5; note "OLD=$old, after a link from the pad: $(ui front)"; shot "links-old$old-3"
+A="bettershot://annotate?filepath=$WORK/coast.png"; P="bettershot://pin?filepath=$WORK/coast.png"
+for old in 1 0 1 0; do
+  for gap in 0 0.3 0.7; do
+    quit; export OLD=$old; launch 4; back; open "$A"; sleep $gap; open "$P"; ui wait BetterShot 700 500 15000 > /dev/null; sleep 2; note "OLD=$old, $gap s between the links: $(ui front)"; shot "links-old$old-$gap"
+    # The same again in an app that has its editor open and is in front.
+    open "$A"; sleep $gap; open "$P"; sleep 2; note "OLD=$old, $gap s, a second pair: $(ui front)"
+    # A link while the editor is open behind another app: that app stays in front.
+    ui click 320 500; sleep 1.5; note "OLD=$old, the pad again: $(ui front)"; open "$P"; sleep 1.5; note "OLD=$old, after a link from the pad: $(ui front)"
+  done
 done
 quit; kill "$PAD_PID"; exit 0
