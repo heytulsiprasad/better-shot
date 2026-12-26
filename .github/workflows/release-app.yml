@@ -1,0 +1,32 @@
+name: App to install
+# Builds the release app of the branch named below and keeps it for three days, to be signed by its owner. This branch is never merged.
+on:
+  push:
+    branches: ["proof/release"]
+concurrency:
+  group: release-app
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  app:
+    name: Release app
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "14c3b619670b274d2957dd9224baae9b67313858" }
+      - run: git log -1 --format='%H %s'
+      - name: Install XcodeGen
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.45.4/xcodegen.zip
+          echo "090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP" && echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+      - run: make release
+      - run: |
+          app=.build/Build/Products/Release/BetterShot.app
+          lipo -archs "$app/Contents/MacOS/BetterShot"
+          ditto -c -k --keepParent "$app" BetterShot.zip
+          shasum -a 256 BetterShot.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: BetterShot, path: BetterShot.zip, retention-days: 3 }
