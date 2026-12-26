@@ -106,6 +106,8 @@ keys() {
   capture; capture; check "two captures make two cards" have 2
   ui move $(place 1); sleep 0.8; corner hover-details
   check "only the card under the pointer shows its buttons" is buttons 1
+  local n seen=0; for n in 1 2 3 4 5 6; do ui move $((n * 200)) 995; sleep 0.6; ui move $(place 1); sleep 0.8; [ "$(buttons)" = 1 ] && seen=$((seen + 1)); done
+  check "a quick pointer that stops on a card shows its buttons each time" is "echo $seen" 6
   roll keys 28
   nudge 2; ui key 8 cmd; check "⌘C copies the older card under the pointer, and it closes" is 'echo "$(ui clip) $(cards)"' "image 1"
   nudge 1; ui type "Still typing here."; ui key 0 cmd; ui key 8 cmd; sleep 0.5
