@@ -139,6 +139,14 @@ done
 osascript -e "set the clipboard to (POSIX file \"$FILES/Walkthrough.mp4\")"; ui key 14 cmd,shift
 note "studio after $(ui wait BetterShot 700 500 15000) ms"; sleep 2.5; shot 04-movie-from-the-clipboard; close 700 500
 ui click 1300 660; link "record?$area"; sleep 5; ui type "Hi"; check "during a recording by link, letters go to the app that was in front" typed Hi; shot 04-recording-by-link; link record/pause; sleep 1; link record/pause; sleep 1; link record/stop; sleep 4; shot 04-recording-stopped
+# Two more ways in which a link could keep the front: an editor that is open behind the other app, and an icon in the Dock.
+behind() {                                                         # what
+  local had; ui click 1640 860; sleep 0.6; note "$1: before the link $(ui front)"; had=$(cat "$WORK/pad.txt")   # right of the editor
+  link "capture/fullscreen?action=save"; sleep 2.5; ui type "x"; check "$1: after a link, letters go to the app that was in front" typed "${had}x"; note "$(ui front)"
+}
+open -a "$APP" "$FILES/Guide.png"; ui wait BetterShot 700 500 15000 > /dev/null; sleep 1; behind "with an editor open"; shot 04-link-with-an-editor-open; ui click 1200 205; sleep 0.5; close 700 500
+quit; pref bs_showInDock -bool true; launch 4; behind "with an icon in the Dock"; shot 04-link-with-a-dock-icon
+quit; defaults delete com.bettershot.app bs_showInDock; launch 4
 link "settings?tab=sharing"; ui wait BetterShot 780 600 > /dev/null; sleep 1; shot 04-settings-page-by-link; close 780 600
 link annotate/clipboard; ui wait BetterShot 700 500 15000 > /dev/null; sleep 1; shot 04-clipboard-by-link; close 700 500
 link open; ui wait BetterShot 500 300 > /dev/null; sleep 1.5; shot 04-which-file; ui key 53; sleep 0.5
