@@ -90,10 +90,11 @@ launch
 link settings; ui wait BetterShot 780 600 > /dev/null; press BetterShot AXStaticText '["Sharing"]'; sleep 2; unblocked   # this page reads the keys
 check "a link for Settings opens Settings and nothing else" open_windows 1; shot 00-settings; close 780 600
 
-section "1 links"; roll 01-links 36
+section "1 links"
 link "capture/region?$area&action=upload"; toast 01-link-refused
 settings; reveal AXCheckBox "Allow other apps"; around 01-permission-off 780 600 10
 press BetterShot AXCheckBox "Allow other apps"; sleep 0.7; around 01-permission-on 780 600 10; close 780 600
+roll 01-links 24                                                   # from here on links work
 link "capture/region?$area&action=copy,save"; toast 01-link-saved
 note "saved: $(ls "$SAVES")"; sips -g pixelWidth -g pixelHeight "$SAVES"/* | tail -2 | tee -a "$OUT/notes.txt"
 check "a link for a capture opens no window" open_windows 0
