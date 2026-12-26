@@ -17,7 +17,9 @@ final class ScreenshotPreviewStack {
         true
     }
 
-    func dismissRecordingSession(_ directoryURL: URL) {}
+    func dismissRecordingSession(_ directoryURL: URL) {
+        PreviewOverlay.shared.forget(directoryURL)
+    }
 }
 
 /// Layout constant from BetterShot's preview peek pill; the editors reserve
@@ -35,8 +37,7 @@ final class PreviewPanelPresenter {
     func show(displayID: CGDirectDisplayID?) {}
 
     func openEditor(for url: URL) {
-        let ext = url.pathExtension.lowercased()
-        if ext == "mov" || ext == "mp4" {
+        if CaptureKind.resolved(for: url) == .recording {
             onEditVideo?(url)
         } else {
             onAnnotate?(url)

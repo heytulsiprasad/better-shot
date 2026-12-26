@@ -6,6 +6,7 @@
 //  The panel, chrome, and recording handoff live in RecordingBarPresenter.
 
 import AppKit
+import Carbon
 import ScreenCaptureKit
 import SwiftUI
 
@@ -89,19 +90,19 @@ struct RecordingPickerControls: View {
             .menuStyle(.button).buttonStyle(BarButtonStyle()).menuIndicator(.hidden)
             .accessibilityLabel("Screenshot and recording timers")
             Button { presenter.showsRecordingOptions.toggle() } label: {
-                BarActionLabel(id: .recording, title: "Recording options", systemImage: "video",
-                               caption: "Recording")
+                BarActionLabel(id: .recording, title: BarTooltip.text("Recording options", key: kVK_Return),
+                               systemImage: "video", caption: "Recording")
             }
             .buttonStyle(BarButtonStyle())
             .accessibilityLabel("Recording options")
             .popover(isPresented: $presenter.showsRecordingOptions, arrowEdge: .top) {
                 RecordingOptionsView()
             }
+            .background { RecordingReturnKey() }
             if showsCloseButton {
-                BarActionButton(id: .close, title: "Close", systemImage: "xmark",
+                BarActionButton(id: .close, title: BarTooltip.text("Close", key: kVK_Escape), systemImage: "xmark",
                                 accessibility: "Close capture bar — Esc") {
                     presenter.dismiss()
-                    Task { await CameraRecordingManager.shared.stopPreview() }
                 }
             }
         }
@@ -122,9 +123,22 @@ struct RecordingPickerControls: View {
     }
 }
 
+/// Listens to Return. The bar and its options can each have the keyboard, so both contain one.
+private struct RecordingReturnKey: View {
+    var body: some View {
+        Button("Record") { RecordingBarPresenter.shared.returnPressed() }
+            .keyboardShortcut(.defaultAction)
+            .opacity(0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
 /// The compact 0.5.4 recording setup in the capture bar.
 struct RecordingOptionsView: View {
     @State private var sources = RecordingSourceCatalog.shared
+    @State private var meter = MicrophoneMeter.shared
+    @AppStorage(AppPreferences.recordingOutputKey) private var output = RecordingOutput.video
     @AppStorage(BetterShotPreferences.recordingCameraDeviceIDKey) private var cameraID = ""
     @AppStorage(BetterShotPreferences.recordingMicrophoneDeviceIDKey) private var microphoneID = ""
     @AppStorage(BetterShotPreferences.recordingSystemAudioKey) private var systemAudio = false
@@ -132,18 +146,33 @@ struct RecordingOptionsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Recording").font(.headline)
-            Text("Choose a source to start recording.")
+            HStack {
+                Text("Recording").font(.headline)
+                Spacer()
+                Picker("Record as", selection: $output) {
+                    ForEach(RecordingOutput.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .help("What a finished recording becomes")
+            }
+            Text("Choose a source to start recording, or press \(KeyLabel.name(for: UInt32(kVK_Return))) to record this display."
+                + (output == .gif ? "\nThe video is kept, so you can still edit it." : ""))
                 .font(.subheadline).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             if sources.isLoading { ProgressView("Loading recording sources…") }
             if let error = sources.errorMessage {
                 Text(error).font(.caption).foregroundStyle(.red)
                 Button("Try Again") { Task { await sources.refresh() } }
             }
             recordingOptions.disabled(sources.isLoading)
+            if microphoneOn, meter.isMuted { MicrophoneMutedWarning() }
         }
         .padding(20)
+        .background { RecordingReturnKey() }
         .task { await sources.refresh() }
+        .onChange(of: microphoneID) { RecordingBarPresenter.shared.meterMicrophone() }
     }
 
     private var recordingOptions: some View {
@@ -189,7 +218,7 @@ struct RecordingOptionsView: View {
             Menu {
                 ForEach(Array(sources.displays.enumerated()), id: \.element.displayID) { index, display in
                     Button(RecordingSourceCatalog.displayTitle(display, index: index)) {
-                        startRecording { RecordingCaptureEntry.recordFullscreen(display) }
+                        Self.startRecording { RecordingCaptureEntry.recordFullscreen(display) }
                     }
                 }
             } label: {
@@ -197,14 +226,16 @@ struct RecordingOptionsView: View {
                     systemImage: "menubar.rectangle", caption: "Display")
             }
             .menuStyle(.button).buttonStyle(BarButtonStyle()).menuIndicator(.hidden)
+            .help("Pick a screen to record")
             .accessibilityLabel("Display - choose which screen to record")
         } else {
             BarActionButton(id: .display, title: "Record the whole screen",
                 systemImage: "menubar.rectangle", caption: "Display",
                 accessibility: "Display - record the whole screen") {
                 guard let display = sources.displays.first else { return }
-                startRecording { RecordingCaptureEntry.recordFullscreen(display) }
+                Self.startRecording { RecordingCaptureEntry.recordFullscreen(display) }
             }
+            .help(BarTooltip.text("Record the whole screen", key: kVK_Return))
         }
     }
 
@@ -213,7 +244,7 @@ struct RecordingOptionsView: View {
             if sources.windows.isEmpty { Text("No app windows found") }
             ForEach(sources.windows, id: \.windowID) { window in
                 Button(RecordingSourceCatalog.windowTitle(window)) {
-                    startRecording { RecordingCaptureEntry.recordWindow(window) }
+                    Self.startRecording { RecordingCaptureEntry.recordWindow(window) }
                 }
             }
             Divider()
@@ -232,7 +263,7 @@ struct RecordingOptionsView: View {
         RecordingCaptureEntry.recordArea()
     }
 
-    private func startRecording(_ start: () -> Void) {
+    static func startRecording(_ start: () -> Void) {
         RecordingBarPresenter.shared.showsRecordingOptions = false
         TeleprompterComposerPresenter.shared.hide()
         start()
@@ -296,7 +327,7 @@ struct RecordingOptionsView: View {
             }
             Divider()
             ForEach(RecordingDeviceCatalog.microphones(), id: \.uniqueID) { device in
-                Button { selectMicrophone(device.uniqueID) } label: {
+                Button { Self.selectMicrophone(device.uniqueID) } label: {
                     menuSelectionLabel(device.localizedName, isSelected: microphoneID == device.uniqueID)
                 }
             }
@@ -308,6 +339,9 @@ struct RecordingOptionsView: View {
         }
         .menuStyle(.button).buttonStyle(BarButtonStyle()).menuIndicator(.hidden)
         .disabled(!ScreenRecordingCaptureOptions.supportsMicrophone)
+        .overlay(alignment: .bottom) {
+            if microphoneOn, meter.activity != nil { MicrophoneLevelBar().allowsHitTesting(false) }
+        }
         .accessibilityLabel(microphoneAccessibilityLabel)
     }
 
@@ -329,10 +363,15 @@ struct RecordingOptionsView: View {
         }
     }
 
-    private func selectMicrophone(_ deviceID: String?) {
-        guard let deviceID else { return }
-        Task { @MainActor in
-            microphoneID = await RecordingInputAuthorization.ensureAccess(for: .microphone) ? deviceID : ""
+    /// Asks for access right away, because the meter stays empty without it.
+    static func selectMicrophone(_ deviceID: String) {
+        guard !deviceID.isEmpty else {
+            BetterShotPreferences.recordingMicrophoneDeviceID = ""
+            return
+        }
+        Task {
+            BetterShotPreferences.recordingMicrophoneDeviceID =
+                await RecordingInputAuthorization.ensureAccess(for: .microphone) ? deviceID : ""
         }
     }
 

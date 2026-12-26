@@ -19,7 +19,7 @@ enum OverlayToolSlot: String, CaseIterable, Identifiable, Sendable {
 }
 
 enum OverlayTool: String, CaseIterable, Identifiable, Sendable {
-    case pin, dismiss, copy, save, edit, share
+    case pin, dismiss, copy, save, edit, share, trash
 
     var id: String { rawValue }
     var title: String {
@@ -30,6 +30,7 @@ enum OverlayTool: String, CaseIterable, Identifiable, Sendable {
         case .save: "Save"
         case .edit: "Edit"
         case .share: "Cloud Share"
+        case .trash: "Move to Trash"
         }
     }
     var symbol: String {
@@ -40,6 +41,7 @@ enum OverlayTool: String, CaseIterable, Identifiable, Sendable {
         case .save: "square.and.arrow.down"
         case .edit: "pencil.circle.fill"
         case .share: "icloud.and.arrow.up"
+        case .trash: "trash.circle.fill"
         }
     }
 }
@@ -103,9 +105,16 @@ struct OverlayToolLayout: Equatable, Sendable {
         OverlayLayoutPreset.allCases.first { $0.layout == self } ?? .custom
     }
 
+    /// Dismiss gives up its position only for another one. On a full card, that is the one of the tool that comes.
+    func accepts(_ tool: OverlayTool?, at slot: OverlayToolSlot) -> Bool {
+        guard assignments[slot] == .dismiss, tool != .dismiss else { return true }
+        guard let tool else { return false }
+        return assignments.values.contains(tool) || assignments.count < OverlayToolSlot.allCases.count
+    }
+
     mutating func assign(_ tool: OverlayTool?, to slot: OverlayToolSlot) {
         let previous = assignments[slot]
-        guard tool != previous, tool != nil || previous != .dismiss else { return }
+        guard tool != previous, accepts(tool, at: slot) else { return }
         if let tool, let occupied = assignments.first(where: { $0.value == tool })?.key {
             assignments[occupied] = previous
         } else if previous == .dismiss,

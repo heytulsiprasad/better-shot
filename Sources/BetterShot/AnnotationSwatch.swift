@@ -51,6 +51,21 @@ struct AnnotationSwatch: Identifiable, Equatable, Hashable {
         (0.299 * red + 0.587 * green + 0.114 * blue) > 0.68
     }
 
+    /// What stays readable on this color: white where it reaches the contrast of 3:1 that large text
+    /// needs, otherwise black.
+    var contrastNSColor: NSColor {
+        func linear(_ value: CGFloat) -> CGFloat { value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4) }
+        let luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+        return 1.05 / (luminance + 0.05) >= 3 ? .white : .black
+    }
+
+    /// The name that VoiceOver reads. A custom color has no name of its own, so it says what it looks like.
+    var accessibilityTitle: String {
+        title == Self.customTitle ? nsColor.accessibilityName : title
+    }
+
+    private static let customTitle = "Custom"
+
     static let black = AnnotationSwatch("black", title: "Black", red: 0.02, green: 0.02, blue: 0.024)
     static let red = AnnotationSwatch("red", title: "Red", red: 0.97, green: 0.22, blue: 0.2)
     static let orange = AnnotationSwatch("orange", title: "Orange", red: 1.0, green: 0.53, blue: 0.08)
@@ -66,6 +81,16 @@ struct AnnotationSwatch: Identifiable, Equatable, Hashable {
         .black, .red, .orange, .yellow, .green, .turquoise, .blue, .purple, .pink, .white
     ]
 
+    /// Highlighter colors. They multiply with the picture, so they are light: dark text stays readable.
+    static let markers: [AnnotationSwatch] = [
+        AnnotationSwatch("marker-yellow", title: "Yellow", red: 1, green: 0.91, blue: 0.2),
+        AnnotationSwatch("marker-green", title: "Green", red: 0.56, green: 0.94, blue: 0.45),
+        AnnotationSwatch("marker-blue", title: "Blue", red: 0.49, green: 0.85, blue: 1),
+        AnnotationSwatch("marker-pink", title: "Pink", red: 1, green: 0.62, blue: 0.8),
+        AnnotationSwatch("marker-orange", title: "Orange", red: 1, green: 0.76, blue: 0.36),
+        AnnotationSwatch("marker-purple", title: "Purple", red: 0.82, green: 0.7, blue: 1),
+    ]
+
     static func custom(from color: Color) -> AnnotationSwatch {
         custom(from: NSColor(color))
     }
@@ -78,7 +103,7 @@ struct AnnotationSwatch: Identifiable, Equatable, Hashable {
         let alpha = converted.alphaComponent
         return AnnotationSwatch(
             "custom-\(Int(red * 255))-\(Int(green * 255))-\(Int(blue * 255))-\(Int(alpha * 255))",
-            title: "Custom",
+            title: customTitle,
             red: red,
             green: green,
             blue: blue,

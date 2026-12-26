@@ -40,6 +40,54 @@ enum RecordingSessionRenderer {
         }
         if let existing = session.freshFinalURL(matching: editDocument) { return existing }
 
+        let configuration = try await configuration(for: session, document: editDocument)
+        let temporaryURL = try await RecordingStudioExporter().export(configuration) { progress in
+            onProgress?(progress)
+        }
+        do {
+            return try session.installFinalVideo(
+                movingFrom: temporaryURL,
+                renderedFrom: editDocument
+            )
+        } catch {
+            try? FileManager.default.removeItem(at: temporaryURL)
+            throw error
+        }
+    }
+
+    /// Writes the recording as a GIF beside its footage, which stays, so the choice can be undone.
+    static func makeGIF(
+        for session: RecordingSession,
+        settings: RecordingGIFSettings,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> URL {
+        let document = session.effectiveEditDocument()
+        let configuration = try await configuration(for: session, document: document, gif: settings)
+        let temporaryURL = try await RecordingStudioExporter().export(configuration, progress: onProgress)
+        defer { try? FileManager.default.removeItem(at: temporaryURL) }
+        try Task.checkCancellation()
+        return try session.installGIF(
+            movingFrom: temporaryURL, madeWith: RecordingGIFStamp(settings: settings, document: document))
+    }
+
+    /// The GIF of a recording that was made as one. When the recording was edited since then, it is made again.
+    static func ensureGIF(
+        for session: RecordingSession,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> URL {
+        if let fresh = session.freshGIFURL { return fresh }
+        return try await makeGIF(
+            for: session, settings: session.loadGIFStamp()?.settings ?? AppPreferences.recordingGIF, onProgress: onProgress)
+    }
+
+    /// Everything the project draws and plays, as the studio shows it.
+    private static func configuration(
+        for session: RecordingSession,
+        document: RecordingEditDocument?,
+        gif: RecordingGIFSettings? = nil
+    ) async throws -> RecordingStudioExporter.Configuration {
+        let manifest = session.loadCaptureManifest()
+        let pointerSynthesized = manifest?.pointerSynthesized == true
         let asset = AVURLAsset(url: session.screenURL)
         let duration = try await asset.load(.duration).seconds
         guard duration.isFinite, duration > 0 else {
@@ -59,13 +107,15 @@ enum RecordingSessionRenderer {
             width: canvasSize.width / CGFloat(recordingPointScale),
             height: canvasSize.height / CGFloat(recordingPointScale)
         )
-        let capture = PointerStreamSanitizer.sanitize(
-            session.loadPointerCapture() ?? PointerCaptureFile(),
-            options: PointerSanitizeOptions(
-                recordingSizeInPoints: recordingPointSize
-            )
-        ).sanitizedCapture
-        let document = editDocument
+        // Off the main actor, because the sidecar of a long recording is megabytes of JSON.
+        let capture = await Task.detached(priority: .userInitiated) {
+            PointerStreamSanitizer.sanitize(
+                session.loadPointerCapture() ?? PointerCaptureFile(),
+                options: PointerSanitizeOptions(
+                    recordingSizeInPoints: recordingPointSize
+                )
+            ).sanitizedCapture
+        }.value
         var style = document?.style.value ?? RecordingStudioDefaults.style
         // Selecting a camera means the default delivered recording includes
         // it; a saved Studio project that explicitly hid the bubble wins.
@@ -83,9 +133,16 @@ enum RecordingSessionRenderer {
                 sourceDuration: duration
             )
         }
-        let viewportTimeline = zoomEnabled
+        // The crop and the replaced soundtrack are edits like the others. Leaving them out
+        // here would share the footage and the voice the user cut away.
+        let crop = document?.cropValue ?? RecordingVideoCrop.unit
+        let videoSize = RecordingVideoCrop.croppedSize(canvasSize, crop: crop)
+        let replacementAudioURL = document?.replacementAudioFileName
+            .map { session.directoryURL.appendingPathComponent($0) }
+            .flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        let viewportTimeline = (zoomEnabled
             ? ViewportTimeline.build(cues: zoomCues, capture: capture, clipTimeline: clipTimeline)
-            : .identity
+            : .identity).cropped(to: crop)
         let showsPressEffects = pointerSynthesized
             && manifest?.pressEffectsBaked == false
             && (document?.showsClickEffects ?? manifest?.pressEffectsEnabled ?? true)
@@ -115,19 +172,22 @@ enum RecordingSessionRenderer {
         let reframe: ReframeTrack? = aspectMode == .fill
             ? ReframeTrack.build(
                 preset: aspect,
-                sourceSize: canvasSize,
+                sourceSize: videoSize,
                 viewportTimeline: viewportTimeline,
                 duration: clipTimeline.duration
             ) { editorTime in
-                pointerTimeline?.location(at: editorTime)
+                pointerTimeline?.location(at: editorTime).map {
+                    let point = RecordingVideoCrop.point($0, in: crop)
+                    return CGPoint(x: min(max(point.x, 0), 1), y: min(max(point.y, 0), 1))
+                }
             }
             : nil
         let fitContentAspect: CGFloat? =
-            aspect != .original && aspectMode == .fit && canvasSize.height > 0
-                ? canvasSize.width / canvasSize.height
+            aspect != .original && aspectMode == .fit && videoSize.height > 0
+                ? videoSize.width / videoSize.height
                 : nil
 
-        let configuration = RecordingStudioExporter.Configuration(
+        return RecordingStudioExporter.Configuration(
             screenURL: session.screenURL,
             cameraURL: session.hasCamera ? session.cameraURL : nil,
             cameraOffset: manifest?.cameraLeadIn ?? 0,
@@ -147,28 +207,24 @@ enum RecordingSessionRenderer {
                 ? KaraokeTimeline(cues: cues, words: words)
                 : nil,
             canvasSize: aspect == .original
-                ? canvasSize
-                : aspect.canvasSize(for: canvasSize),
+                ? videoSize
+                : aspect.canvasSize(for: videoSize),
             clipTimeline: clipTimeline,
             exportSettings: document?.exportSettings ?? VideoCompressionSettings(),
+            audioReplacementURL: replacementAudioURL,
             reframe: reframe,
             fitContentAspect: fitContentAspect,
+            crop: crop,
             masks: document?.masks ?? [],
-            timeline3D: Recording3DTimeline(shots: document?.shots3D ?? [], duration: clipTimeline.duration)
+            timeline3D: Recording3DTimeline(shots: document?.shots3D ?? [], duration: clipTimeline.duration),
+            gif: gif,
+            // Like in the studio, a project without a look keeps the one from before it could be changed.
+            keystrokeLook: document == nil
+                ? AppPreferences.recordingKeystrokeLook : document?.keystrokeLook ?? KeystrokeCaptionLook(),
+            audioSources: await RecordingAudioSource.load(
+                from: try await asset.loadTracks(withMediaType: .audio), manifest: manifest),
+            audioLevels: document?.audioLevels ?? RecordingAudioLevels()
         )
-
-        let temporaryURL = try await RecordingStudioExporter().export(configuration) { progress in
-            onProgress?(progress)
-        }
-        do {
-            return try session.installFinalVideo(
-                movingFrom: temporaryURL,
-                renderedFrom: editDocument
-            )
-        } catch {
-            try? FileManager.default.removeItem(at: temporaryURL)
-            throw error
-        }
     }
 
     static func presentFailure(_ error: Error) {

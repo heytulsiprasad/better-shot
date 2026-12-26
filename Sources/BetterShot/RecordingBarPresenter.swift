@@ -13,6 +13,7 @@
 //
 
 import AppKit
+import ScreenCaptureKit
 import SwiftUI
 
 @Observable
@@ -29,19 +30,21 @@ final class RecordingBarPresenter {
     private(set) var isVisible = false
     private(set) var displayID: CGDirectDisplayID?
 
+    var showsRecordingOptions = false {
+        didSet { meterMicrophone() }
+    }
+    @ObservationIgnored private var isConfirmingRecordingAction = false
+
     /// The bar's frame inside the panel's content view, reported by SwiftUI.
     /// The panel is deliberately much larger than the bar, so this is what
     /// tells the hosting view which part of itself is real and satellite
     /// windows where to anchor.
-    var showsRecordingOptions = false
-    @ObservationIgnored private var isConfirmingRecordingAction = false
-
     var barFrameInPanel: CGRect = .zero
 
     @ObservationIgnored private var panel: NSPanel?
-    /// The app that had focus before the picker activated BetterShot, so
-    /// closing the bar (or starting a recording) hands the keyboard back.
-    @ObservationIgnored private var previousApp: NSRunningApplication?
+    /// From the app that had focus before the picker activated BetterShot, so
+    /// closing the bar (or starting a capture or a recording) hands the keyboard back.
+    @ObservationIgnored private var keyboard: KeyboardLoan?
 
     private init() {}
 
@@ -67,23 +70,52 @@ final class RecordingBarPresenter {
         // only reach the panel while BetterShot is the active app. Focus is
         // handed back when the picker leaves.
         guard activate else { return }
-        if !NSApp.isActive { previousApp = NSWorkspace.shared.frontmostApplication }
-        NSApp.activate(ignoringOtherApps: true)
+        if keyboard == nil || !KeyboardLoan.isInFront { keyboard = KeyboardLoan() }
         panel?.makeKey()
         warmCameraPreviewIfEnabled()
     }
 
     /// All screenshot entry points clear the shared picker before capturing.
+    /// The capture shows the app before as it was, and that app gets what somebody types.
     func hidePickerForCapture() async {
         MenuBarPopoverController.shared.closePopover()
         guard mode == .picker, !ScreenRecordingManager.shared.isActive else { return }
+        let wasVisible = isVisible
         hide()
+        if wasVisible { await KeyboardLoan.waitFor(restoreFocus()) }
         await CameraRecordingManager.shared.stopPreview()
     }
 
-    private func restoreFocus() {
-        previousApp?.activate()
-        previousApp = nil
+    @discardableResult
+    private func restoreFocus() -> NSRunningApplication? {
+        defer { keyboard = nil }
+        return keyboard?.giveBack() ?? KeyboardLoan.endWithoutWindow()
+    }
+
+    /// Return goes on: it opens the recording options, and there it records the display that the bar is on.
+    func returnPressed() {
+        guard showsRecordingOptions else {
+            showsRecordingOptions = true
+            return
+        }
+        // The bar can be dragged to another display than the one it was opened on.
+        let sources = RecordingSourceCatalog.shared
+        guard !sources.isLoading, let barFrame,
+              let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: barFrame.midX, y: barFrame.midY)) }),
+              let display = sources.displays.first(where: { $0.displayID == ActiveDisplayResolver.displayID(for: screen) })
+        else { return }
+        RecordingOptionsView.startRecording { RecordingCaptureEntry.recordFullscreen(display) }
+    }
+
+    /// The microphone is open only while its meter can be seen, so the orange dot goes with the bar.
+    /// During a recording the meter belongs to the recorder.
+    func meterMicrophone() {
+        guard mode == .picker else { return }
+        if isVisible, showsRecordingOptions {
+            MicrophoneMeter.shared.listen(to: BetterShotPreferences.recordingMicrophoneDeviceID)
+        } else {
+            MicrophoneMeter.shared.stop()
+        }
     }
 
     // MARK: Recording
@@ -106,10 +138,12 @@ final class RecordingBarPresenter {
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: restarting ? "Start Over" : "Discard").hasDestructiveAction = true
         PreviewWindowCaptureExclusion.shared.register(window: alert.window)
-        NSApp.activate(ignoringOtherApps: true)
+        let keyboard = KeyboardLoan()
         // A sheet makes the transparent recording panel's full hosting area visible.
         // Present independently so the bar never becomes an alert backdrop.
-        guard alert.runModal() == .alertSecondButtonReturn,
+        let answer = alert.runModal()
+        keyboard.giveBack()
+        guard answer == .alertSecondButtonReturn,
               manager.state == .recording || manager.state == .paused else { return }
         if restarting { manager.restartRecording() }
         else { manager.deleteRecording() }
@@ -135,8 +169,10 @@ final class RecordingBarPresenter {
             mode = .recording
             position(panel, displayID: displayID)
         }
+        // Without the keyboard: what somebody types now belongs in the recording. A click on the bar that opens with BetterShot
+        // takes it, while another app stays in front.
+        if panel.isKeyWindow, !KeyboardLoan.isInFront { panel.orderOut(nil) }
         panel.orderFrontRegardless()
-        panel.makeKey()
     }
 
     func hide() {
@@ -150,15 +186,19 @@ final class RecordingBarPresenter {
         // Next appearance should always start as the picker, and without
         // animating out of a mode nobody can see.
         mode = .picker
+        meterMicrophone()
     }
 
-    /// The user backed out of the picker: hide it and give the keyboard
-    /// back. `hide()` alone keeps BetterShot active, which the selection
-    /// overlays that follow it (area recording, region capture) rely on:
-    /// their cursor and Esc only hold while this app is frontmost.
+    /// The user backed out of the picker, or of the countdown it started:
+    /// hide it and give the keyboard back. `hide()` alone keeps BetterShot
+    /// active, which the selection overlays that follow it (area recording,
+    /// region capture) rely on: their cursor and Esc only hold while this app
+    /// is frontmost.
     func dismiss() {
+        RecordingCaptureEntry.cancelStart()
         hide()
         restoreFocus()
+        Task { await CameraRecordingManager.shared.stopPreview() }
     }
 
     func containsScreenPoint(_ point: CGPoint) -> Bool {
@@ -246,6 +286,7 @@ final class RecordingBarPresenter {
         panel.hasShadow = false
         panel.hidesOnDeactivate = false
         panel.isFloatingPanel = true
+        panel.becomesKeyOnlyIfNeeded = true
         panel.isReleasedWhenClosed = false
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -287,8 +328,9 @@ final class RecordingBarPresenter {
 }
 
 private final class RecordingBarPanel: NSPanel {
+    /// During a recording, the app in front keeps the keyboard, also when another window of BetterShot goes away.
     override var canBecomeKey: Bool {
-        true
+        RecordingBarPresenter.shared.mode == .picker || KeyboardLoan.isInFront
     }
 
     override var canBecomeMain: Bool {
@@ -300,13 +342,17 @@ private final class RecordingBarPanel: NSPanel {
         // recording that's already running.
         guard RecordingBarPresenter.shared.mode == .picker else { return }
         RecordingBarPresenter.shared.dismiss()
-        Task { await CameraRecordingManager.shared.stopPreview() }
     }
 }
 
 private final class RecordingBarHostingView: NSHostingView<RecordingBarView> {
     override var isOpaque: Bool {
         false
+    }
+
+    /// Pause and Stop leave the keyboard with the app that is recorded.
+    override var needsPanelToBecomeKey: Bool {
+        RecordingBarPresenter.shared.mode == .picker
     }
 
     /// The panel is much larger than the bar - fixed size, so a morph never

@@ -69,19 +69,23 @@ private struct MenuBarPanelShape: Shape {
 
 struct MenuBarContentView: View {
     var dismissPopover: @MainActor () -> Void
+    @State private var recorder = ScreenRecordingManager.shared
+
+    private var isRecording: Bool { recorder.state == .recording || recorder.state == .paused }
 
     var body: some View {
         VStack(spacing: 10) {
+            if isRecording {
+                recordingControls
+
+                TrayDivider()
+            }
+
             captureGrid
 
             utilityStack
 
-            if PinnedScreenshotController.shared.hasPinnedWindows {
-                TrayFullWidthButton(title: "Unpin All Windows", icon: "pin.slash") {
-                    PinnedScreenshotController.shared.unpinAll()
-                    dismissPopover()
-                }
-            }
+            deckAndPins
 
             TrayDivider()
 
@@ -93,6 +97,48 @@ struct MenuBarContentView: View {
         .padding(.top, 12)
         .padding(.bottom, 10)
         .frame(width: 296)
+        // The panel keeps the size it opened with.
+        .onChange(of: isRecording) { dismissPopover() }
+    }
+
+    // MARK: - Running Recording
+
+    private var recordingControls: some View {
+        let isPaused = recorder.state == .paused
+        return VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: isPaused ? "pause.fill" : "record.circle.fill")
+                    .foregroundStyle(isPaused ? Color.secondary : .red)
+                    .frame(width: 16)
+                Text(isPaused ? "Recording paused" : "Recording")
+                Spacer(minLength: 2)
+                Text(recorder.formattedElapsedTime).monospacedDigit()
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .padding(.horizontal, 9)
+            .frame(height: 24)
+            .accessibilityElement(children: .combine)
+
+            LazyVGrid(columns: Self.columns, spacing: 6) {
+                TrayGridButton(title: "Stop", icon: "stop.fill", action: .stopRecording) {
+                    dismissAndControl(.stopRecording)
+                }
+
+                TrayGridButton(title: isPaused ? "Resume" : "Pause", icon: isPaused ? "play.circle" : "pause.circle", action: .pauseRecording) {
+                    dismissAndControl(.pauseRecording)
+                }
+
+                TrayGridButton(title: "Restart", icon: "arrow.counterclockwise", action: .restartRecording) {
+                    dismissAndControl(.restartRecording)
+                }
+
+                TrayGridButton(title: "Discard", icon: "trash", action: .discardRecording) {
+                    dismissAndControl(.discardRecording)
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Recording controls")
     }
 
     // MARK: - Capture Grid
@@ -144,6 +190,13 @@ struct MenuBarContentView: View {
                 }
             }
 
+            TrayGridButton(title: "Recognize Text in Image\u{2026}", icon: "text.viewfinder", action: .ocrFile) {
+                let screen = originScreen
+                dismissPopover()
+                Task { await FileTextRecognition.chooseFiles(on: screen) }
+            }
+            .help("Images and PDF documents. You can also drop a PDF on the menu bar icon, or an image while you hold Option.")
+
             TrayGridButton(title: "History", icon: "clock.arrow.circlepath", action: .history) {
                 let screen = originScreen
                 dismissPopover()
@@ -154,6 +207,53 @@ struct MenuBarContentView: View {
                 let screen = originScreen
                 dismissPopover()
                 DispatchQueue.main.async { MediaGalleryWindowController.shared.open(on: screen) }
+            }
+
+            TrayGridButton(title: "Open Video…", icon: "video.badge.plus", action: .openVideo) {
+                dismissPopover()
+                DispatchQueue.main.async { RecordingImport.chooseMovie() }
+            }
+
+            TrayGridButton(title: DesktopCover.shared.isShown(for: .user) ? "Show Desktop Icons" : "Hide Desktop Icons",
+                           icon: DesktopCover.shared.isShown(for: .user) ? "eye" : "eye.slash", action: .toggleDesktopIcons) {
+                dismissPopover()
+                Task { await ShortcutService.shared.performGlobal(.toggleDesktopIcons) }
+            }
+        }
+    }
+
+    // MARK: - Capture Deck and Pins
+
+    @ViewBuilder
+    private var deckAndPins: some View {
+        let deck = PreviewOverlay.shared, pins = PinnedScreenshotController.shared
+        if deck.isHidden || pins.hasPinnedWindows {
+            VStack(spacing: 6) {
+                if deck.isHidden {
+                    TrayFullWidthButton(title: "Show Capture Deck", icon: "rectangle.stack") {
+                        dismissPopover()
+                        deck.toggleVisibility()
+                    }
+                }
+
+                if pins.hasPinnedWindows {
+                    TrayFullWidthButton(title: pins.isHidden ? "Show All Pins" : "Hide All Pins", icon: pins.isHidden ? "eye" : "eye.slash") {
+                        pins.toggleHidden()
+                        dismissPopover()
+                    }
+
+                    if pins.hasLockedPins {
+                        TrayFullWidthButton(title: "Unlock Pins", icon: "lock.open") {
+                            pins.unlockAll()
+                            dismissPopover()
+                        }
+                    }
+
+                    TrayFullWidthButton(title: "Unpin All Windows", icon: "pin.slash") {
+                        pins.unpinAll()
+                        dismissPopover()
+                    }
+                }
             }
         }
     }
@@ -210,6 +310,11 @@ struct MenuBarContentView: View {
         }
     }
 
+    private func dismissAndControl(_ action: ShortcutService.Action) {
+        dismissPopover()
+        Task { await ShortcutService.shared.performGlobal(action) }
+    }
+
     private func openSettings() {
         let screen = originScreen
         dismissPopover()
@@ -240,11 +345,11 @@ struct TrayGridButton: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 16)
 
+                // Without a spacer and its second gap, Pick Color and its shortcut fit into half of the menu.
                 Text(title)
                     .font(.system(size: 12, weight: .medium))
                     .fixedSize()
-
-                Spacer(minLength: 2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
                 if let shortcut {
                     Text(shortcut.displayString)

@@ -6,11 +6,12 @@ import UniformTypeIdentifiers
 final class MenuBarPopoverController: NSObject {
     static let shared = MenuBarPopoverController()
 
-    private var statusItem: NSStatusItem?
+    private(set) var statusItem: NSStatusItem?
     private var panel: NSPanel?
     private(set) var isOpen = false
     private var eventMonitor: Any?
     private var localEventMonitor: Any?
+    private var draggedFiles: [URL] = []
 
     var originScreen: NSScreen? {
         statusItem?.button?.window?.screen
@@ -36,6 +37,33 @@ final class MenuBarPopoverController: NSObject {
         }
 
         statusItem = item
+        followRecording()
+    }
+
+    /// Shows how long a recording runs beside the icon, because the recording controls can be hidden.
+    private func followRecording() {
+        let recorder = ScreenRecordingManager.shared
+        withObservationTracking {
+            // Read in any case, so that the setting takes effect with the next second.
+            let time = recorder.formattedElapsedTime
+            let isPaused = recorder.state == .paused
+            let isShown = (isPaused || recorder.state == .recording) && AppPreferences.showRecordingTimeInMenuBar
+            showRecordingTime(isShown ? time : nil, isPaused: isPaused)
+        } onChange: {
+            Task { @MainActor in MenuBarPopoverController.shared.followRecording() }
+        }
+    }
+
+    private func showRecordingTime(_ time: String?, isPaused: Bool) {
+        let isDimmed = time != nil && isPaused
+        guard let statusItem, let button = statusItem.button,
+              button.title != time ?? "" || button.appearsDisabled != isDimmed else { return }
+        button.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        button.title = time ?? ""
+        button.imagePosition = time == nil ? .imageOnly : .imageLeading
+        button.appearsDisabled = isDimmed
+        button.setAccessibilityLabel(time.map { "BetterShot, \(isPaused ? "recording paused" : "recording"), \($0)" } ?? "BetterShot")
+        statusItem.length = time == nil ? NSStatusItem.squareLength : NSStatusItem.variableLength
     }
 
     func setVisible(_ visible: Bool) {
@@ -163,7 +191,13 @@ final class MenuBarPopoverController: NSObject {
 
 extension MenuBarPopoverController: NSWindowDelegate, NSDraggingDestination {
     func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard !droppedImageURLs(from: sender).isEmpty else { return [] }
+        draggedFiles = droppedFileURLs(from: sender)
+        return draggingUpdated(sender)
+    }
+
+    /// Called again and again during a drag, so the icon follows the Option key.
+    func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard !draggedFiles.isEmpty else { return [] }
         showDropTargetHint()
         return .copy
     }
@@ -177,19 +211,32 @@ extension MenuBarPopoverController: NSWindowDelegate, NSDraggingDestination {
     }
 
     func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let recognizesText = dropRecognizesText
         clearDropTargetHint()
-        let urls = droppedImageURLs(from: sender)
+        let urls = droppedFileURLs(from: sender)
         guard !urls.isEmpty else { return false }
+        if recognizesText {
+            let screen = originScreen
+            Task { await FileTextRecognition.recognize(urls, on: screen) }
+            return true
+        }
         for url in urls {
             PreviewPanelPresenter.shared.onAnnotate?(url)
         }
         return true
     }
 
+    /// Images open in the editor. PDF documents, and images dropped with the Option key, give their text.
+    private var dropRecognizesText: Bool {
+        NSEvent.modifierFlags.contains(.option) || draggedFiles.contains { $0.pathExtension.lowercased() == "pdf" }
+    }
+
     private func showDropTargetHint() {
         guard let button = statusItem?.button else { return }
+        let hint = NSImage(systemSymbolName: dropRecognizesText ? "text.viewfinder" : "square.and.pencil",
+                           accessibilityDescription: dropRecognizesText ? "Drop file to recognize its text" : "Drop image to edit")
+        guard button.image?.accessibilityDescription != hint?.accessibilityDescription else { return }
         button.isHighlighted = true
-        let hint = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: "Drop image to edit")
         hint?.isTemplate = true
         setIcon(hint, on: button, duration: 0.18)
     }
@@ -214,10 +261,10 @@ extension MenuBarPopoverController: NSWindowDelegate, NSDraggingDestination {
         button.image = image
     }
 
-    private func droppedImageURLs(from sender: NSDraggingInfo) -> [URL] {
+    private func droppedFileURLs(from sender: NSDraggingInfo) -> [URL] {
         let options: [NSPasteboard.ReadingOptionKey: Any] = [
             .urlReadingFileURLsOnly: true,
-            .urlReadingContentsConformToTypes: [UTType.image.identifier]
+            .urlReadingContentsConformToTypes: FileTextRecognition.contentTypes.map(\.identifier)
         ]
         return sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL] ?? []
     }

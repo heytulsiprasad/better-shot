@@ -117,14 +117,14 @@ changes do not need README or changelog edits unless explicitly requested.
 
 | Location | Start here for |
 | --- | --- |
-| [Sources/App/](Sources/App/) | App lifecycle, onboarding, and URL actions |
+| [Sources/App/](Sources/App/) | App lifecycle, onboarding, links, opened files, and Services |
 | [Sources/Capture/](Sources/Capture/) | Screenshot orchestration, selection, OCR, and color picking |
 | [Sources/Preview/](Sources/Preview/) | Floating capture deck, private staging, and pinned images |
 | [Sources/History/](Sources/History/) | Capture records, retention, and source/export path resolution |
 | [Sources/Models/](Sources/Models/) | Preferences, capture models, backgrounds, and onboarding state |
 | [Sources/Services/](Sources/Services/) | Shortcut catalog and dispatch, image framing, and updater |
 | [Sources/Settings/](Sources/Settings/) | Native settings and preference bindings |
-| [Sources/Sharing/](Sources/Sharing/) | R2 credentials, signed requests, uploads, and share manifests |
+| [Sources/Sharing/](Sources/Sharing/) | R2 credentials, signed requests, uploads, share manifests, and password pages |
 | [Sources/Views/](Sources/Views/) | Menu tray, onboarding views, shared surfaces, and status toasts |
 | [Sources/BetterShot/](Sources/BetterShot/) | Image editor, recording, video studio, and rendering |
 | [Resources/](Resources/) | App/menu icons, backgrounds, entitlements, and onboarding media |
@@ -152,14 +152,31 @@ shortcut, and `bettershot://capture/scroll` all reach it through
 that same private preview flow or Cancel/Escape without staging a file.
 `ScrollCaptureController` ports MacShot's engine: frames come from
 `CGWindowListCreateImage` (loaded at runtime) for windows below the selection
-outline, so BetterShot's panels never appear in them. Vision registration and
-merging run off the main actor, and manual, automatic, and final captures are
+outline, so BetterShot's panels never appear in them. Comparing and merging
+frames run off the main actor, and manual, automatic, and final captures are
 serialized. The reference frame only advances when a strip is appended or the
 page is unchanged, so scrolling back after a missed join recovers.
 Every join redraws the overlap below the pinned header from the newer frame, and
 Stop's final frame refreshes the page end even without further scrolling, so
 content that fades in on scroll is captured settled. The live preview is
 downscaled off the main actor.
+There is one stitcher, and it only grows downwards. When the first clear movement
+goes sideways, `ScrollCaptureController.turned` swaps the rows and columns of every
+frame: pinned columns become the header, a scroll bar at the bottom comes to the
+right edge, and Stop turns the image back. A change that moving up or down explains
+as well is no sideways move.
+`ScrollFrameAnalyzer.rowShift` finds the step between two frames, in both directions.
+It tries every shift on the pixels, because image registration such as Vision's goes
+wrong in tables, beside pinned parts, and after long steps. Where several shifts fit,
+the way that the hand or Auto Scroll has gone decides, and without it no shift is
+taken. `headerRows` finds what stays at the top, also a bar that floats over the page or
+that the page shines through. Every join leaves it out, also the first one, and with it
+the soft end of its shadow. `Tests/ScrollShiftCheck.swift` covers both on made-up
+frames, and `Tests/ScrollSessionCheck.swift` runs whole sessions of the controller.
+Both are compiled with optimization, because Debug code takes hundreds of times as long.
+A sideways capture grows to the right, shows its preview as a strip above or below
+the area, and lets Auto Scroll go on that way; before any movement Auto Scroll goes
+down. `frameSource` feeds the checks a synthetic page.
 `ScrollFrameAnalyzer` compares native pixel strides and channel layouts; never
 assume captured rows are packed. Auto Scroll posts continuous pixel-unit scroll
 events sized to the area, which mouse utilities such as Mac Mouse Fix pass
@@ -193,6 +210,19 @@ in Settings > Capture > Region, chooses immediate capture on release or adjustme
 before confirmation in BetterShot's selector, which preserves the remembered
 rectangle on both paths. Native selection always captures on release, so the
 control is disabled there.
+`RegionDrag` holds all rules for a drag in BetterShot's selector (handles, Space, ⇧,
+⌥, ratio, and `RegionSnapping`) without AppKit, and `Tests/RegionDragCheck.swift`
+covers them. A key that goes down or up starts a new leg from the area on screen, so
+nothing jumps. A pointer moved by a program reports no mouse movement, so
+`SelectionView` follows its own arrow keys. `RegionSizeBar` lowers the selector's
+window while its ratio menu is open, because menus open below the selector's level.
+`RegionLoupe` reads the frozen frame, or one ScreenCaptureKit picture per display
+that `RegionPictures` takes after the selector is up and without its windows; the
+selector must never wait for it. The view draws the crosshair lines itself, below the
+area, so they follow the pointer without an animation. Window frames for snapping are
+read once, when the selector opens. The preferences are in
+`AppPreferences+Selector.swift`, and `Tests/Features/SelectorChecks.swift` drives the
+production selector and both scroll directions with made-up events and pages.
 `AppPreferences.freezeScreenDuringRegionCapture`, exposed as Freeze the screen
 while selecting, snapshots every display with `FrozenScreenCapture` before the
 selector appears. `RegionSelectionOverlay` shows each frame behind its selection
@@ -204,11 +234,22 @@ captures stay live. The setting is disabled while native selection is on, and
 native mode must never snapshot displays.
 `Tests/FrozenScreenFrameCheck.swift` covers crop origins, scales, and PNG pixels.
 Window screenshots use `/usr/sbin/screencapture -i -w`, retaining cancellation,
-shadow options, native pixel dimensions, and private PNG staging.
+native pixel dimensions, and private PNG staging. Settings > Capture > Window adds
+the window's shadow and a background of its own. `ScreenCapture.windowDetails` hands
+that look and the clicked window's title to `CaptureOrchestrator`, `CaptureRecord.look`
+keeps it, and the editor opens with it as an editable background. The picker tells
+neither where it was clicked nor whether Shift was held, so `lastClick` reads the click
+count, the pointer, and the modifier state while the picker is open. Never replace that
+with an event monitor. Shift leaves out only the background: the picture that the user
+accepted stays as it is, and no second shot replaces it.
+The pointer, menu bar, and desktop icon options change the shot itself. Every way out
+of a capture must end `DesktopCover.show(for: .capture)`.
 OCR and color results copy through `CaptureOrchestrator.completeTextCapture`;
-empty OCR must not erase the clipboard.
+empty OCR must not erase the clipboard. `FileTextRecognition` reads image files and PDF
+pages and ends there too. `RecognizedText` joins wrapped lines and finds a web or mail
+link, which the toast offers with its host in view; never open one without a click.
 Recording areas use BetterShot's adjustable AppKit selector.
-`RecordingPickerControls` owns the compact `RecordingOptionsView`. Keep the 0.5.4 Display/Window/Area and Camera/Mic/Audio/Script strip in the floating bar.
+`RecordingPickerControls` owns the compact `RecordingOptionsView`. Keep the 0.5.4 Display/Window/Area and Camera/Mic/Audio/Script strip in the floating bar, below the Video/GIF choice.
 Discard and Start Over, including their shortcuts, use
 `RecordingBarPresenter.confirmRecordingAction` and a standalone `NSAlert.runModal()`.
 Do not attach SwiftUI alerts or sheets to the transparent recording panel: its
@@ -226,26 +267,67 @@ Automatic screenshot saving defaults on for new installs. At launch, use
 `OnboardingState.prepareForLaunch` before other preference migrations to identify
 a new install, then `AfterCaptureActions.prepareForLaunch` to preserve upgrades'
 explicit choices and previous unset/off behavior. Unfinished onboarding is not a
-new install. Restore General defaults uses the new-install saving default.
+new install. Restore General defaults uses the new-install choice for every after-capture action.
 Explicit Copy/Edit/Pin actions bypass automatic saving, and failed saves keep
 the capture for retry. Keeping screenshot previews open protects only private staged files. Saved and
-retained previews follow Hide After. The timer checks the live pointer and tool
-focus while the panel is key; hover/focus callbacks must not cancel its task.
+retained previews follow Hide After. The timer checks the live pointer, an open card menu,
+Quick Look, and tool focus while the panel is key; hover/focus callbacks must not cancel its task.
+
+`AfterCaptureActions` is the one list of what happens after a screenshot or a recording, and
+`AfterCaptureSettings` is its table in Settings > General. `processCapturedImage` and
+`finishRecording` carry it out; with nothing chosen, a capture still reaches History.
+
+`ShortcutService`'s event tap asks `PreviewOverlay.claimsKey` before anything else. It claims
+the `CardKey` combinations while the pointer rests on a card that it moved to, and never looks
+at plain typing. `CardActions` holds what the keys and the right-click menu do, `CardSwipe` and
+`DeckGeometry` the pure parts. `PreviewOverlay.share` outlives its card, so only `cancelShare`
+stops an upload. Rotate and Flip turn the untouched original and every copy with it, which is
+why a capture with saved edits turns only in the editor. A pin keeps the picture that was
+pinned, so it survives Save, edits, and the deletion of its file.
+`Tests/Features/CardChecks.swift` covers these paths.
 
 Image-editor Save commits to history and creates or atomically replaces the
 associated export, even for an untouched image. Copy and Share do not update
-that export. Export opens a save panel for a new destination.
+that export. Export opens a save panel for a new destination. Print, Pin, Share
+with Apps, and the drag handle use temporary files from `AnnotationRendition`.
+A commit copies all files of an edit beside their places before it replaces one, and
+a commit that fails is an error beside the action, never a save. The base image is
+always the picture that the annotations were drawn on. An edit that can't be read
+opens as the picture it shows: nobody cleared its annotations, so saving must not
+bring back what they covered.
+
+The 1x size, sRGB, and border options change the delivered picture and never the raw
+capture. `CaptureFinish` runs when the card is rendered and inside
+`AnnotationRenderer.render`, so the card, clipboard, saved file, upload, and editor
+export agree. `ImageFileWriter` writes every picture format: HEIC and AVIF are offered
+only where ImageIO can encode them, WebP comes from the libwebp package
+(`Resources/Licenses/libwebp.txt`), and a picture that a format cannot hold becomes a
+PNG, beside the export that is there already. The editor's Save encodes off the main
+actor (`saveCaptureInBackground`). `Tests/run-exports.sh` links libwebp by
+hand. `CaptureNamePanel` asks for a name before staging. The next capture answers it, one
+that waits already keeps it closed, and quitting keeps the capture in History, or in the
+save folder when History cannot take it. After a Discard that the Trash refuses, the
+capture only gets its card.
+`Tests/CaptureFinishCheck.swift`, `Tests/ExportFormatCheck.swift`, and
+`Tests/Features/CaptureOutputChecks.swift` cover these rules. The last one also takes
+real captures, but only on a CI machine, because it moves the pointer.
 
 A recording package's `exportPath` metadata names its save-folder file.
 `RecordingDeliverable.save` replaces that file in its own format while it exists,
 and otherwise writes a new file and records it. Video-editor Save re-renders it;
 video-editor Export always writes a new file. `checkStudioSaveUpdatesSavedVideo`
 in `Tests/ExportIntegration.swift` covers this against the production editor.
+`gifExportPath` names the saved GIF in the same way, so a GIF never stands in for a
+saved video. With both, Save updates the video.
 
 [ScreenshotFileNaming](Sources/BetterShot/ScreenshotFileNaming.swift) is the shared,
 Foundation-only deliverable name renderer. Preserve sanitization and keep
-previews from advancing counters. Recording package directory names identify
-projects and must not change with the deliverable template.
+previews from advancing counters. `{app}` and `{window}` hold text from other apps,
+so only their cleaned and shortened form may reach a name; a recording gets them from its
+source. `uniqueURL` picks every free name. It never gives out one that an edited picture
+needs for its `.base` original or its `.bettershot` edits, and a number goes before `@2x`.
+Recording package directory
+names identify projects and must not change with the deliverable template.
 `captureName` already removes the format extension; append the requested
 extension without stripping another dotted suffix. Video saves stage the complete
 copy/remux before replacing an export, and choose collision-free default names
@@ -260,10 +342,36 @@ upstream builds read a missing limit as 100 and delete the rest. A manifest with
 damaged entry is copied to `history-unreadable.json` before it is replaced, and one
 that cannot be read or copied is not replaced at all. `AfterCaptureActions.keepEarlierBehavior`
 writes down what the fork's 0.3.7 build did without a setting; it recognizes that build by
-the file names in its history. `MediaGalleryItem.deleteLocal` serves both Media Gallery and
-the history bar (`CaptureHistoryOverlay`): it leaves files that belong to another capture
-and refuses a recording that is open in the editor. `checkEarlierLibrarySurvives`,
+the file names in its history. `MediaGalleryItem.deleteLocal` serves Media Gallery, the
+history bar (`CaptureHistoryOverlay`), and the preview cards: it leaves files that belong to
+another capture and refuses a recording that is open in the editor. `checkEarlierLibrarySurvives`,
 `checkScreenshotSavingDefaults`, and `checkGalleryDeletion` cover these rules.
+
+Remove captures older than, in Settings > General > Recent Captures, defaults to Never, and then
+nothing touches the library. `HistoryAgeRule` decides what goes, and `HistoryStore.remove(_:trash:)`
+moves only BetterShot's own files in the library to the Trash, the original last, so that a failure
+leaves an entry to try again. Files in the save folder, captures on screen, recordings with unsaved or
+unreadable edits, and entries with a cloud link stay, and nothing moves while an editor is open.
+`CaptureParts` finds out once, from the names alone, which records and edits are one capture; the
+gallery and the age limit share it. A library can hold thousands of captures, so look at the disk only
+for those that are old enough, and off the main actor. A new place that shows a library file belongs in
+`HistoryStore.shownPaths`. `Tests/HistoryRetentionCheck.swift`, `checkAgeLimit`, and
+`checkEarlierLibrarySurvives` cover the rule.
+
+### Share links
+
+`ShareDelivery` names what an upload becomes; without a choice it stays the viewer page. A link
+that ends is a presigned URL (`R2SigV4.presignedURL`, seven days at most). Its file goes to the
+private bucket, because the public address would keep serving it. `ProtectedPage` encrypts the
+file, its name, type, and title on this Mac with PBKDF2-HMAC-SHA256 and AES-256-GCM, and writes
+one HTML page whose policy allows its own script and no connection. Never upload, log, or store
+the password. The gallery lists one link for each capture, so `UploadQuestion.mayReplace` asks
+before a share with a password or an end date takes the place of a link that still works without
+them. Cancel ends the whole share, also while the file is still being encrypted.
+`Tests/ProtectedPageCheck.swift` decrypts the page with its own script in Node,
+`checkProtectedPage` opens it in WebKit, and `Tests/ShareDeliveryCheck.swift` checks each kind
+of upload without a network. `checkUploads` answers the questions through `UploadQuestion.ask` and
+puts a stub in `R2Uploader.session`.
 
 ### Editing, rendering, and persistence
 
@@ -272,10 +380,49 @@ the canvas and export; `AnnotationImageTransform` handles full-resolution rotati
 and reflection while retaining editable annotations and undo history. A
 low-resolution preview must never become an export source.
 
+`AnnotationToolOptions` keeps what the tools remember besides color, width, and
+type, and `AnnotationToolInspector` shows it for the active tool or the selection.
+A saved edit cannot be decoded when a key is missing, so new shape properties stay
+optional and nil keeps the old look. `checkAnnotationTools` in
+`Tests/Features/AnnotationToolChecks.swift` opens an edit of the version before
+them, and compares the canvas with the export for every style.
+`HighlighterTextRecognizer` finds the lines of text once per picture, and
+`HighlighterSnap` puts a stroke on them. A highlighter stroke multiplies with the
+screenshot, so the canvas draws the screenshot under it first. A
+Scrambled blur and Random blocks store a seed with the object. `RedactionScramble`
+changes the blocks from that seed and the object's place, size, and strength before
+anything else happens to them. So every zoom, preview, and export looks the same,
+and a moved or copied object gets other noise: two pictures with the same noise
+would cancel it. It makes guessing the covered text harder, not impossible, and no
+label may promise more; only Black Out keeps nothing. `RedactionScrambleCheck`
+guesses covered numbers and fails when the right one comes out too often. Measure
+blocks and blurs in page units, never in the pixels of a preview. Draw a solid
+color when such a redaction fails.
+
 Recording capture starts at `RecordingCaptureEntry` and `ScreenRecordingManager`.
 Packages retain `screen.mov`, optional `camera.mov`, input/capture/edit metadata,
 and a flattened deliverable. Source movies remain unchanged. Input capture is
 limited to the supported pointer and shortcut events; never record plain typing.
+`RecordingCaptureEntry.start` runs the countdown and `cancelStart` ends it, for
+Escape, the bar's close button, and the stop action.
+
+A recording made as a GIF keeps its movie. `RecordingGIFConversion` makes the GIF after
+the recording from the exporter's frames and hands it to the after-capture actions; a
+canceled or failed one is never replaced by a video in the save folder. `gif.json` holds
+the options and the edits a GIF was made with, so `freshGIFURL` ignores an old one, and
+`awaitsGIF` finishes one after a quit. `RecordingImport` turns an opened movie into a
+package with a copy of the file; it is a project, not a capture in History.
+
+`RecordingExclusions` decides which windows a display or area recording leaves out.
+`DesktopCover` keeps one window per display, because a running stream knows them by
+number; `ScreenRecordingManager` gives it a new filter when they change. `MicrophoneMeter`
+opens the microphone only while the recording options are visible and otherwise reads the
+recorded samples. New projects start with the click and caption looks from Settings and
+keep their own. `RecordingAudioMix` serves the editor and the exports: volumes up to 100%
+and mute need no processing tap, so a muted track stays silent when a tap fails. New
+fields in `edit.json` are optional, and sizes and mutes that 0.5.9 cannot read are stored
+beside a value that it can. Marks blend in sRGB, as SwiftUI does in the editor.
+`Tests/Features/RecordingFeatureChecks.swift` covers these rules.
 
 `RecordingStudioLayout`, in
 [RecordingStudioStyle.swift](Sources/BetterShot/RecordingStudioStyle.swift), supplies
@@ -297,6 +444,37 @@ in the export integration run covers these rules against production code.
 is the palette source. General > Default Look initializes new media; editing a
 saved project must not overwrite those defaults. No Background retains framing
 settings for reuse. MP4 has no alpha channel, so uncovered areas render black.
+
+A picture among the annotations is a shape with its own file (`AnnoPicture`). Shapes
+encode its hash, and `AnnotationDocument.pictures` keeps every file once. A redaction
+covers the screenshot and the pictures below it, never vector shapes, and the spotlight
+dims both. `RedactionProps.scale` keeps a redaction as strong as it was when the picture
+below it gets larger. A new stored property of a shape or document must be optional or
+read with `decodeIfPresent`: `checkOldDocument` in `Tests/Features/CanvasChecks.swift`
+opens a document that an earlier version wrote.
+
+An edit must also open in 0.5.9, which gives up a whole document for one kind of shape
+that it doesn't know, and then shows the picture without its redactions. So `shapes` in
+the JSON has only what that version can read, in the pixels of the saved base image.
+`[AnnoShape].forEarlierVersions` makes that list: a new kind of shape, or a new value of
+an enum in one, needs its translation there. Only when that loses something, `objects`
+holds the editor's own list. `checkEarlierVersions` reads a document as 0.5.9 does.
+
+Expanding, combining, resizing, and Auto Balance (`AnnotationEditorCanvasSize.swift`)
+write a new base image with `AnnotationImageComposer` and install it with
+`AnnotationEditorModel.replaceImage`, as one undo step. A long capture takes seconds, so
+`makeImage` does that off the main actor. `imageChange` is the task that is under way:
+until it ends, nothing else may change, save, or copy the image, and objects drawn
+meanwhile move with it. A resized image keeps the picture with all its pixels in
+`resizeSourceURL`. That picture is saved as the base, and the document's `imageSize`
+brings the size back.
+
+`AnnotationProjectFile` writes and opens `.bettershotproj` packages. They hold the
+original picture without redactions, and the save panel must say so. An opened project
+lies in a temporary folder that goes with its editor. Everything in a
+package can come from a stranger: `AnnotationProjectPackage` follows no link and limits
+sizes, and `AnnotationDocument.validated()` refuses newer versions and values that no
+editor writes. Objects from the clipboard go through the same check.
 
 ### UI, shortcuts, and automation
 
@@ -328,9 +506,23 @@ and the recording overlay's existing special-key style. Input-source changes
 refresh labels without changing stored key codes. Number-row labels stay digits,
 and printable keypad keys still pass through the recording modifier guard.
 
-[CaptureURLAction.swift](Sources/App/CaptureURLAction.swift) parses the supported
-`bettershot://` routes. The app delegate dispatches them. Preserve malformed-URL
-rejection and the guard against starting a second recording session.
+[CaptureURLAction.swift](Sources/App/CaptureURLAction.swift) parses the plain
+`bettershot://` routes, which always work. Any web page can open a link, so
+[CaptureURLCommand.swift](Sources/App/CaptureURLCommand.swift) checks every value of the
+others, and `LinkCommands` runs them only after the user has allowed it, through the same
+`CaptureRequest` as every capture. An upload from a link always asks, and none starts while
+sharing is off, because the Retry button of a failed one asks nothing. An area or a display that
+the link cannot get is refused, never replaced by another. The app delegate dispatches both,
+so no scene takes external events; otherwise every link and file also opens an empty editor.
+Preserve malformed-URL rejection and the guard against starting a second recording session.
+
+`OpenedFile` opens what Finder, links, Services, and the clipboard hand over: an image or a
+project in the image editor, a movie as a copy in the studio. The original never changes, no edit
+of it owns it, and nothing opens when the copy fails or the file is not what its name says. A
+recording package outside the library belongs to somebody else. `checkOpenedFiles` and
+`checkPictureFromElsewhere` compare the files before and after. `NSServices` in
+`Resources/Info.plist` names the methods of `ServicesProvider`, and BetterShot stays an
+`Alternate` handler for images and movies, so it never becomes their default app.
 
 ### 3D video shots
 
@@ -462,7 +654,8 @@ with `make test` when production code changes.
 
 | Area | Command |
 | --- | --- |
-| Live scroll capture, automatic page-end detection, and ordered pixels (requires existing Screen Recording and Accessibility permissions) | `BETTERSHOT_CHECK_SCROLL_CAPTURE=1 bash Tests/run-exports.sh` |
+| Live scroll capture down and sideways, automatic page-end detection, and ordered pixels (requires existing Screen Recording and Accessibility permissions) | `BETTERSHOT_CHECK_SCROLL_CAPTURE=1 bash Tests/run-exports.sh` |
+| BetterShot's region selector with real mouse and key events: magnifier picture, size bar, ratio menu, frozen screen, and snapping (requires the same permissions) | `BETTERSHOT_CHECK_SELECTOR=1 bash Tests/run-exports.sh` |
 | Interactive native window selection, pixels, staging, preview, and Escape (requires existing Screen Recording permission) | `BETTERSHOT_CHECK_WINDOW_CAPTURE=1 bash Tests/run-exports.sh` |
 | Screenshot Copy/Save and private storage | `BETTERSHOT_CHECK_SCREENSHOT_SAVING=1 bash Tests/run-exports.sh` |
 | Video compositing and encoded exports | `BETTERSHOT_CHECK_VIDEO_EXPORTS=1 bash Tests/run-exports.sh` |

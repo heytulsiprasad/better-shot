@@ -1,6 +1,13 @@
 import AppKit
 import SwiftUI
 
+/// A button in a toast. `detail` is always visible and names what the button acts on, such as the host of a link.
+struct ToastAction {
+    let title: String
+    let detail: String
+    let perform: @MainActor () -> Void
+}
+
 @MainActor
 final class ToastWindow {
     static let shared = ToastWindow()
@@ -12,11 +19,17 @@ final class ToastWindow {
 
     private var panelGeneration: UInt = 0
 
-    func show(isError: Bool = false, title: String = "Saved", message: String, icon: NSImage? = nil, systemIcon: String? = nil, duration: TimeInterval = 2.5, on preferredScreen: NSScreen? = nil) {
+    func show(isError: Bool = false, title: String = "Saved", message: String, icon: NSImage? = nil, systemIcon: String? = nil, duration: TimeInterval = 2.5, on preferredScreen: NSScreen? = nil, action: ToastAction? = nil) {
         dismiss(animated: false)
         panelGeneration &+= 1
 
-        let toastView = ToastContentView(title: title, message: message, icon: icon, systemIcon: systemIcon)
+        let button = action.map { action in
+            ToastAction(title: action.title, detail: action.detail) { [weak self] in
+                self?.dismiss(animated: true)
+                action.perform()
+            }
+        }
+        let toastView = ToastContentView(title: title, message: message, icon: icon, systemIcon: systemIcon, action: button)
         let hostingView = NSHostingView(rootView: toastView)
 
         let panel = Self.makePanel(hostingView: hostingView)
@@ -108,6 +121,7 @@ private struct ToastContentView: View {
     let message: String
     let icon: NSImage?
     let systemIcon: String?
+    let action: ToastAction?
 
     var body: some View {
         HStack(spacing: 10) {
@@ -131,12 +145,26 @@ private struct ToastContentView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
+                if let action {
+                    Text(action.detail)
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                }
+            }
+
+            if let action {
+                Button(action.title, action: action.perform)
+                    .controlSize(.small)
+                    .padding(.leading, 6)
+                    .accessibilityLabel("\(action.title), \(action.detail)")
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 11)
+        // On a Retina display, macOS 26 makes this window up to half a point narrower than its text. The last word became an ellipsis.
+        .fixedSize()
         .glassSurface(cornerRadius: 14, depth: .raised)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: action == nil ? .combine : .contain)
     }
 }
 

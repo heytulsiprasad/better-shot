@@ -57,6 +57,8 @@ enum TextMeasure {
 
         var descriptor = base.fontDescriptor
         switch props.fontFamily {
+        case _ where props.style == .typewriter:
+            if let monospaced = descriptor.withDesign(.monospaced) { descriptor = monospaced }
         case .pro:
             break
         case .rounded:
@@ -90,6 +92,13 @@ enum TextMeasure {
     /// into or drawn.
     static func lineHeight(_ props: TextProps) -> CGFloat {
         CGFloat(Swift.max(1, props.fontSize) * lineHeightMultiple)
+    }
+
+    /// What a box adds around the letters: `side` on the left and on the right, and `bottom` below. The
+    /// line box has its spare room above the letters, so that much below centers them.
+    static func boxPadding(_ props: TextProps) -> (side: Double, bottom: Double) {
+        guard props.style?.hasBox == true else { return (0, 0) }
+        return (props.fontSize * 0.36, props.fontSize * 0.16)
     }
 
     /// The paragraph style every consumer shares.
@@ -141,15 +150,19 @@ enum TextMeasure {
         return (storage, layoutManager, container)
     }
 
-    /// The width the box lays out into: the fixed wrap width, or the natural width of the widest
-    /// line when the box grows with its content.
+    /// The width the letters are laid out into: the fixed wrap width, or the natural width of the
+    /// widest line when the box grows with its content.
     ///
     /// Growing text still needs a *finite* container. Alignment positions each line inside its line
     /// fragment, so laying centred text out in a nominally unbounded container would centre it half
     /// a million points away. Measure it left-aligned and unbounded first, then lay it out for real
     /// inside exactly that width.
     private static func lockedContainerWidth(_ props: TextProps) -> CGFloat {
-        guard props.autoSize else { return CGFloat(Swift.max(minWidth, floor(props.w))) }
+        guard props.autoSize else {
+            let padding = boxPadding(props).side * 2
+            // Adding the padding and taking it off again can end just below the whole number it was.
+            return CGFloat(Swift.max(minWidth, floor(padding > 0 ? props.w - padding + 0.001 : props.w)))
+        }
         if let cached = widthCache[props] { return cached }
 
         var probe = props
@@ -179,7 +192,10 @@ enum TextMeasure {
         defer { lock.unlock() }
         if let cached = sizeCache[props] { return cached }
 
-        let size = computeSize(props)
+        var size = computeSize(props)
+        let padding = boxPadding(props)
+        size.width += padding.side * 2
+        size.height += padding.bottom
         // Text changes a character at a time while typing, so the cache would grow without bound.
         if sizeCache.count > 512 { sizeCache.removeAll(keepingCapacity: true) }
         sizeCache[props] = size
@@ -222,6 +238,7 @@ enum TextMeasure {
         guard !props.text.isEmpty else { return CGMutablePath() }
 
         let (storage, layoutManager, container) = layout(props, containerWidth: lockedContainerWidth(props))
+        let inset = boxPadding(props).side
         let result = CGMutablePath()
         let glyphRange = layoutManager.glyphRange(for: container)
         guard glyphRange.length > 0 else { return result }
@@ -255,7 +272,7 @@ enum TextMeasure {
                 // Outlines are y-up from the baseline; the box's space is y-down from the top.
                 let transform = CGAffineTransform(
                     a: 1, b: 0, c: 0, d: -1,
-                    tx: fragment.origin.x + location.x,
+                    tx: inset + fragment.origin.x + location.x,
                     ty: fragment.origin.y + location.y
                 )
                 result.addPath(outline, transform: transform)
@@ -266,7 +283,7 @@ enum TextMeasure {
             if props.isUnderline, let lineFont, let baseline, usedRect.width > 0 {
                 let thickness = Swift.max(1, lineFont.underlineThickness)
                 result.addRect(CGRect(
-                    x: usedRect.minX,
+                    x: inset + usedRect.minX,
                     y: baseline - lineFont.underlinePosition - thickness / 2,
                     width: usedRect.width,
                     height: thickness

@@ -95,15 +95,20 @@ enum BeautifierRenderer {
             preset.draw(in: ctx, rect: rect)
 
         case .wallpaper(let source):
-            guard let wallpaperImage = loadImage(at: source.path) else { return }
-            ctx.draw(wallpaperImage, in: rect)
+            drawPicture(at: source.path, in: ctx, rect: rect)
 
         case .bundledImage(let assetID):
-            guard let asset = BundledBackgrounds.asset(byID: assetID),
-                  let url = asset.url,
-                  let bgImage = loadImage(at: url.path) else { return }
-            ctx.draw(bgImage, in: rect)
+            guard let url = BundledBackgrounds.asset(byID: assetID)?.url else { return }
+            drawPicture(at: url.path, in: ctx, rect: rect)
         }
+    }
+
+    /// Fills `rect` without distortion, as the image editor does with the same background.
+    private static func drawPicture(at path: String, in ctx: CGContext, rect: CGRect) {
+        guard let picture = loadImage(at: path) else { return }
+        ctx.interpolationQuality = .high
+        ctx.draw(picture, in: AnnotationBackgroundRenderer.aspectFillRect(
+            imageSize: CGSize(width: picture.width, height: picture.height), fillRect: rect))
     }
 
     // MARK: - Shadow

@@ -33,9 +33,11 @@ struct AnnotationCanvas: View {
     @Bindable var model: AnnotationEditorModel
     let image: NSImage
     let onEditorInteraction: () -> Void
+    var acceptsDrops = true
 
     @Environment(\.displayScale) private var displayScale
     @State private var hasActiveInteraction = false
+    @State private var dropTarget: AnnotationPictureDrop.Target?
     @State private var hoveredLocation: CGPoint?
     @State private var currentCursor: AnnotationCanvasCursor = .arrow
     @State private var progressivelyBlurredImage: NSImage?
@@ -92,6 +94,7 @@ struct AnnotationCanvas: View {
             let sceneSettleKey = AnnotationSceneSettleKey(
                 sourceID: ObjectIdentifier(image),
                 shapes: model.shapes,
+                bindings: model.bindings,
                 settings: model.backgroundSettings,
                 contentPixelWidth: previewPixelWidth,
                 isEligible: usesSceneBlur
@@ -129,10 +132,22 @@ struct AnnotationCanvas: View {
                     .position(x: boundaryFrame.midX, y: boundaryFrame.midY)
                     .allowsHitTesting(false)
                 }
+
+                if let dropTarget {
+                    AnnotationPictureDropHint(target: dropTarget, imageFrame: imageFrame)
+                        .projectionEffect(projection.swiftUITransform)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .coordinateSpace(.named(AnnotationCanvasCoordinateSpace.name))
             .contentShape(Rectangle())
+            .onDrop(of: AnnotationPictureDrop.types, delegate: AnnotationPictureDrop(
+                model: model,
+                imageFrame: imageFrame,
+                projection: projection,
+                isEnabled: acceptsDrops,
+                target: $dropTarget
+            ))
             .background(
                 AnnotationCanvasInputHandler(
                     onPan: { dx, dy in model.panBy(dx: dx, dy: dy) },
@@ -383,6 +398,14 @@ struct AnnotationCanvas: View {
                 imageCornerRadii: clipCorners
             )
 
+            if model.hasTransparency, !model.backgroundSettings.requiresCanvasLayout {
+                // As large as the viewport and cut to the picture, which can be far larger when zoomed.
+                TransparencyGrid()
+                    .clipShape(Path(roundedRect: imageFrame, cornerRadii: clipCorners))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+
             screenshot(
                 displayedImage,
                 imageFrame: imageFrame,
@@ -395,10 +418,14 @@ struct AnnotationCanvas: View {
             // with the exporter.
             AnnoCanvasLayer(
                 editor: model.engine,
-                sourceImage: model.previewCGImage,
+                // What is on screen here, because a blur and a highlighter in the export work on it too.
+                sourceImage: displayedImage === image
+                    ? model.previewCGImage
+                    : displayedImage.cgImage(forProposedRect: nil, context: nil, hints: nil),
                 imageFrame: imageFrame,
                 imageSize: model.imageSize,
-                spotlightClip: nil,
+                spotlightClip: UnevenRoundedRectangle(cornerRadii: clipCorners, style: .continuous)
+                    .path(in: imageFrame).cgPath,
                 revision: model.revision
             )
             // Hit testing is declined everywhere except the text caret, so the drag gesture that
@@ -547,6 +574,8 @@ struct AnnotationCanvas: View {
         guard let output = await AnnotationProgressiveBlurPreviewWorker.shared.renderScene(
             source: source,
             shapes: key.shapes,
+            bindings: key.bindings,
+            pageSize: model.imageSize,
             settings: key.settings,
             contentPixelWidth: key.contentPixelWidth,
             colorSpace: colorSpace
@@ -626,6 +655,10 @@ struct AnnotationCanvas: View {
                 if !hasActiveInteraction {
                     hasActiveInteraction = true
                     onEditorInteraction()
+                    // A slider keeps the keyboard until something takes it. A text field keeps its caret.
+                    if let window = NSApp.keyWindow, !(window.firstResponder is NSTextView) {
+                        window.makeFirstResponder(nil)
+                    }
                     model.beginInteraction(at: startLocation, imageFrame: imageFrame, boundaryFrame: boundaryFrame)
                 }
 

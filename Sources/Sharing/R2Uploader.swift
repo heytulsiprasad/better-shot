@@ -65,7 +65,56 @@ enum R2SigV4 {
         return Signature(amzDate: amzDate, contentSHA256: payloadHash, authorizationHeader: authorizationHeader)
     }
 
-    static func deriveSigningKey(secretAccessKey: String, dateStamp: String) -> SymmetricKey {
+    /// A link to one object for everybody who has it. It works for `seconds` from `date`, seven days at most.
+    static func presignedURL(
+        host: String,
+        canonicalURI: String,
+        accessKeyID: String,
+        secretAccessKey: String,
+        seconds: Int,
+        date: Date = Date(),
+        region: String = region
+    ) -> URL? {
+        let (dateStamp, amzDate) = formattedDates(from: date)
+        let credentialScope = "\(dateStamp)/\(region)/\(service)/aws4_request"
+        let credential = uriEncodePath("\(accessKeyID)/\(credentialScope)").replacingOccurrences(of: "/", with: "%2F")
+        let query = [
+            "X-Amz-Algorithm=\(algorithm)",
+            "X-Amz-Credential=\(credential)",
+            "X-Amz-Date=\(amzDate)",
+            "X-Amz-Expires=\(seconds)",
+            "X-Amz-SignedHeaders=host",
+        ].joined(separator: "&")
+
+        let canonicalRequest = [
+            "GET",
+            canonicalURI,
+            query,
+            "host:\(host)\n",
+            "host",
+            unsignedPayload,
+        ].joined(separator: "\n")
+        let stringToSign = [
+            algorithm,
+            amzDate,
+            credentialScope,
+            sha256Hex(canonicalRequest),
+        ].joined(separator: "\n")
+
+        let signingKey = deriveSigningKey(secretAccessKey: secretAccessKey, dateStamp: dateStamp, region: region)
+        let signature = hmacHex(key: signingKey, message: stringToSign)
+        return URL(string: "https://\(host)\(canonicalURI)?\(query)&X-Amz-Signature=\(signature)")
+    }
+
+    /// When a signed link stops working; nil for every other link.
+    static func end(of link: URL) -> Date? {
+        let items = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        guard let start = items.first(where: { $0.name == "X-Amz-Date" })?.value.flatMap(dateFormatter().date(from:)),
+              let seconds = items.first(where: { $0.name == "X-Amz-Expires" })?.value.flatMap(TimeInterval.init) else { return nil }
+        return start.addingTimeInterval(seconds)
+    }
+
+    static func deriveSigningKey(secretAccessKey: String, dateStamp: String, region: String = region) -> SymmetricKey {
         let kSecret = SymmetricKey(data: Data("AWS4\(secretAccessKey)".utf8))
         let kDate = hmac(key: kSecret, message: dateStamp)
         let kRegion = hmac(key: SymmetricKey(data: kDate), message: region)
@@ -104,13 +153,27 @@ enum R2SigV4 {
     }
 
     private static func formattedDates(from date: Date) -> (dateStamp: String, amzDate: String) {
+        let amzDate = dateFormatter().string(from: date)
+        return (String(amzDate.prefix(8)), amzDate)
+    }
+
+    private static func dateFormatter() -> DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "UTC")
         formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
-        let amzDate = formatter.string(from: date)
-        return (String(amzDate.prefix(8)), amzDate)
+        return formatter
     }
+}
+
+/// Where a share goes and what its link opens.
+nonisolated enum ShareDelivery: Equatable, Sendable {
+    /// The public bucket. The link opens the viewer page, or the file itself with "Copy direct file links".
+    case viewer
+    /// The public bucket. The uploaded file is a page itself, so nothing may lie beside it that tells more about it.
+    case page
+    /// The private bucket. The link opens the file itself until it ends.
+    case signed(seconds: Int)
 }
 
 @MainActor
@@ -124,11 +187,12 @@ final class R2Uploader {
     private(set) var failedItems: [UUID: String] = [:]
 
     private var activeTasks: [UUID: Task<URL, Error>] = [:]
-    private let session = URLSession(configuration: .default)
+    /// Carries the uploads. A check puts one here that answers by itself.
+    @ObservationIgnored var session = URLSession(configuration: .default)
 
     private init() {}
 
-    func uploadShare(itemID: UUID, fileURL: URL, title: String?) async throws -> URL {
+    func uploadShare(itemID: UUID, fileURL: URL, title: String?, delivery: ShareDelivery = .viewer) async throws -> URL {
         let credentials = R2CredentialStore.shared.snapshot()
         if let blocker = credentials.shareBlocker {
             throw R2UploadError(message: blocker)
@@ -144,6 +208,7 @@ final class R2Uploader {
                 itemID: itemID,
                 fileURL: fileURL,
                 title: title,
+                delivery: delivery,
                 credentials: credentials,
                 session: session
             ) { fraction in
@@ -180,6 +245,17 @@ final class R2Uploader {
     }
 
     nonisolated static func testConnection(credentials: R2Credentials) async throws {
+        try await probe(credentials)
+        guard !credentials.privateBucket.isEmpty else { return }
+        if let blocker = credentials.endDateBlocker { throw R2UploadError(message: blocker) }
+        do {
+            try await probe(credentials.forPrivateBucket)
+        } catch {
+            throw R2UploadError(message: "Private bucket: \(error.localizedDescription)")
+        }
+    }
+
+    nonisolated private static func probe(_ credentials: R2Credentials) async throws {
         guard credentials.isConfigured else {
             throw R2UploadError(message: "Fill in all fields before testing.")
         }
@@ -227,15 +303,34 @@ final class R2Uploader {
         return components[index + 1]
     }
 
-    /// Removes every object behind a share link: media, poster, and manifest.
-    nonisolated static func deleteShare(slug: String, credentials: R2Credentials) async throws {
+    /// What a link to a file itself points at: a direct link, a protected page, or a signed link. Nil for a viewer link
+    /// and for storage that is not in Settings.
+    nonisolated static func sharedFile(
+        behind link: URL,
+        credentials: R2Credentials
+    ) -> (slug: String, name: String, credentials: R2Credentials)? {
+        let path = Array(link.pathComponents.suffix(3))
+        guard path.count == 3, path[0] == "s" else { return nil }
+        let (slug, name) = (path[1], path[2])
+        guard ShareBundle.sanitizedFilename(slug) == slug, ShareBundle.sanitizedFilename(name) == name else { return nil }
+        if ShareBundle.directURL(id: slug, filename: name, publicBaseURL: credentials.publicBaseURL) == link {
+            return (slug, name, credentials)
+        }
+        guard credentials.endDateBlocker == nil, link.scheme == "https", link.host == credentials.host,
+              link.path == "/\(credentials.privateBucket)/\(ShareBundle.objectPrefix(id: slug))\(name)" else { return nil }
+        return (slug, name, credentials.forPrivateBucket)
+    }
+
+    /// Removes every object behind a share link: media, poster, and manifest. `file` names the media of a share that
+    /// has no manifest.
+    nonisolated static func deleteShare(slug: String, file: String? = nil, credentials: R2Credentials) async throws {
         guard credentials.isConfigured else {
             throw R2UploadError(message: "R2 sharing is not configured. Add your credentials in Settings > Sharing.")
         }
 
         let prefix = ShareBundle.objectPrefix(id: slug)
         var keys = [prefix + ShareBundle.posterFilename, prefix + ShareBundle.manifestFilename]
-        if let media = try await manifestMediaFilename(prefix: prefix, credentials: credentials) {
+        if let media = try await manifestMediaFilename(prefix: prefix, credentials: credentials) ?? file {
             guard media != ".", media != "..", !media.isEmpty,
                   ShareBundle.sanitizedFilename(media) == media else {
                 throw R2UploadError(message: "The cloud manifest has an invalid media filename. Check this share in your R2 bucket.")
@@ -305,14 +400,18 @@ final class R2Uploader {
         return request
     }
 
-    nonisolated private static func performShareUpload(
+    nonisolated static func performShareUpload(
         itemID: UUID,
         fileURL: URL,
         title: String?,
+        delivery: ShareDelivery,
         credentials: R2Credentials,
         session: URLSession,
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> URL {
+        guard delivery == .viewer else {
+            return try await uploadAlone(fileURL, delivery: delivery, credentials: credentials, session: session, progress: progress)
+        }
         let id = ShareBundle.slug(for: itemID)
         guard let pageURL = ShareBundle.pageURL(id: id, publicBaseURL: credentials.publicBaseURL) else {
             throw R2UploadError(message: "The Public Bucket URL must start with https:// to build a share link.")
@@ -365,6 +464,51 @@ final class R2Uploader {
 
         progress(1)
         return shareURL
+    }
+
+    /// Uploads the file and nothing else. The address is always a new one: a recording shared before with the same
+    /// `itemID` would lie beside it, open to everybody.
+    nonisolated private static func uploadAlone(
+        _ fileURL: URL,
+        delivery: ShareDelivery,
+        credentials: R2Credentials,
+        session: URLSession,
+        progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> URL {
+        let id = ShareBundle.slug(for: UUID())
+        let filename = ShareBundle.sanitizedFilename(fileURL.lastPathComponent)
+        let key = ShareBundle.objectPrefix(id: id) + filename
+        var target = credentials
+        if case .signed = delivery {
+            if let blocker = credentials.endDateBlocker { throw R2UploadError(message: blocker) }
+            target = credentials.forPrivateBucket
+        }
+        guard let publicURL = ShareBundle.directURL(id: id, filename: filename, publicBaseURL: credentials.publicBaseURL) else {
+            throw R2UploadError(message: "The Public Bucket URL must start with https:// to build a share link.")
+        }
+
+        try await putObject(
+            key: key,
+            payload: .file(fileURL),
+            contentType: ShareBundle.mimeType(for: fileURL),
+            credentials: target,
+            session: session,
+            progress: progress
+        )
+        progress(1)
+
+        guard case .signed(let seconds) = delivery else { return publicURL }
+        // Signed after the upload, so a slow connection does not use up the time.
+        guard let link = R2SigV4.presignedURL(
+            host: target.host,
+            canonicalURI: "/" + uriEncodePath(target.bucket) + "/" + uriEncodePath(key),
+            accessKeyID: target.accessKeyID,
+            secretAccessKey: target.secretAccessKey,
+            seconds: seconds
+        ) else {
+            throw R2UploadError(message: "Invalid R2 endpoint URL.")
+        }
+        return link
     }
 
     private enum Payload: Sendable {

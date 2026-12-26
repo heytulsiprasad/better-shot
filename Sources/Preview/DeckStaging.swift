@@ -11,6 +11,7 @@ enum DeckStaging {
 
     private static var savedCopies: [URL: URL] = [:]
     private static var retainedCopies: [URL: URL] = [:]
+    private static var looks: [URL: BeautifierConfig] = [:]
 
     nonisolated static func isStaged(_ url: URL) -> Bool {
         url.standardizedFileURL.path.hasPrefix(directory.standardizedFileURL.path + "/")
@@ -33,6 +34,8 @@ enum DeckStaging {
     }
 
     static func savedURL(for url: URL) -> URL? { savedCopies[url] }
+    /// The library's copy of a staged capture, when there is one already.
+    static func retainedURL(for url: URL) -> URL? { retainedCopies[url].flatMap { isKept($0) ? $0 : nil } }
 
     /// History and the gallery can delete a capture while its card is still up. The staged files then make a new copy.
     private static func isKept(_ copy: URL) -> Bool {
@@ -45,7 +48,8 @@ enum DeckStaging {
         if let retained = retainedCopies[url], isKept(retained) { return retained }
         let previewURL = { (raw: URL) in raw.deletingPathExtension().appendingPathExtension("preview." + url.pathExtension) }
         guard let record = HistoryStore.shared.importCapture(
-            from: rawURL(for: url), named: url.lastPathComponent, deleteSource: false, companion: previewURL) else { return url }
+            from: rawURL(for: url), named: url.lastPathComponent, deleteSource: false, look: looks[url],
+            companion: previewURL) else { return url }
         let preview = previewURL(HistoryStore.shared.urlForRecord(record))
         do {
             try FileManager.default.copyItem(at: url, to: preview)
@@ -80,10 +84,14 @@ enum DeckStaging {
         }
     }
 
+    /// Remembers the background of a staged capture that got its own, for the record that `retain` makes.
+    static func setLook(_ look: BeautifierConfig?, for url: URL) { looks[url] = look }
+
     static func discard(_ url: URL) {
         guard isStaged(url) else { return }
         savedCopies.removeValue(forKey: url)
         retainedCopies.removeValue(forKey: url)
+        looks.removeValue(forKey: url)
         try? FileManager.default.removeItem(at: url)
         try? FileManager.default.removeItem(at: rawURL(for: url))
         let folder = url.deletingLastPathComponent()
@@ -95,6 +103,7 @@ enum DeckStaging {
     static func purge() {
         savedCopies.removeAll()
         retainedCopies.removeAll()
+        looks.removeAll()
         try? FileManager.default.removeItem(at: directory)
     }
 }

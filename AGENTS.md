@@ -45,7 +45,8 @@ a PR unless explicitly requested.
 
 - Both editors keep their inspector on the left. Image tools belong in one
   toolbar; do not duplicate tool, aspect-ratio, or redaction controls in the
-  image sidebar.
+  image sidebar. Options of the active image tool, or of the selected objects,
+  belong at the top of that sidebar and not in the toolbar.
 - Video inspector tabs are Background, Cursor, Camera, Effects, and Zoom & Clips.
   Keep its effect cards expanded with no outer disclosure chevrons. Advanced
   controls may use the existing Advanced section.
@@ -64,7 +65,8 @@ a PR unless explicitly requested.
 - Hide scroll indicators in both editors while preserving scrolling. Check narrow
   windows so tools, labels, values, and actions are not clipped or unreachable.
 - Keep one shared capture bar. Reuse `BarMetrics`: capture height 64 pt, recording
-  height 38 pt. The recording row contains Stop/timer, Pause, Restart, and Discard.
+  height 38 pt. The recording row contains Stop/timer, the microphone level while one
+  is recorded, Pause, Restart, and Discard.
 
 ### Interactions and accessibility
 
@@ -84,7 +86,13 @@ a PR unless explicitly requested.
 - Reuse `TransferStatusCard` for export/share progress, completion, and failures.
   Present it through `TransferToast` in a separate panel at the screen-top toast
   position on the editor's display, outside the editor canvas. Preserve native
-  progress and Copy/Open/Reveal/Retry actions.
+  progress and Copy/Open/Reveal/Retry actions. An upload from a preview card shows
+  there too and outlives its card; only Cancel stops it.
+- Preview cards and pins never take the keyboard from the app in front by themselves.
+  The event tap claims only the `CardKey` combinations, and only once the pointer moved
+  onto a card. Every other key stays with the app in front. A dialog that they open
+  borrows the keyboard through `KeyboardLoan`, which gives it back. A locked pin lets
+  clicks through, so keep its way back: Unlock Pins in the menu tray and as a shortcut.
 - Do not add animation unless requested. For new interaction feedback, prefer
   opacity or transforms, ease-out, and at most 200 ms. Never animate large blur
   surfaces, make progress dependent on a decorative animation, or add perpetual
@@ -114,6 +122,23 @@ a PR unless explicitly requested.
   use of the selector without forgetting the area. Its edges resize it,
   and a drag anywhere, even inside it, draws a new area. OCR keeps macOS's native `screencapture` selector. Do not describe the
   recording selector as Apple's system recording picker.
+- Keys in BetterShot's selector mean the same for screenshots, scrolling capture,
+  and recording areas. During a drag, Space moves the area, ⇧ keeps to one axis,
+  and ⌥ grows it from where the drag began; pressing or releasing a key never
+  makes the area jump. Without a drag, Space switches to window selection. Arrow
+  keys move the area by 1 point, or 10 with ⇧; with ⌘ they resize it from its lower
+  right corner; without an area they move the pointer. Areas are whole points and
+  stay on their display.
+- An area that is up for adjustment has one size bar beside it: width and height in
+  pixels, a remembered ratio, and a confirm button. Return in a field applies the
+  value, and Escape only leaves the field. Capture on release has no bar and
+  ignores the ratio. Magnifier (Off, While ⌘ is held, Always; ⌘ by default),
+  Crosshair lines (Faint, Clear while ⌘ is held, Clear; Faint by default), and Snap
+  to windows (off by default, ⌘ pauses it) are in Settings > Capture > Region. Faint
+  lines show only while no area is up, clear ones during a drag as well. The selector
+  never opens later because of the magnifier, and never appears in it.
+- Scrolling capture takes its direction, down or to the right, from the first clear
+  movement and keeps it. Pinned columns, Auto Scroll, and the live preview follow.
 - Preserve capture-window exclusion, correct display/coordinate conversion,
   cancellation, and focus restoration. Never start a recording after cancellation.
   Check Screen Recording access at capture time through `ScreenCapturePermission`,
@@ -122,12 +147,16 @@ a PR unless explicitly requested.
   image previews are the default; an optional low-resolution preview must never
   become the source for saving, copying, or export. Keep screenshot framing aligned
   to integer pixels and preserve lossless PNG behavior.
+- Options that change only the delivered picture (1x size, sRGB, border) belong in
+  `CaptureFinish`, which the card and every editor export go through. Write pictures
+  with `ImageFileWriter`, offer only `ExportFormat.available`, and keep TIFF data
+  beside the file on the clipboard.
 - All screenshot modes stage privately. Copy never exports to the configured
   folder; Edit, Pin, Share, and drag-out retain working files internally. Only
   explicit Save/Export, capture-and-save, or enabled automatic saving of normal
   captures writes a deliverable. Automatic screenshot saving defaults on for new
   installs; upgrades preserve both explicit choices and the previous unset/off
-  behavior. Explicit Copy, Edit, and Pin shortcuts bypass it. Keeping previews
+  behavior. Explicit Copy, Edit, Pin, and Upload shortcuts bypass it. Keeping previews
   open is independent of automatic saving. Preserve preview/editor behavior and retain
   failed automatic saves for retry. Editor Save
   must work for untouched screenshots, and clipboard file references must
@@ -139,7 +168,8 @@ a PR unless explicitly requested.
   Preserve transparent backgrounds, contrasting outlines, the highest-resolution
   recorded representation, and cached decoding. Do not regenerate cursor PNGs per frame.
 - Keep Recorded/Arrow/Dark/Light/Dot (and legacy Hand), visibility, Natural/Smooth motion, press/ripple,
-  and idle hiding consistent in preview, export, and saved projects. Imported
+  idle hiding, and the looks of click marks and shortcut captions consistent in preview, export,
+  and saved projects. Imported
   footage with a baked-in cursor cannot be restyled; explain that in the UI.
 - Camera frame ratios are independent of the video canvas ratio. Use
   `RecordingStudioLayout` for preview and export, keep the frame within the canvas,
@@ -148,6 +178,9 @@ a PR unless explicitly requested.
   and fall back to the screen when camera footage is unavailable or hidden.
 - Plain typing is not recorded. Do not expand input capture as a shortcut to a
   cursor or keyboard-overlay feature.
+- Any web page can open a `bettershot://` link. Keep links with parameters behind their
+  switch in Settings > General, check every value in `CaptureURLCommand`, and ask before
+  an upload that a link wants. Never open a link found in recognized text without a click.
 - `ScreenshotFileNaming` is the only source for deliverable file names. Keep its
   renderer pure and Foundation-only, keep the default template rendering the
   pre-0.5.0 name, and never let a template reach the file system without the
@@ -166,8 +199,12 @@ a PR unless explicitly requested.
 - General > Default Look supplies background, padding, corner radius, and shadow
   for new images and videos. Do not add a separate video background default or
   let project edits overwrite General's defaults. Saved projects retain their look.
+  Settings > Capture > Window can give window captures another background; it is
+  stored with the capture and stays editable, never baked into the source.
 - Preserve raw captures, annotations, source movies, masks, crop, undo/redo, and
   saved share links. Use existing history/project resolvers and atomic writes.
+- The age limit for Recent Captures defaults to Never and moves only files inside the
+  library to the Trash. A share password is never uploaded, logged, or stored.
 
 ## Verification and documentation
 

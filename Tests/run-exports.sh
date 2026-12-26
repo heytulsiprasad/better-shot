@@ -12,6 +12,9 @@ objects=()
 for object in "$derived"/Build/Intermediates.noindex/BetterShot.build/"$configuration"/BetterShot.build/Objects-normal/"$arch"/*.o; do
     [[ "$object" == */BetterShotApp.o ]] || objects+=("$object")
 done
+# The app's module imports the C module of this package, so whoever imports the app needs its module map too.
+objects+=("$derived/Build/Products/$configuration/libwebp.o"
+    -Xcc "-fmodule-map-file=$derived/Build/Intermediates.noindex/GeneratedModuleMaps/libwebp.modulemap")
 if [[ "${BETTERSHOT_CHECK_SCROLL_CAPTURE:-0}" == "1" ]]; then
     swiftc -parse-as-library -module-cache-path .build/ExportCheckModules \
         -I "$derived/Build/Products/$configuration" Tests/ScrollCaptureIntegration.swift \
@@ -41,7 +44,7 @@ if [[ "${BETTERSHOT_CHECK_EDITOR_SCENES:-0}" == "1" ]]; then
     exit 0
 fi
 swiftc -parse-as-library -module-name ExportIntegration -module-cache-path .build/ExportCheckModules \
-    -I "$derived/Build/Products/$configuration" Tests/ExportIntegration.swift Tests/EditorUIIntegration.swift Tests/ImageTransformIntegration.swift Tests/Recording3DIntegration.swift \
+    -I "$derived/Build/Products/$configuration" Tests/ExportIntegration.swift Tests/EditorUIIntegration.swift Tests/ImageTransformIntegration.swift Tests/Recording3DIntegration.swift Tests/Features/*.swift \
     "${objects[@]}" "$derived/Build/Products/$configuration/DockProgress.o" \
     -o "$out/$program"
 # The snapshots instantiate sharing UI; do not read the real R2 Keychain from this test binary.

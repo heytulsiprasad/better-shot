@@ -369,7 +369,9 @@ struct RecordingStudioContent: View {
     private var exportStatus: some View {
         RecordingExportButton(
             currentSettings: model.exportSettings,
-            onExport: model.export(settings:), shortcutAction: .videoExport
+            canvasSize: model.exportCanvasSize, duration: model.duration,
+            onExport: model.export(settings:), onExportGIF: model.export(gif:),
+            shortcutAction: .videoExport
         ) {
             Label("Export", systemImage: "arrow.down.circle")
                 .labelStyle(.titleAndIcon)
@@ -390,7 +392,7 @@ struct RecordingStudioContent: View {
             return .working(stage: .uploading, progress: (progress ?? 0) > 0 ? progress : nil)
         case .finished(let link):
             guard let url = URL(string: link) else { return nil }
-            return .linkReady(url: url)
+            return .linkReady(url: url, password: model.lastShareOptions?.password)
         case .failed(let message):
             return .failed(headline: "Share failed", message: message, canRetry: model.canRetryShare)
         case .idle:
@@ -526,7 +528,8 @@ private struct StudioCanvas: View {
                                             cardSize: layout.cardRect.size,
                                             contentSize: layout.contentFillSize,
                                             cursorScale: model.style.cursorScale,
-                                            showsClickEffect: model.showsPressEffects
+                                            showsClickEffect: model.showsPressEffects,
+                                            pressLook: model.style.cursor.pressLook ?? PointerPressLook()
                                         )
                                     }
                                 }
@@ -537,8 +540,8 @@ private struct StudioCanvas: View {
                                     if let caption = model.keystrokeCaption(at: model.displayTime) {
                                         StudioKeystrokeCaptionView(
                                             caption: caption,
-                                            placement: model.keystrokePlacement,
-                                            cardSize: layout.cardRect.size
+                                            look: model.keystrokeLook,
+                                            placement: model.keystrokePlacement
                                         )
                                     }
                                 }
@@ -655,7 +658,7 @@ private struct StudioCanvas: View {
 
 /// Recorded pointer artwork, placed through the same viewport transform the
 /// video card uses (see RecordingPointerTimeline for why it is reconstructed).
-private struct StudioCursorOverlay: View {
+struct StudioCursorOverlay: View {
     let pointer: PointerFrame
     let artwork: PointerArtwork?
     let state: ViewportFrame
@@ -665,6 +668,7 @@ private struct StudioCursorOverlay: View {
     var contentSize: CGSize?
     let cursorScale: CGFloat
     let showsClickEffect: Bool
+    let pressLook: PointerPressLook
 
     var body: some View {
         let content = contentSize ?? cardSize
@@ -681,27 +685,20 @@ private struct StudioCursorOverlay: View {
                     y: cardSize.height / 2
                         + content.height * state.magnification * (press.location.y - state.anchor.y)
                 )
-                let effect = PointerPressEffectStyle.geometry(
-                    progress: press.progress,
-                    referenceHeight: content.height,
-                    cursorScale: cursorScale
-                )
-                let accent = PointerPressEffectStyle.color
-                Circle()
-                    .fill(
-                        Color(red: accent.red, green: accent.green, blue: accent.blue)
-                            .opacity(press.impactEnabled ? effect.impactOpacity : 0)
-                    )
-                    .frame(width: effect.impactRadius * 2, height: effect.impactRadius * 2)
+                let shapes = press.shapes(
+                    for: pressLook, referenceHeight: content.height, cursorScale: cursorScale)
+                ForEach(shapes.indices, id: \.self) { index in
+                    let shape = shapes[index]
+                    Group {
+                        if let lineWidth = shape.lineWidth {
+                            Circle().stroke(pressLook.color.opacity(shape.opacity), lineWidth: lineWidth)
+                        } else {
+                            Circle().fill(pressLook.color.opacity(shape.opacity))
+                        }
+                    }
+                    .frame(width: shape.radius * 2, height: shape.radius * 2)
                     .position(x: pressTip.x, y: pressTip.y)
-                Circle()
-                    .stroke(
-                        Color(red: accent.red, green: accent.green, blue: accent.blue)
-                            .opacity(press.rippleEnabled ? effect.rippleOpacity : 0),
-                        lineWidth: effect.rippleLineWidth
-                    )
-                    .frame(width: effect.rippleRadius * 2, height: effect.rippleRadius * 2)
-                    .position(x: pressTip.x, y: pressTip.y)
+                }
             }
 
             if let artwork,
@@ -737,37 +734,6 @@ private struct StudioCursorOverlay: View {
         }
         .frame(width: cardSize.width, height: cardSize.height)
         .allowsHitTesting(false)
-    }
-}
-
-/// The keystroke caption pill: one rounded container with the chord's
-/// modifiers and key. Geometry comes from KeystrokeCaptionMetrics so the
-/// exporter draws the identical pill.
-private struct StudioKeystrokeCaptionView: View {
-    let caption: KeystrokeCaptionFrame
-    let placement: RecordingKeystrokePlacement
-    let cardSize: CGSize
-
-    var body: some View {
-        let metrics = KeystrokeCaptionMetrics(cardHeight: cardSize.height)
-        let (modifiers, key) = KeystrokeCaptionMetrics.text(for: caption)
-
-        (Text(modifiers).foregroundStyle(.white.opacity(KeystrokeCaptionMetrics.modifierAlpha))
-            + Text(key).foregroundStyle(.white))
-            .font(.system(size: metrics.fontSize, weight: .semibold, design: .rounded))
-            .lineLimit(1)
-            .padding(.horizontal, metrics.paddingHorizontal)
-            .padding(.vertical, metrics.paddingVertical)
-            .background(
-                RoundedRectangle(cornerRadius: metrics.cornerRadius, style: .continuous)
-                    .fill(.black.opacity(KeystrokeCaptionMetrics.backgroundAlpha))
-            )
-            .scaleEffect(caption.scale)
-            .opacity(caption.opacity)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: placement.alignment)
-            .padding(metrics.margin)
-            .frame(width: cardSize.width, height: cardSize.height)
-            .allowsHitTesting(false)
     }
 }
 
@@ -1130,19 +1096,6 @@ private struct StudioInspectorIconButton: View {
         .buttonStyle(.plain)
         .help(help)
         .onHover { isHovering = $0 }
-    }
-}
-
-private extension RecordingKeystrokePlacement {
-    var alignment: Alignment {
-        switch self {
-        case .topLeft: .topLeading
-        case .topCenter: .top
-        case .topRight: .topTrailing
-        case .bottomLeft: .bottomLeading
-        case .bottomCenter: .bottom
-        case .bottomRight: .bottomTrailing
-        }
     }
 }
 
@@ -3582,7 +3535,10 @@ struct StudioInspector: View {
                     VStack(alignment: .leading, spacing: 8) {
                         InspectorGroupLabel("Clicks")
                         Toggle("Press effect", isOn: cursorEffectBinding(\.pressEffect))
-                        Toggle("Ripple animation", isOn: cursorEffectBinding(\.rippleEffect))
+                        Toggle("Click mark", isOn: cursorEffectBinding(\.rippleEffect))
+                        if model.showsPressEffects && (model.style.cursor.pressEffect || model.style.cursor.rippleEffect) {
+                            PointerPressLookControls(look: pressLook, showsStyle: model.style.cursor.rippleEffect)
+                        }
                     }
                     .toggleStyle(.checkbox).font(.inspectorLabel)
                 }
@@ -3610,6 +3566,19 @@ struct StudioInspector: View {
         )
     }
 
+    /// The look of earlier versions is stored as nothing, so their projects stay as they are.
+    private var pressLook: Binding<PointerPressLook> {
+        Binding(
+            get: { model.style.cursor.pressLook ?? PointerPressLook() },
+            set: { look in
+                var recolored = model.style.cursor.pressLook ?? PointerPressLook()
+                (recolored.red, recolored.green, recolored.blue) = (look.red, look.green, look.blue)
+                model.change(\.style.cursor.pressLook, to: look == PointerPressLook() ? nil : look,
+                             actionName: "Change Click Look", isStream: look == recolored)
+            }
+        )
+    }
+
     // MARK: Keystrokes
 
     private var keystrokeControls: some View {
@@ -3622,6 +3591,10 @@ struct StudioInspector: View {
                 InspectorGroupLabel("Bottom")
                 keystrokePlacementRow([.bottomLeft, .bottomCenter, .bottomRight])
             }
+            KeystrokeCaptionLookControls(look: Binding(
+                get: { model.keystrokeLook },
+                set: { model.change(\.keystrokeLook, to: $0, actionName: "Change Shortcut Look") }
+            ))
 
             Text("Shortcuts you pressed while recording appear as a caption here.")
                 .font(.inspectorLabel)
@@ -3930,6 +3903,17 @@ struct StudioInspector: View {
                     isSelected: { $0 == model.audioExportFormat },
                     onTap: { model.audioExportFormat = $0 },
                     label: { Text($0.title).font(.inspectorLabel) }
+                )
+            }
+            // An imported soundtrack arrives finished, so it plays as it is.
+            if model.hasRecordedAudio && model.replacementAudio == nil {
+                RecordingAudioLevelControls(
+                    levels: Binding(
+                        get: { model.audioLevels },
+                        set: { model.change(\.audioLevels, to: $0, actionName: "Change Sound") }
+                    ),
+                    sources: model.audioSources,
+                    onVolumeEditingChanged: model.sliderEditingChanged
                 )
             }
 

@@ -20,6 +20,8 @@ struct CaptureRecord: Identifiable, Codable, Equatable {
     var sourcePath: String?
     /// Public link from the last successful cloud share, if any.
     var shareURL: String?
+    /// The background this capture was given when it was taken. Nil follows the look for new captures.
+    var look: BeautifierConfig?
 
     init(
         filename: String,
@@ -45,7 +47,12 @@ struct CaptureRecord: Identifiable, Codable, Equatable {
         self.shareURL = shareURL
     }
 
-    var isManaged: Bool { sourcePath == nil }
+    nonisolated var isManaged: Bool { sourcePath == nil }
+
+    /// Its original, for a history that keeps its files in `library`.
+    nonisolated func url(in library: URL) -> URL {
+        sourcePath.map { URL(fileURLWithPath: $0, isDirectory: false) } ?? library.appendingPathComponent(filename, isDirectory: false)
+    }
 
     /// What the capture is called in the library, Copy, Save, and Share.
     var displayName: String { name ?? filename }
@@ -57,7 +64,9 @@ enum CaptureKind: String, Codable {
 
     nonisolated static func resolved(for url: URL, fallback: Self = .screenshot) -> Self {
         let type = UTType(filenameExtension: url.pathExtension.lowercased())
-        return type?.conforms(to: .movie) == true ? .recording : fallback
+        // A GIF in a recording package is a recording that was made as one.
+        let isRecordingGIF = type == .gif && url.deletingLastPathComponent().pathExtension == "bettershotrec"
+        return type?.conforms(to: .movie) == true || isRecordingGIF ? .recording : fallback
     }
 }
 

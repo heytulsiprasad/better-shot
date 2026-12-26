@@ -3,7 +3,7 @@ import SwiftUI
 
 enum TransferStatus: Equatable {
     case working(stage: TransferStage, progress: Double?)
-    case linkReady(url: URL)
+    case linkReady(url: URL, password: String? = nil)
     case exported(url: URL)
     case failed(headline: String, message: String, canRetry: Bool)
 }
@@ -27,7 +27,8 @@ struct TransferStatusCard: View {
     var compactSize: CGSize? = nil
     var onSettings: (() -> Void)? = nil
 
-    @State private var didCopy = false
+    private enum Copied { case link, password }
+    @State private var copied: Copied?
     @State private var copyReset: Task<Void, Never>?
     @State private var isHovering = false
 
@@ -46,7 +47,7 @@ struct TransferStatusCard: View {
         .studioGlass(cornerRadius: compactSize == nil ? 12 : 8)
         .animation(compactSize != nil || RecordingMotion.reduceMotion ? nil : .easeOut(duration: 0.15), value: caseKey)
         .onHover { isHovering = $0 }
-        .onChange(of: caseKey) { didCopy = false }
+        .onChange(of: caseKey) { copied = nil }
         .task(id: "\(caseKey)-\(isHovering)") {
             guard compactSize == nil, let delay = autoDismissDelay, !isHovering else { return }
             try? await Task.sleep(for: delay)
@@ -61,8 +62,8 @@ struct TransferStatusCard: View {
         switch status {
         case .working(let stage, let progress):
             workingRow(stage: stage, progress: progress.flatMap { $0.isFinite ? min(max($0, 0), 1) : nil })
-        case .linkReady(let url):
-            linkReadyRows(url: url)
+        case .linkReady(let url, let password):
+            linkReadyRows(url: url, password: password)
         case .exported(let url):
             exportedRow(url: url)
         case .failed(let headline, let message, let canRetry):
@@ -84,7 +85,7 @@ struct TransferStatusCard: View {
                 TransferProgressBar(progress: progress.flatMap { $0.isFinite ? min(max($0, 0), 1) : nil })
                 Text(progress.map { "\(Int((min(max($0.isFinite ? $0 : 0, 0), 1) * 100).rounded()))% uploaded" } ?? "Preparing your capture…")
                     .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2)
-            case .linkReady(let url):
+            case .linkReady(let url, _):
                 Button { NSWorkspace.shared.open(url) } label: {
                     Text(url.absoluteString).lineLimit(1).truncationMode(.middle)
                         .font(.system(size: 10, design: .monospaced))
@@ -92,7 +93,7 @@ struct TransferStatusCard: View {
                 .buttonStyle(.plain).foregroundStyle(Color.accentColor)
                 .help(url.absoluteString).accessibilityLabel("Open share link: \(url.absoluteString)")
                 HStack(spacing: 6) {
-                    Button(didCopy ? "Copied" : "Copy Link") { copy(url) }
+                    Button(copied == .link ? "Copied" : "Copy Link") { copy(url) }
                     Button("Open") { NSWorkspace.shared.open(url) }
                 }
                 .buttonStyle(.bordered).controlSize(.mini)
@@ -136,7 +137,8 @@ struct TransferStatusCard: View {
 
     private var autoDismissDelay: Duration? {
         switch status {
-        case .linkReady: .seconds(12)
+        // Nothing keeps the password, and the link has replaced it on the clipboard.
+        case .linkReady(_, let password): password == nil ? .seconds(12) : nil
         case .exported: .seconds(6)
         default: nil
         }
@@ -174,7 +176,7 @@ struct TransferStatusCard: View {
         }
     }
 
-    private func linkReadyRows(url: URL) -> some View {
+    private func linkReadyRows(url: URL, password: String?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 iconTile(systemName: "checkmark.circle", tint: EditorChrome.accent)
@@ -182,13 +184,20 @@ struct TransferStatusCard: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Link ready")
                         .font(.system(size: 13, weight: .semibold))
-                    Text("Copied to your clipboard")
+                    Text(linkReadyDetail(url: url, password: password))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
 
                 Spacer(minLength: 8)
 
+                if let password {
+                    quietButton(copied == .password ? "Password Copied" : "Copy Password") {
+                        CloudUploadOptions.copyPassword(password)
+                        showCopied(.password)
+                    }
+                }
                 circleButton(help: "Dismiss", action: onDismiss)
             }
 
@@ -212,17 +221,24 @@ struct TransferStatusCard: View {
 
                 quietButton("Open") {
                     NSWorkspace.shared.open(url)
-                    onDismiss()
+                    // The card is the only place that still has the password.
+                    if password == nil { onDismiss() }
                 }
 
                 prominentButton(
-                    didCopy ? "Copied" : "Copy",
-                    icon: didCopy ? "checkmark" : "doc.on.doc"
+                    copied == .link ? "Copied" : "Copy",
+                    icon: copied == .link ? "checkmark" : "doc.on.doc"
                 ) {
                     copy(url)
                 }
             }
         }
+    }
+
+    private func linkReadyDetail(url: URL, password: String?) -> String {
+        if password != nil { return "Link copied" }
+        guard let end = R2SigV4.end(of: url) else { return "Copied to your clipboard" }
+        return "Copied. Ends \(end.formatted(.dateTime.month(.abbreviated).day().hour().minute()))"
     }
 
     private func exportedRow(url: URL) -> some View {
@@ -341,12 +357,16 @@ struct TransferStatusCard: View {
     private func copy(_ url: URL) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(url.absoluteString, forType: .string)
-        didCopy = true
+        showCopied(.link)
+    }
+
+    private func showCopied(_ part: Copied) {
+        copied = part
         copyReset?.cancel()
         copyReset = Task {
             try? await Task.sleep(for: .seconds(1.6))
             guard !Task.isCancelled else { return }
-            didCopy = false
+            copied = nil
         }
     }
 }
@@ -395,11 +415,41 @@ struct TransferToast: NSViewRepresentable {
     }
 }
 
+/// Shows the card at the shared screen-toast position, also for work that has no window.
+@MainActor
+final class TransferToastPanel {
+    private var panel: NSPanel?
+    private var hostingView: NSHostingView<TransferStatusCard>?
+
+    func show(_ card: TransferStatusCard, on screen: NSScreen, appearance: NSAppearance? = nil) {
+        if let hostingView {
+            hostingView.rootView = card
+        } else {
+            let hostingView = NSHostingView(rootView: card)
+            self.hostingView = hostingView
+            panel = ToastWindow.makePanel(hostingView: hostingView)
+            panel?.identifier = NSUserInterfaceItemIdentifier("BetterShot.TransferToast")
+            panel?.title = "Export and sharing status"
+        }
+        guard let panel else { return }
+        panel.appearance = appearance
+        panel.setFrameOrigin(ToastWindow.origin(for: panel.frame.size, in: screen.visibleFrame))
+        // Progress updates must not raise windows or steal keyboard focus.
+        if !panel.isVisible { panel.orderFrontRegardless() }
+    }
+
+    func hide() {
+        panel?.orderOut(nil)
+        panel?.contentView = nil
+        hostingView = nil
+        panel = nil
+    }
+}
+
 @MainActor
 final class TransferToastAnchorView: NSView {
     private var card: TransferStatusCard?
-    private var panel: NSPanel?
-    private var hostingView: NSHostingView<TransferStatusCard>?
+    private let toast = TransferToastPanel()
 
     func update(card: TransferStatusCard?) {
         self.card = card
@@ -426,25 +476,9 @@ final class TransferToastAnchorView: NSView {
 
     @objc private func refresh() {
         guard let card, let window, window.isVisible, let screen = window.screen else {
-            panel?.orderOut(nil)
-            panel?.contentView = nil
-            hostingView = nil
-            panel = nil
+            toast.hide()
             return
         }
-        if let hostingView {
-            hostingView.rootView = card
-        } else {
-            let hostingView = NSHostingView(rootView: card)
-            self.hostingView = hostingView
-            panel = ToastWindow.makePanel(hostingView: hostingView)
-            panel?.identifier = NSUserInterfaceItemIdentifier("BetterShot.TransferToast")
-            panel?.title = "Export and sharing status"
-        }
-        guard let panel else { return }
-        panel.appearance = window.appearance
-        panel.setFrameOrigin(ToastWindow.origin(for: panel.frame.size, in: screen.visibleFrame))
-        // Progress updates must not raise windows or steal keyboard focus.
-        if !panel.isVisible { panel.orderFrontRegardless() }
+        toast.show(card, on: screen, appearance: window.appearance)
     }
 }

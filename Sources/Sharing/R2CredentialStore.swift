@@ -21,13 +21,15 @@ enum R2Jurisdiction: String, CaseIterable, Sendable {
 /// Immutable snapshot of R2 credentials for passing across actor boundaries.
 struct R2Credentials: Sendable {
     let accountID: String
-    let bucket: String
+    var bucket: String
     let publicBaseURL: String
     let useDirectLinks: Bool
     let accessKeyID: String
     let secretAccessKey: String
     let enabled: Bool
     let jurisdiction: R2Jurisdiction
+    /// Holds the files whose links end. It must not be readable without a signed link.
+    var privateBucket = ""
 
     var host: String {
         let subdomain = jurisdiction == .standard ? accountID : "\(accountID).\(jurisdiction.rawValue)"
@@ -42,6 +44,25 @@ struct R2Credentials: Sendable {
     var shareBlocker: String? {
         if !isConfigured { return "R2 sharing is not configured. Add your credentials in Settings > Sharing." }
         return enabled ? nil : "Uploads are off. Turn on Upload when I share in Settings > Sharing."
+    }
+
+    /// Why a link cannot end; nil when it can. A file that the public address also serves would stay reachable, so the
+    /// name has to be a bucket of its own: "my-bucket/private" is a folder in the public one. Whether the other bucket
+    /// is really private cannot be seen from here.
+    var endDateBlocker: String? {
+        if privateBucket.isEmpty { return "This needs a private bucket. Name one in Settings > Sharing." }
+        if privateBucket == bucket.split(separator: "/").first?.lowercased() { return "The private bucket must not be the public one, where every file stays reachable." }
+        guard privateBucket.wholeMatch(of: #/[a-z0-9][a-z0-9-]{1,61}[a-z0-9]/#) != nil else {
+            return "A bucket name has 3 to 63 lowercase letters, digits, and hyphens."
+        }
+        return nil
+    }
+
+    /// The same account and keys for the private bucket.
+    var forPrivateBucket: R2Credentials {
+        var credentials = self
+        credentials.bucket = privateBucket
+        return credentials
     }
 }
 
@@ -59,6 +80,7 @@ final class R2CredentialStore {
     private enum Keys {
         static let accountID = "bs_r2_accountID"
         static let bucket = "bs_r2_bucket"
+        static let privateBucket = "bs_r2_privateBucket"
         static let publicBaseURL = "bs_r2_publicBaseURL"
         static let useDirectLinks = "bs_r2_useDirectLinks"
         static let enabled = "bs_r2_enabled"
@@ -70,6 +92,7 @@ final class R2CredentialStore {
 
     private(set) var _accountID: String = ""
     private(set) var _bucket: String = ""
+    private(set) var _privateBucket: String = ""
     private(set) var _publicBaseURL: String = ""
     private(set) var _useDirectLinks: Bool = false
     private(set) var _enabled: Bool = false
@@ -100,6 +123,14 @@ final class R2CredentialStore {
         set {
             _bucket = newValue
             defaults.set(newValue, forKey: Keys.bucket)
+        }
+    }
+
+    var privateBucket: String {
+        get { _privateBucket }
+        set {
+            _privateBucket = newValue
+            defaults.set(newValue, forKey: Keys.privateBucket)
         }
     }
 
@@ -172,13 +203,15 @@ final class R2CredentialStore {
             accessKeyID: _accessKeyID,
             secretAccessKey: _secretAccessKey,
             enabled: _enabled,
-            jurisdiction: _jurisdiction
+            jurisdiction: _jurisdiction,
+            privateBucket: _privateBucket
         )
     }
 
     private init() {
         _accountID = defaults.string(forKey: Keys.accountID) ?? ""
         _bucket = defaults.string(forKey: Keys.bucket) ?? ""
+        _privateBucket = defaults.string(forKey: Keys.privateBucket) ?? ""
         _publicBaseURL = defaults.string(forKey: Keys.publicBaseURL) ?? ""
         _useDirectLinks = defaults.bool(forKey: Keys.useDirectLinks)
         _jurisdiction = defaults.string(forKey: Keys.jurisdiction).flatMap(R2Jurisdiction.init(rawValue:)) ?? .standard

@@ -140,8 +140,6 @@ struct GeneralSettingsTab: View {
 
     @AppStorage("bs_appAppearance") private var appAppearanceRaw: String = AppAppearance.system.rawValue
     @AppStorage("bs_saveDirectory") private var saveDir = NSHomeDirectory() + "/Desktop"
-    @AppStorage("bs_copyAfterSave") private var copyAfterSave = true
-    @AppStorage(AfterCaptureAction.save.storageKey(for: .screenshot)) private var automaticallySaveScreenshots = AfterCaptureAction.save.defaultValue(for: .screenshot)
     @AppStorage("bs_playSound") private var playSound = true
     @AppStorage("bs_exportFormat") private var exportFormatRaw: String = ExportFormat.png.rawValue
     @AppStorage("bs_exportQuality") private var exportQuality: Double = 0.9
@@ -169,7 +167,7 @@ struct GeneralSettingsTab: View {
 
     private var exportFormat: Binding<ExportFormat> {
         Binding(
-            get: { ExportFormat(rawValue: exportFormatRaw) ?? .png },
+            get: { ExportFormat(stored: exportFormatRaw) },
             set: { exportFormatRaw = $0.rawValue }
         )
     }
@@ -184,16 +182,13 @@ struct GeneralSettingsTab: View {
             : "Have BetterShot ready when your Mac starts."
     }
 
-    private var savingCaption: String {
-        automaticallySaveScreenshots
-            ? "Normal screenshots are saved here right away. Copying or dismissing the preview keeps the file."
-            : "Choose Save or Export when you want a file."
-    }
-
     private var formatCaption: String {
-        switch ExportFormat(rawValue: exportFormatRaw) ?? .png {
+        switch ExportFormat(stored: exportFormatRaw) {
         case .jpeg: "Much smaller files. A little detail is lost every time one is saved."
         case .png: "Keeps every pixel exactly as captured, the safer choice for text."
+        case .heic: "Smaller than JPEG at the same quality. Apple devices open it, many websites do not."
+        case .avif: "Smaller still. Browsers show it, but some apps cannot open it."
+        case .webp: "Smaller than JPEG, made for the web. Colors are always sRGB. At 100% nothing else is lost."
         }
     }
 
@@ -263,8 +258,6 @@ struct GeneralSettingsTab: View {
                 }
                 .help(saveDir)
                 SettingsDivider()
-                SettingToggle("Save screenshots automatically", caption: savingCaption, isOn: $automaticallySaveScreenshots)
-                SettingsDivider()
                 fileNameRow
                 if ScreenshotFileNaming.usesCounter(fileNameTemplate) {
                     SettingsDivider()
@@ -273,30 +266,29 @@ struct GeneralSettingsTab: View {
                             .disabled(fileNameCounter == 1)
                     }
                 }
+                FileNameOptionRows()
                 SettingsDivider()
-                SettingToggle("Copy to the clipboard", caption: "Every new screenshot is ready to paste.", isOn: $copyAfterSave)
-                SettingsDivider()
-                SettingToggle("Play a shutter sound", isOn: $playSound)
-            } footer: {
-                Text("Capture & Copy, Edit, and Pin shortcuts skip automatic saving.")
+                ShutterSoundRow(isOn: $playSound)
             }
             .onAppear(perform: refreshFileNamePreview)
             .onChange(of: fileNameTemplate) { _, _ in refreshFileNamePreview() }
             .onChange(of: exportFormatRaw) { _, _ in refreshFileNamePreview() }
             .onChange(of: fileNameCounter) { _, _ in refreshFileNamePreview() }
 
+            AfterCaptureSettings()
+
             SettingsGroup("File Format") {
                 SettingRow("Save as", caption: formatCaption) {
                     Picker("Save as", selection: exportFormat) {
-                        ForEach(ExportFormat.allCases, id: \.self) { format in
-                            Text(format.rawValue.uppercased()).tag(format)
+                        ForEach(ExportFormat.available, id: \.self) { format in
+                            Text(format.title).tag(format)
                         }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .fixedSize()
                 }
-                if (ExportFormat(rawValue: exportFormatRaw) ?? .png).usesLossyQuality {
+                if ExportFormat(stored: exportFormatRaw).usesLossyQuality {
                     SettingsDivider()
                     InspectorSlider("Quality", value: Binding(
                         get: { CGFloat(exportQuality) },
@@ -304,6 +296,7 @@ struct GeneralSettingsTab: View {
                     ), range: 0.1...1, format: .percent(step: 0.05))
                     .settingsRowPadding()
                 }
+                PictureOptionRows()
             }
 
             SettingsGroup("Default Look") {
@@ -363,6 +356,7 @@ struct GeneralSettingsTab: View {
                     .labelsHidden()
                     .fixedSize()
                 }
+                HistoryAgeSettingRow()
                 SettingsDivider()
                 SettingRow("Media Gallery", caption: "Browse saved screenshots, videos, and cloud share links.") {
                     Button("Open") { MediaGalleryWindowController.shared.open() }
@@ -370,7 +364,9 @@ struct GeneralSettingsTab: View {
                 }
             }
 
-            SettingsResetRow(caption: "Restores this page and the default look. Your Recent Captures limit is kept.") {
+            LinkControlSettingsGroup()
+
+            SettingsResetRow(caption: "Restores this page and the default look. Your Recent Captures limits are kept.") {
                 isConfirmingReset = true
             }
         }
@@ -423,7 +419,7 @@ struct GeneralSettingsTab: View {
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
                     .fixedSize()
-                    .help("Add a date, a random string, or a counter")
+                    .help("Add a date, the app in front, a counter, and more")
                     .accessibilityLabel("Insert into the file name")
                 }
             }
@@ -461,8 +457,8 @@ struct GeneralSettingsTab: View {
     private func refreshFileNamePreview() {
         fileNamePreview = ScreenshotFileNaming.fileName(
             template: fileNameTemplate,
-            extension: (ExportFormat(rawValue: exportFormatRaw) ?? .png).fileExtension,
-            context: .init(counter: fileNameCounter)
+            extension: ExportFormat(stored: exportFormatRaw).fileExtension,
+            context: .init(counter: fileNameCounter, subject: .init(app: "Safari", window: "Start Page"))
         )
     }
 
@@ -487,16 +483,17 @@ struct GeneralSettingsTab: View {
         appAppearanceRaw = AppAppearance.system.rawValue
         AppPreferences.applyAppearance()
         saveDir = NSHomeDirectory() + "/Desktop"
-        copyAfterSave = true
-        automaticallySaveScreenshots = AfterCaptureAction.save.defaultValue(for: .screenshot)
+        AfterCaptureActions.restoreDefaults()
         playSound = true
         exportFormatRaw = ExportFormat.png.rawValue
         exportQuality = 0.9
+        AppPreferences.resetSavingOptions()
         fileNameTemplate = ScreenshotFileNaming.defaultTemplate
         fileNameCounter = 1
         refreshFileNamePreview()
         showCaptureBarAtLaunch = true
         editorFullScreen = false
+        UserDefaults.standard.removeObject(forKey: AppPreferences.allowsLinkControlKey)
         defaultConfig = .default
         AppPreferences.defaultBeautifierConfig = .default
     }
@@ -872,7 +869,6 @@ struct CaptureSettingsTab: View {
     @AppStorage("bs_selfTimerDelay") private var selfTimerRaw: Int = 0
     @AppStorage("bs_overlayFollowsMouse") private var overlayFollowsMouse: Bool = true
     @AppStorage("bs_overlayPinnedDisplayID") private var overlayPinnedDisplayIDRaw: Int = 0
-    @AppStorage("bs_openEditorAfterCapture") private var openEditorAfterCapture = false
     @AppStorage("bs_keepInDeckUntilSaved") private var keepInDeckUntilSaved = false
     @AppStorage("bs_captureRegionOnRelease") private var captureRegionOnRelease = false
     @AppStorage("bs_freezeScreenDuringRegionCapture") private var freezeScreenDuringRegionCapture = false
@@ -916,6 +912,16 @@ struct CaptureSettingsTab: View {
             : "Select from a still frame to capture video, animations, and other moving content. Window, scrolling, and text capture stay live."
     }
 
+    private var regionHelp: String {
+        if nativeRegionSelector {
+            return "Draw an area with the macOS crosshair and release to capture. Hold Space while dragging to move the area, or press Space before dragging to select a window. Escape cancels. Capture Previous Region keeps the last area chosen with BetterShot’s selector."
+        }
+        let start = preselectPreviousRegion
+            ? "Your last area opens already selected. Press Return to capture it again, drag its handles to adjust it, or draw a new one."
+            : "Draw an area, then press Return to capture it or drag its handles to adjust it."
+        return "\(start) Space switches to window selection, and Escape cancels. While you drag, Space moves the area, ⇧ keeps to one direction, and ⌥ grows it from where you began. Arrow keys move the area or the pointer, ⌘ with them resizes, and ⇧ takes bigger steps."
+    }
+
     private var preselectCaption: String {
         preselectPreviousRegion
             ? "Return captures it again. Scrolling capture and recording areas open with it too."
@@ -948,6 +954,7 @@ struct CaptureSettingsTab: View {
                     .disabled(nativeRegionSelector)
                 SettingsDivider()
                 SettingToggle("Start with the last area selected", caption: preselectCaption, isOn: $preselectPreviousRegion)
+                RegionSelectorSettings()
                 SettingsDivider()
                 SettingRow("Show the selector on") {
                     Picker("Show the selector on", selection: $overlayFollowsMouse) {
@@ -979,19 +986,17 @@ struct CaptureSettingsTab: View {
                     }
                 }
             } footer: {
-                Text(nativeRegionSelector
-                    ? "Draw an area with the macOS crosshair and release to capture. Hold Space while dragging to move the area, or press Space before dragging to select a window. Escape cancels. Capture Previous Region keeps the last area chosen with BetterShot’s selector."
-                    : preselectPreviousRegion
-                        ? "Your last area opens already selected. Press Return to capture it again, drag its handles to adjust it, or draw a new one. Space switches to window selection, and Escape cancels."
-                        : "Draw an area, then press Return to capture it or drag its handles to adjust it. Space switches to window selection, and Escape cancels.")
+                Text(regionHelp)
             }
 
-            SettingsGroup("After Capture") {
-                SettingToggle("Open the editor straight away", caption: "Otherwise a preview card appears. Automatic saving follows General \u{203A} Saving.", isOn: $openEditorAfterCapture)
-                SettingsDivider()
+            CaptureContentsSettings()
+
+            SettingsGroup("Preview") {
                 SettingToggle("Keep screenshot previews open", caption: "Unsaved captures stay until you act on them. Saved ones follow Overlay \u{203A} Hide After.", isOn: $keepInDeckUntilSaved)
                     .onChange(of: keepInDeckUntilSaved) { PreviewOverlay.shared.refreshSettings() }
             }
+
+            TextRecognitionSettingsGroup()
 
             SettingsResetRow(caption: "Keyboard shortcuts are not affected.") {
                 isConfirmingReset = true
@@ -999,15 +1004,17 @@ struct CaptureSettingsTab: View {
         }
         .alert("Restore Capture settings to their defaults?", isPresented: $isConfirmingReset) {
             Button("Restore Defaults", role: .destructive) {
+                AppPreferences.resetCaptureContents()
                 selfTimerRaw = 0
                 overlayFollowsMouse = true
                 overlayPinnedDisplayIDRaw = 0
-                openEditorAfterCapture = false
                 keepInDeckUntilSaved = false
+                AppPreferences.resetTextRecognition()
                 captureRegionOnRelease = false
                 freezeScreenDuringRegionCapture = false
                 nativeRegionSelector = false
                 preselectPreviousRegion = true
+                AppPreferences.resetRegionSelector()
             }
             Button("Cancel", role: .cancel) {}
         }
@@ -1017,14 +1024,12 @@ struct CaptureSettingsTab: View {
 // MARK: - Recording Settings
 
 struct RecordingSettingsTab: View {
-    @AppStorage(AfterCaptureAction.save.storageKey(for: .recording)) private var saveToFolder = false
     @AppStorage(BetterShotPreferences.recordingCameraDeviceIDKey) private var cameraID: String = ""
     @AppStorage(BetterShotPreferences.recordingMicrophoneDeviceIDKey) private var microphoneID: String = ""
     @AppStorage(BetterShotPreferences.recordingSystemAudioKey) private var captureAudio: Bool = false
     @AppStorage(AppPreferences.recordingCaptureKeystrokesKey) private var captureKeystrokes: Bool = false
     @AppStorage(BetterShotPreferences.recordingStartDelaySecondsKey) private var startDelaySeconds: Int = 0
     @AppStorage(BetterShotPreferences.recordingTeleprompterEnabledKey) private var teleprompterEnabled: Bool = false
-    @AppStorage(AppPreferences.openEditorAfterRecordingKey) private var openEditor = AppPreferences.openEditorAfterRecording
     @State private var isConfirmingReset = false
     @State private var exportSettings = RecordingExportPreferences.lastSettings
 
@@ -1062,7 +1067,7 @@ struct RecordingSettingsTab: View {
                 }
                 SettingsDivider()
                 SettingRow("Microphone", caption: ScreenRecordingCaptureOptions.supportsMicrophone ? nil : "Requires macOS 15 or later.") {
-                    Picker("Microphone", selection: $microphoneID) {
+                    Picker("Microphone", selection: Binding(get: { microphoneID }, set: RecordingOptionsView.selectMicrophone)) {
                         Text("Off").tag("")
                         if !microphoneID.isEmpty && !microphones.contains(where: { $0.uniqueID == microphoneID }) {
                             Text("Selected microphone (disconnected)").tag(microphoneID)
@@ -1101,11 +1106,7 @@ struct RecordingSettingsTab: View {
                 SettingToggle("Teleprompter", caption: "Floats your script over the recording area without appearing in the capture.", isOn: $teleprompterEnabled)
             }
 
-            SettingsGroup("After Recording") {
-                SettingToggle("Open the editor when I stop", caption: "Otherwise a preview card appears with an Edit button.", isOn: $openEditor)
-                SettingsDivider()
-                SettingToggle("Save to the save folder", caption: "Renders a video with the cursor and camera. Longer recordings take a while.", isOn: $saveToFolder)
-            }
+            RecordingFeatureSettings()
 
             SettingsGroup("Default Video Export") {
                 SettingRow("Frame rate", caption: "60 fps keeps motion smoother. 30 fps renders faster.") {
@@ -1159,10 +1160,9 @@ struct RecordingSettingsTab: View {
                 captureKeystrokes = false
                 startDelaySeconds = 0
                 teleprompterEnabled = false
-                openEditor = false
-                saveToFolder = false
                 exportSettings = VideoCompressionSettings()
                 RecordingExportPreferences.lastSettings = exportSettings
+                AppPreferences.restoreRecordingFeatures()
             }
             Button("Cancel", role: .cancel) {}
         }
@@ -1381,6 +1381,7 @@ struct ShortcutRecorderView: NSViewRepresentable {
 // MARK: - About
 
 struct AboutTab: View {
+    @AppStorage(AppUpdater.checksAtLaunchKey) private var checksForUpdates = true
     private let updater = AppUpdater.shared
     private static let original = URL(string: "https://github.com/KartikLabhshetwar/better-shot")!
 
@@ -1402,6 +1403,8 @@ struct AboutTab: View {
 
             SettingsGroup("Updates") {
                 SettingRow("Software update", caption: updateCaption) { updateControl }
+                SettingsDivider()
+                SettingToggle("Check when BetterShot opens", isOn: $checksForUpdates)
                 SettingsDivider()
                 SettingRow("Release notes", caption: "See what changed in each version.") {
                     Button("What’s New…") { ReleaseNotesWindowController.shared.show() }

@@ -15,6 +15,8 @@ enum AnnoSelectionHandle: Equatable {
     case rotate(corner: Int)
     /// An arrow's own handles.
     case arrowStart, arrowMiddle, arrowEnd
+    /// The end of a counter's pointer.
+    case pointerTip
 
     var isCorner: Bool {
         switch self {
@@ -79,9 +81,14 @@ struct AnnoSelectionBounds {
 enum AnnoInteraction {
     case idle
     case drawing(id: AnnoShapeID, origin: Vec)
+    /// `line` is the text under the start, `trail` every point so far in page space.
+    case highlighting(id: AnnoShapeID, line: HighlighterSnap.Line?, trail: [Vec])
     case creatingGeo(id: AnnoShapeID, origin: Vec)
     case creatingArrow(id: AnnoShapeID)
     case brushing(origin: Vec)
+    /// A press on the selection that has not moved yet. Travel makes it a move, or with ⌥ a move of a
+    /// copy; a release in place takes `deselects` out of the selection.
+    case pressing(origin: Vec, deselects: AnnoShapeID?)
     case translating(origin: Vec, initial: [AnnoShapeID: Vec])
     case resizing(handle: AnnoSelectionHandle, bounds: AnnoSelectionBounds, initial: AnnoDocument.Snapshot)
     case rotating(center: Vec, startAngle: Double, initial: AnnoDocument.Snapshot)
@@ -138,8 +145,12 @@ final class AnnoEditor {
     var currentTextIsItalic = false
     var currentTextIsUnderline = false
     var currentTextAlign: TextAlign = .start
-    var currentArrowheadStart: Arrowhead = .none
-    var currentArrowheadEnd: Arrowhead = .arrow
+    var options = AnnotationToolOptions()
+
+    /// The lines of text in the picture, for the highlighter. Empty until they are found.
+    var textLines: [HighlighterSnap.Line] = []
+    /// The counters since the start number was set, for numbering that ignores the ones before.
+    var counterSeries: Set<AnnoShapeID> = []
 
     /// The text shape currently being typed into. The canvas puts a text view over it and skips
     /// drawing it, so the two don't double up.
@@ -276,10 +287,16 @@ final class AnnoEditor {
     /// thin strokes stay clickable.
     func hitShape(at pagePoint: Vec) -> AnnoShape? {
         let margin = Swift.max(4, pageDistance(forScreen: 8))
-        for shape in document.shapes.reversed() {
+        for shape in document.paintOrder.reversed() {
             let localPoint = document.pointInShapeSpace(shape, pagePoint)
             let geometry = document.geometry(shape)
             if geometry.hitTestPoint(localPoint, margin: margin, hitInside: shape.isFilled) {
+                return shape
+            }
+            // The geometry of an arrow is its line, but a head or a tapered body is wider than that.
+            if shape.isArrow, document.renderElements(shape.id).contains(where: {
+                $0.fill != nil && $0.cgPath?.contains(localPoint.cgPoint) == true
+            }) {
                 return shape
             }
         }
@@ -344,6 +361,8 @@ final class AnnoEditor {
             return nil
         }
 
+        if let tip = pointerTip, Vec.dist(pageToScreen(tip), screenPoint) <= hitRadius { return .pointerTip }
+
         let handles: [(AnnoSelectionHandle, Vec)] = [
             (.topLeft, Vec(0, 0)), (.top, Vec(0.5, 0)), (.topRight, Vec(1, 0)),
             (.right, Vec(1, 0.5)), (.bottomRight, Vec(1, 1)), (.bottom, Vec(0.5, 1)),
@@ -382,9 +401,10 @@ final class AnnoEditor {
         return pageWidth * 900 / edge
     }
 
-    func applyStyleToSelection(_ apply: (inout AnnoShape) -> Void) {
+    /// - Parameter marksUndo: false while a slider moves, because its drag is one step.
+    func applyStyleToSelection(marksUndo: Bool = true, _ apply: (inout AnnoShape) -> Void) {
         guard !selectedIds.isEmpty else { return }
-        markUndo()
+        if marksUndo { markUndo() }
         for id in selectedIds {
             document.update(id) { apply(&$0) }
         }

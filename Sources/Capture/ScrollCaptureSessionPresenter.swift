@@ -30,7 +30,7 @@ final class ScrollCaptureSessionPresenter {
         controller?.stopSession()
     }
 
-    func capture(rect: CGRect, on screen: NSScreen) async -> Result {
+    func capture(rect: CGRect, on screen: NSScreen, autoScrolls: Bool? = nil) async -> Result {
         guard continuation == nil else { return .cancelled }
 
         let controller = ScrollCaptureController(captureRect: rect, screen: screen)
@@ -70,10 +70,9 @@ final class ScrollCaptureSessionPresenter {
         controller.onStatusMessage = { message in model.statusMessage = message }
         let preview = ScrollCapturePreviewPanel(captureRect: rect, screen: screen)
         previewPanel = preview
-        controller.onPreviewUpdated = { [weak preview] image in
-            preview?.updatePreview(image: image)
+        controller.onPreviewUpdated = { [weak preview, weak controller] image in
+            preview?.updatePreview(image: image, sideways: controller?.isTurned == true)
         }
-        preview?.orderFrontRegardless()
         present(model: model, rect: rect, on: screen)
         controller.captureBelowWindowID = CGWindowID(outline.windowNumber)
         if ShortcutService.hasAccessibilityPermission { installMouseMoveSuppression() }
@@ -88,7 +87,10 @@ final class ScrollCaptureSessionPresenter {
 
         return await withCheckedContinuation { continuation in
             self.continuation = continuation
-            Task { await controller.startSession() }
+            Task {
+                await controller.startSession()
+                if let autoScrolls, controller.autoScrollActive != autoScrolls { controller.toggleAutoScroll() }
+            }
         }
     }
 

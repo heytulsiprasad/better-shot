@@ -50,6 +50,7 @@ struct ExportIntegration {
             try checkCaptureControlsUI()
             return
         }
+        if ProcessInfo.processInfo.environment["BETTERSHOT_CHECK_SELECTOR"] == "1" { return try await checkLiveSelector() }
         let succeeded = try ScreenCapture.validateCommandResult(status: 0, diagnostic: "")
         let cancelled = try ScreenCapture.validateCommandResult(status: 1, diagnostic: "\n")
         precondition(succeeded && !cancelled)
@@ -160,6 +161,7 @@ struct ExportIntegration {
         try await checkCaptureStorage(image: image, source: source, directory: directory)
         try await checkScreenshotCopyAndSave(source: source, directory: directory)
         if ProcessInfo.processInfo.environment["BETTERSHOT_CHECK_SCREENSHOT_SAVING"] == "1" { return }
+        try await checkFeatures(image: image, source: source, directory: directory)
         try await checkAnnotationExport(image: image, source: source, directory: directory)
         let exported = directory.appendingPathComponent("export.png")
         let start = Date()
@@ -215,7 +217,7 @@ struct ExportIntegration {
         defaults.set(false, forKey: "bs_openEditorAfterCapture")
         AppPreferences.migrateEditorPreferences()
         precondition(
-            AppPreferences.openEditorAfterRecording && !AppPreferences.openEditorAfterCapture)
+            AfterCaptureActions.isEnabled(.openVideoEditor, for: .recording) && !AppPreferences.openEditorAfterCapture)
         defaults.set(false, forKey: "bs_playSound")
         precondition(!BetterShotPreferences.playSounds)
         defaults.removeObject(forKey: AppPreferences.editorOpensFullScreenKey)
@@ -923,6 +925,32 @@ private func checkStudioSaveUpdatesSavedVideo(movie: URL, directory: URL) async 
     let closed = try await videoSize(saved)
     precondition(closed.width > closed.height, "Closing after Save must not cancel the update, got \(closed)")
     print("PASS Studio Save updates the recording's saved file in place, even when the editor closes right away")
+
+    // Save, Copy, and Share from the deck render without the editor. They must not bring back what an edit removed.
+    let soundtrack = session.directoryURL.appendingPathComponent("replacement.caf")
+    let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+    let silence = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48_000)!
+    silence.frameLength = 48_000
+    silence.floatChannelData![0].initialize(repeating: 0, count: 48_000)
+    do { try AVAudioFile(forWriting: soundtrack, settings: format.settings).write(from: silence) }
+    var edited = session.loadEditDocument()!
+    edited.exportAspect = nil
+    edited.crop = [0.25, 0.25, 0.5, 0.5]
+    edited.replacementAudioFileName = soundtrack.lastPathComponent
+    try session.writeEditDocument(edited)
+    session.removeDraftDocument()
+    let shared = try await RecordingSessionRenderer.ensureDeliverable(for: session)
+    let sharedSize = try await videoSize(shared)
+    precondition(sharedSize == CGSize(width: before.width / 2, height: before.height / 2),
+                 "A shared recording must keep its crop, got \(sharedSize) from \(before)")
+    let sharedAudio = try await AVURLAsset(url: shared).loadTracks(withMediaType: .audio)
+    precondition(sharedAudio.count == 1, "A shared recording must carry the replaced soundtrack, got \(sharedAudio.count) tracks")
+    precondition(session.freshFinalURL(matching: edited) == shared)
+    try FileManager.default.moveItem(at: session.renderStampURL,
+                                     to: session.directoryURL.appendingPathComponent(RecordingSession.earlierRenderStampFileName))
+    precondition(RecordingDeliverable.needsRender(for: session.screenURL),
+                 "An earlier version rendered without the crop and the soundtrack, so its film is made again")
+    print("PASS a recording shared from the deck keeps its crop and its replaced soundtrack, also after an update")
 }
 
 @MainActor
@@ -1361,7 +1389,7 @@ private func checkScreenshotCopyAndSave(source: URL, directory: URL) async throw
                              "Restore Last Capture retains a valid URL after dismissal")
             }
         }
-        for action in [ShortcutService.Action.regionCopy, .regionEdit, .regionPin, .regionSave] {
+        for action in [ShortcutService.Action.regionCopy, .regionEdit, .regionPin, .regionUpload, .regionSave] {
             let before = savedFiles().count
             _ = try await capture(action)
             precondition(savedFiles().count == before + (action == .regionSave ? 1 : 0),
@@ -1402,19 +1430,74 @@ private func checkScreenshotCopyAndSave(source: URL, directory: URL) async throw
     try DeckStaging.prepareDirectory()
     UserDefaults.standard.set(false, forKey: autoSaveKey)
     AppPreferences.openEditorAfterCapture = false
+
+    // A caller's own list replaces the one in Settings, and a capture without a card still reaches History.
+    UserDefaults.standard.set(true, forKey: autoSaveKey)
+    for keep in [false, true] {
+        AppPreferences.keepInDeckUntilSaved = keep
+        for list: Set<AfterCaptureAction> in [[.save], [.copy], [], [.showOverlay], [.pin], [.showOverlay, .pin], [.annotate],
+                                              [.upload], [.showOverlay, .upload], [.save, .upload], [.annotate, .upload]] {
+            let temporary = directory.appendingPathComponent("listed-\(UUID().uuidString).png")
+            try originalData.write(to: temporary)
+            let files = savedFiles().count, records = HistoryStore.shared.records.count
+            editorURL = nil
+            await CaptureOrchestrator.shared.processCapturedImage(temporary, afterCapture: list)
+            precondition(savedFiles().count == files + (list.contains(.save) ? 1 : 0), "Only a listed Save exports, list \(list)")
+            // Without a cloud account the upload fails at once, and a failure brings the card back.
+            precondition(PreviewOverlay.shared.items.isEmpty == list.isDisjoint(with: [.showOverlay, .upload]),
+                         "Only a listed card or a failed upload stays, list \(list)")
+            if list.contains(.upload) {
+                guard case .failed(_, _, true) = PreviewOverlay.shared.transferStatus(for: PreviewOverlay.shared.items[0]) else {
+                    preconditionFailure("The upload runs after the other actions, list \(list)")
+                }
+            }
+            precondition(PinnedScreenshotController.shared.hasPinnedWindows == list.contains(.pin))
+            precondition((editorURL != nil) == list.contains(.annotate))
+            let staysStaged = keep && (list == [.showOverlay] || list == [.showOverlay, .upload])
+            precondition(HistoryStore.shared.records.count == records + (staysStaged ? 0 : 1),
+                         "A capture that leaves the deck must reach History, list \(list)")
+            PreviewOverlay.shared.clearAll()
+            PinnedScreenshotController.shared.unpinAll()
+        }
+    }
+    AppPreferences.keepInDeckUntilSaved = false
+    UserDefaults.standard.set(false, forKey: autoSaveKey)
+    checkPrinting(directory: directory)
     let beforeDisable = savedFiles().count
     _ = try await capture()
     precondition(savedFiles().count == beforeDisable, "Turning auto-save off restores private capture behavior")
     print("PASS screenshot auto-save default, private opt-out, persistent previews, shortcut overrides, source/export associations, and failure retry")
 }
 
+/// A scrolling capture prints on several pages, a normal one on a single page.
+@MainActor
+private func checkPrinting(directory: URL) {
+    for (size, isLong) in [(NSSize(width: 1200, height: 800), false), (NSSize(width: 800, height: 6000), true)] {
+        let image = NSImage(size: size, flipped: false) { rect in
+            NSColor.systemTeal.setFill()
+            rect.fill()
+            return true
+        }
+        let operation = ScreenshotFileActions.printOperation(for: image, title: "Print check")
+        let pdf = directory.appendingPathComponent("print-\(isLong).pdf")
+        operation.printInfo.jobDisposition = .save
+        operation.printInfo.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = pdf
+        operation.showsPrintPanel = false
+        operation.showsProgressPanel = false
+        precondition(operation.run(), "Printing to a file must succeed")
+        let pages = CGPDFDocument(pdf as CFURL)?.numberOfPages ?? 0
+        precondition(isLong ? pages > 1 : pages == 1, "\(size) printed on \(pages) pages")
+    }
+    print("PASS a long capture prints across several pages")
+}
+
 /// Opens a library in the 0.3.7 format that is larger than every retention choice. No launch may cost a file.
 @MainActor
-private func checkEarlierLibrarySurvives(source: URL, directory: URL) throws {
+private func checkEarlierLibrarySurvives(source: URL, directory: URL) async throws {
     let fm = FileManager.default
     let library = directory.appendingPathComponent("earlier-library")
     let exports = directory.appendingPathComponent("earlier-exports")
-    for folder in [library, exports, CaptureOrchestrator.baseStorageDir] {
+    for folder in [library, exports, library.appendingPathComponent("bases")] {
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
     }
     let manifest = library.appendingPathComponent("history.json")
@@ -1424,7 +1507,7 @@ private func checkEarlierLibrarySurvives(source: URL, directory: URL) throws {
     for index in 0..<count {
         let export = exports.appendingPathComponent("BetterShot \(index).png")
         let original = library.appendingPathComponent("bettershot_\(index).png")
-        for url in [original, export, CaptureOrchestrator.baseImageURL(for: export)] {
+        for url in [original, export, CaptureOrchestrator.baseImageURL(for: export, in: library)] {
             fm.createFile(atPath: url.path, contents: Data("x".utf8))
             files.append(url)
         }
@@ -1472,11 +1555,66 @@ private func checkEarlierLibrarySurvives(source: URL, directory: URL) throws {
     precondition(files.allSatisfy { fm.fileExists(atPath: $0.path) },
                  "Launches, new captures, and damaged manifests must keep every original, export, and base image")
     print("PASS a 0.3.7 library of \(count) captures keeps all \(files.count) files across launches and damaged manifests")
+
+    // The limit by age is off until somebody chooses one. Then it takes the originals, and only once they are old enough.
+    entries[7]["kind"] = "screenshot"
+    entries[3]["shareURL"] = "https://cdn.example.com/s/kept"
+    try write(entries)
+    let aging = HistoryStore(storageDirectory: library)
+    let without = await aging.expired(after: AppPreferences.historyMaximumAgeDays)
+    precondition(AppPreferences.historyMaximumAgeDays == 0 && without.captures.isEmpty, "Without a choice no capture is too old")
+    let fresh = await aging.expired(after: 1, edits: [])
+    precondition(fresh.captures.isEmpty, "A file that changed today keeps its capture")
+
+    var times = [Date()]
+    precondition(MediaGalleryItem.collect(history: aging, edits: [], projects: []).count == count)
+    times.append(Date())
+    var longestStall: TimeInterval = 0
+    let heartbeat = Task { @MainActor in
+        var last = Date()
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(10))
+            longestStall = max(longestStall, Date().timeIntervalSince(last))
+            last = Date()
+        }
+    }
+    // Usually only a few captures became too old since the last look.
+    for file in files.suffix(5 * 3) {
+        try fm.setAttributes([.modificationDate: Date(timeIntervalSinceReferenceDate: 700_000_000)], ofItemAtPath: file.path)
+    }
+    times.append(Date())
+    let few = await aging.expired(after: 30, edits: [], now: Date(timeIntervalSinceReferenceDate: 800_000_000 - Double(count) + 5.5 + 30 * 86_400))
+    times.append(Date())
+    precondition(few.captures.count == 5 && few.captures.allSatisfy { $0.removals.count == 2 }, "got \(few.captures.map(\.removals))")
+    let expired = await aging.expired(after: 30, edits: [], now: Date().addingTimeInterval(31 * 86_400))
+    times.append(Date())
+    precondition(expired.captures.count == count, "Every capture is old by then, got \(expired.captures.count)")
+
+    let bin = directory.appendingPathComponent("earlier-trash")
+    try fm.createDirectory(at: bin, withIntermediateDirectories: true)
+    UserDefaults.standard.set(30, forKey: AppPreferences.historyMaximumAgeDaysKey)
+    defer { UserDefaults.standard.removeObject(forKey: AppPreferences.historyMaximumAgeDaysKey) }
+    let failures = await aging.remove(expired) { try FileManager.default.moveItem(at: $0, to: bin.appendingPathComponent($0.lastPathComponent)) }
+    times.append(Date())
+    heartbeat.cancel()
+    precondition(failures == 0)
+    for file in files {
+        let isOurs = file.deletingLastPathComponent().lastPathComponent != exports.lastPathComponent
+        precondition(fm.fileExists(atPath: (isOurs ? bin.appendingPathComponent(file.lastPathComponent) : file).path),
+                     "Originals go to the Trash, and everything outside the library stays: \(file.lastPathComponent)")
+    }
+    precondition(HistoryStore(storageDirectory: library).records.map(\.shareURL) == ["https://cdn.example.com/s/kept"],
+                 "Only a capture with a cloud link keeps its entry")
+    let seconds = zip(times.dropFirst(), times).map { String(format: "%.2f s", $0.timeIntervalSince($1)) }
+    print("PASS an age limit moves the originals and base images of \(count) captures to the Trash and nothing else")
+    print("MEASURE \(count) captures: gallery list \(seconds[0]), 5 old ones found in \(seconds[2]), all old found in \(seconds[3]), moved in \(seconds[4]), longest stall of the main actor \(String(format: "%.2f s", longestStall))")
+    // A search on the main actor would hold it all the time. A busy Mac can pause everything for a second.
+    precondition(longestStall < max(1, times[4].timeIntervalSince(times[3]) / 2), "The search must not hold the main actor, stalled \(longestStall)s")
 }
 
 @MainActor
 private func checkCaptureStorage(image: CGImage, source: URL, directory: URL) async throws {
-    try checkEarlierLibrarySurvives(source: source, directory: directory)
+    try await checkEarlierLibrarySurvives(source: source, directory: directory)
     let history = HistoryStore(storageDirectory: directory.appendingPathComponent("history"))
     let first = history.importCapture(from: source, deleteSource: false)!
     let second = history.importCapture(from: source, deleteSource: false)!

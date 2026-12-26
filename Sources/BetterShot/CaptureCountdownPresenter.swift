@@ -15,6 +15,7 @@ final class CaptureCountdownPresenter {
     static let shared = CaptureCountdownPresenter()
 
     private var panel: NSPanel?
+    var isRunning: Bool { panel != nil }
 
     private init() {}
 

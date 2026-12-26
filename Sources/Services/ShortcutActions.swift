@@ -8,7 +8,7 @@ extension ShortcutService {
         let manager = ScreenRecordingManager.shared
         switch action {
         case .region, .fullscreen, .window, .ocr, .ocrSingleLine, .colorPicker,
-             .timedRegion, .regionCopy, .regionSave, .regionEdit, .regionPin, .scrollCapture:
+             .timedRegion, .regionCopy, .regionSave, .regionEdit, .regionPin, .regionUpload, .scrollCapture:
             await CaptureOrchestrator.shared.performCapture(action, on: screen)
         case .previousRegion:
             if AppPreferences.lastRegionRect != nil {
@@ -18,11 +18,14 @@ extension ShortcutService {
             }
         case .recording, .recordingOptions:
             RecordingBarPresenter.shared.showPicker(recordingOptions: action == .recordingOptions)
-        case .recordArea:
+        case .recordArea, .recordGIF:
             guard !manager.isActive else { return }
             await RecordingBarPresenter.shared.hidePickerForCapture()
-            RecordingCaptureEntry.recordArea()
+            RecordingCaptureEntry.recordArea(output: action == .recordGIF ? .gif : AppPreferences.recordingOutput)
+        case .openVideo:
+            RecordingImport.chooseMovie()
         case .stopRecording:
+            if RecordingCaptureEntry.cancelStart() { return }
             guard manager.state == .recording || manager.state == .paused else { return }
             manager.stopRecording()
         case .pauseRecording:
@@ -39,10 +42,10 @@ extension ShortcutService {
         case .restoreLastCapture, .pinLastCapture, .editClipboard:
             if action == .editClipboard {
                 do {
-                    if let url = try ClipboardImage.fileURL(fileName: {
+                    if let url = try ClipboardImage.fileURL(fileTypes: [.image, .movie], fileName: {
                         ScreenshotFileNaming.currentFileName(extension: $0)
                     }) {
-                        PreviewPanelPresenter.shared.openEditor(for: url)
+                        await OpenedFile.open(url)
                         return
                     }
                 } catch {
@@ -57,7 +60,7 @@ extension ShortcutService {
                 ?? HistoryStore.shared.records.first.map { HistoryStore.shared.displayURLForRecord($0) }
             guard let url, FileManager.default.fileExists(atPath: url.path) else {
                 let message = action == .editClipboard
-                    ? "Copy an image or take a screenshot first."
+                    ? "Copy an image or a movie, or take a screenshot first."
                     : "Take a screenshot or open Media Gallery to find a saved capture."
                 ToastWindow.shared.show(isError: true, title: "No capture available", message: message, systemIcon: "photo", on: screen)
                 return
@@ -78,15 +81,22 @@ extension ShortcutService {
             }
         case .unpinAll:
             PinnedScreenshotController.shared.unpinAll()
+        case .unlockPins:
+            PinnedScreenshotController.shared.unlockAll()
+        case .togglePins:
+            PinnedScreenshotController.shared.toggleHidden()
         case .openImage:
             let panel = NSOpenPanel()
-            panel.allowedContentTypes = [.image]
+            panel.allowedContentTypes = [.image, AnnotationProjectFile.contentType]
             panel.allowsMultipleSelection = true
-            panel.message = "Choose images to annotate in BetterShot."
+            panel.message = "Choose images or projects to annotate in BetterShot."
             NSApp.activate(ignoringOtherApps: true)
-            if panel.runModal() == .OK {
-                panel.urls.forEach { PreviewPanelPresenter.shared.openEditor(for: $0) }
+            // `runModal` would stop every upload and conversion until the panel closes.
+            if await panel.begin() == .OK {
+                for url in panel.urls { await OpenedFile.open(url) }
             }
+        case .ocrFile:
+            await FileTextRecognition.chooseFiles(on: screen)
         case .togglePreviews:
             PreviewOverlay.shared.toggleVisibility()
         case .savePreviews:
@@ -103,6 +113,12 @@ extension ShortcutService {
                 guard alert.runModal() == .alertSecondButtonReturn else { return }
             }
             overlay.clearAll()
+        case .toggleDesktopIcons:
+            if DesktopCover.shared.isShown(for: .user) {
+                DesktopCover.shared.hide(for: .user)
+            } else if ScreenCapturePermission.isReadyToCapture() {
+                await DesktopCover.shared.show(for: .user)
+            }
         default: break // Editor actions are dispatched only by their own window.
         }
     }

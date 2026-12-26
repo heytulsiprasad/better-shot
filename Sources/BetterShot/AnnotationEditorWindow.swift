@@ -30,12 +30,17 @@ struct AnnotationEditorWindow: View {
     @State private var backgroundPresetStore = AnnotationBackgroundPresetStore.shared
     @State private var isInspectorPresented = true
     @State private var isSaving = false
-    @State private var isExporting = false
+    @State private var isWritingFile = false
     @State private var lastExportURL: URL?
     @State private var saveFlash = false
     @State private var isCopying = false
     @State private var copyFlash = false
+    /// Printing, pinning, or the system's share menu waits for the finished picture.
+    @State private var isRendering = false
+    @State private var isResizing = false
+    @State private var shareAnchor = NSView()
     @State private var uploadPhase: AnnotationUploadPhase = .idle
+    @State private var uploadTask: Task<Void, Never>?
     @State private var lastUploadOptions: CloudUploadOptions?
     @State private var closeGuard = EditorCloseGuard()
     @FocusState private var focusedField: AnnotationEditorFocusedField?
@@ -56,10 +61,11 @@ struct AnnotationEditorWindow: View {
                         model: model, wallpaperStore: wallpaperStore,
                         backgroundPresetStore: backgroundPresetStore,
                         focusedField: $focusedField, onEditorAction: clearInspectorFocus,
-                        onPickWallpaper: pickCustomWallpaper
+                        onPickWallpaper: pickCustomWallpaper,
+                        onBalance: { if !isBusy { model.autoBalance() } }
                     )
                     .frame(width: 300)
-                    .disabled(model.isCropping)
+                    .disabled(model.isCropping || model.previewImage == nil)
                     Divider()
                 }
                 mainContent
@@ -120,6 +126,8 @@ struct AnnotationEditorWindow: View {
                 configureCloseGuard()
                 closeGuard.attach(to: window)
                 closeGuard.refreshDocumentEdited()
+                // A new window gives the keyboard to its first slider, and arrow keys would change the style.
+                DispatchQueue.main.async { window?.makeFirstResponder(nil) }
             }
             .onChange(of: model.revision) { _, _ in
                 closeGuard.refreshDocumentEdited()
@@ -162,6 +170,29 @@ struct AnnotationEditorWindow: View {
         case .imageCopy:
             guard model.previewImage != nil, !isCopying, !isExporting else { return true }
             copyToClipboard()
+        case .imageCopyObjects:
+            guard model.showsSelection else { return performShortcut(.imageCopy) }
+            model.copySelection()
+        case .imageCut: model.cutSelection()
+        case .imagePaste: model.paste()
+        case .imageDuplicate: model.duplicateSelection()
+        case .imageBringToFront: model.orderSelection(toFront: true)
+        case .imageSendToBack: model.orderSelection(toFront: false)
+        case .imageAddPicture: addPicture()
+        case .imageResize: isResizing = model.previewImage != nil && !isBusy && !model.isSmartRedacting
+        case .imageBalance:
+            guard !isBusy else { return true }
+            model.autoBalance()
+            Task {
+                await model.imageChange?.value
+                // The inspector says it too, but it can be closed.
+                guard let message = model.balanceMessage else { return }
+                ToastWindow.shared.show(title: "Auto Balance", message: message,
+                    systemIcon: "rectangle.center.inset.filled", on: shareAnchor.window?.screen)
+            }
+        case .imageSaveProject: saveProject()
+        case .imagePrint: render(asPNG: true) { ScreenshotFileActions.printImage(at: $0) }
+        case .imagePin: render(asPNG: true) { PinnedScreenshotController.shared.pin(url: $0, on: shareAnchor.window?.screen) }
         case .imageUndo: model.undo()
         case .imageRedo: model.redo()
         case .imageSelectAll: model.selectAllAnnotations()
@@ -174,6 +205,11 @@ struct AnnotationEditorWindow: View {
             let delta: CGFloat = action == .imageIncreaseSize ? 1 : -1
             if model.isTextStyleAvailable { model.setTextFontSize(min(300, max(4, model.selectedTextFontSize + delta * 2))) }
             else if model.isStrokeStyleAvailable { model.setStrokeWidth(min(24, max(1, model.strokeWidth + delta))) }
+            else if model.inspectedTool == .highlighter {
+                model.beginStyleDrag()
+                model.setMarkerWidth(min(48, max(4, model.inspectedOptions.markerWidth + Double(delta) * 2)))
+            }
+        case .imageRenumberCounters: model.engine.renumberCounters()
         default: return false
         }
         return true
@@ -197,7 +233,7 @@ struct AnnotationEditorWindow: View {
                 Label("Crop", systemImage: "crop").labelStyle(.iconOnly)
             }
             .buttonStyle(EditorButtonStyle(selected: model.isCropping))
-            .help("Crop Image — click again to cancel")
+            .help("Crop, or drag the frame beyond the image to make the canvas larger — click again to cancel")
 
             Menu {
                 ForEach(AnnotationImageTransform.allCases, id: \.self) { transform in
@@ -224,9 +260,17 @@ struct AnnotationEditorWindow: View {
                 AnnotationSmartRedactionControls(model: model, onEditorAction: clearInspectorFocus)
             }
 
+            moreMenu
+
             Divider().frame(height: 24)
-            if model.hasInspectorStyleControls && !model.isCropping {
-                annotationStyleBar
+            // The inspector has them too, while it is open.
+            if !isInspectorPresented, model.hasInspectorStyleControls, !model.isCropping {
+                EditorPopover(title: "Tool Options", systemImage: "paintpalette") {
+                    AnnotationToolInspector(model: model, onEditorAction: clearInspectorFocus)
+                }
+            }
+            if model.selectionCount > 0 && !model.isCropping {
+                deleteButton
             }
             Spacer(minLength: 0)
             Button {
@@ -266,60 +310,68 @@ struct AnnotationEditorWindow: View {
         }
     }
 
+    /// What has no button of its own.
+    private var moreMenu: some View {
+        Menu {
+            commandButton("Add Image…", .imageAddPicture)
+            commandButton("Paste", .imagePaste)
+            Divider()
+            Group {
+                commandButton("Duplicate", .imageDuplicate)
+                commandButton("Copy", .imageCopyObjects)
+                commandButton("Cut", .imageCut)
+                commandButton("Bring to Front", .imageBringToFront)
+                commandButton("Send to Back", .imageSendToBack)
+            }
+            .disabled(!model.showsSelection)
+            Divider()
+            commandButton("Resize Image…", .imageResize)
+            Divider()
+            Button("Open Image or Project…") {
+                Task { await ShortcutService.shared.performGlobal(.openImage) }
+            }
+            commandButton("Save Project As…", .imageSaveProject)
+            commandButton("Print…", .imagePrint)
+        } label: {
+            Label("More", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+        }
+        .fixedSize()
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .buttonStyle(.borderless)
+        .tint(Color.primary)
+        .help("Objects, image size, projects, and printing")
+        .disabled(isBusy || model.isSmartRedacting)
+    }
+
+    private func commandButton(_ title: String, _ action: ShortcutService.Action) -> some View {
+        Button(ShortcutService.shared.help(title, for: action)) {
+            clearInspectorFocus()
+            _ = performShortcut(action)
+        }
+    }
+
+    /// Whether a file is being written, or a new picture for the image is being made. No other command that
+    /// reads the finished image may start meanwhile.
+    private var isExporting: Bool { isWritingFile || model.isChangingImage }
+
+    /// Whether a command still works with the image as it was. Nothing may replace the image meanwhile.
+    private var isBusy: Bool {
+        isSaving || isExporting || isCopying || isRendering || uploadPhase.isUploading
+    }
+
     private func transformImage(_ transform: AnnotationImageTransform) {
         guard !isSaving, !isExporting, !isCopying, !uploadPhase.isUploading else { return }
         clearInspectorFocus()
         model.transformImage(transform)
     }
 
-    private var annotationStyleBar: some View {
-        HStack(spacing: 8) {
-            if model.isColorStyleAvailable {
-                EditorPopover(title: "Color", systemImage: "paintpalette") {
-                    AnnotationSwatchStrip(selectedSwatch: model.selectedSwatch) { swatch in
-                        clearInspectorFocus()
-                        model.setSwatch(swatch)
-                    }
-                }
-                ColorPicker("Annotation color", selection: Binding(
-                    get: { model.selectedSwatch.color },
-                    set: { color in
-                        clearInspectorFocus()
-                        model.setSwatch(.custom(from: color))
-                    }
-                ))
-                .labelsHidden()
-                .fixedSize()
-            }
-            if model.isStrokeStyleAvailable {
-                AnnotationStrokePicker(strokeWidth: model.strokeWidth) { width in
-                    clearInspectorFocus()
-                    model.setStrokeWidth(width)
-                }
-                    .frame(width: 140)
-            }
-            if model.isTextStyleAvailable {
-                EditorPopover(title: "Text Style", systemImage: "textformat") {
-                    AnnotationTextStyleControls(model: model)
-                }
-            }
-            if model.isRedactionStyleAvailable {
-                InspectorSlider("Strength", value: Binding(
-                    get: { model.redactionDensity },
-                    set: {
-                        clearInspectorFocus()
-                        model.setRedactionDensity($0)
-                    }
-                ), range: 0.15...1, format: .percent())
-                .frame(width: 180)
-            }
-            Button { model.deleteSelectedAnnotation() } label: {
-                Label("Delete Selection", systemImage: "trash").labelStyle(.iconOnly)
-            }
-            .buttonStyle(EditorButtonStyle())
-            .disabled(model.selectionCount == 0)
-            .help("Delete selected annotation (⌫)")
+    private var deleteButton: some View {
+        Button { model.deleteSelectedAnnotation() } label: {
+            Label("Delete Selection", systemImage: "trash").labelStyle(.iconOnly)
         }
+        .buttonStyle(EditorButtonStyle())
+        .help("Delete selected annotation (⌫)")
     }
 
     // MARK: Toolbar actions
@@ -343,7 +395,7 @@ struct AnnotationEditorWindow: View {
         .help(ShortcutService.shared.help("Save screenshot to your save folder", for: .imageSave))
 
         Button(action: exportImage) {
-            if isExporting {
+            if isWritingFile {
                 ProgressView().controlSize(.small)
             } else {
                 Label("Export", systemImage: "arrow.down.circle")
@@ -352,7 +404,7 @@ struct AnnotationEditorWindow: View {
         }
         .buttonStyle(.borderedProminent)
         .disabled(model.previewImage == nil || model.imageSize == .zero || isExporting || isSaving || isCopying || uploadPhase.isUploading)
-        .accessibilityLabel(isExporting ? "Exporting image" : "Export image")
+        .accessibilityLabel(isWritingFile ? "Exporting image" : "Export image")
         .help("Save the finished image to your Mac")
 
 
@@ -363,9 +415,26 @@ struct AnnotationEditorWindow: View {
             AnnotationZoomControl(model: model)
             if model.isPreviewDownscaled { LowResolutionPreviewNotice() }
             Spacer()
+            if isRendering || model.isChangingImage {
+                ProgressView().controlSize(.small).accessibilityLabel("Preparing the image")
+            }
             if model.isCropping {
                 CropResolutionBadge(size: model.cropPixelSize)
             } else {
+                Group {
+                    AnnotationDragHandle { model.rendition }
+                    Button { _ = performShortcut(.imagePin) } label: {
+                        Label("Pin", systemImage: "pin.fill").labelStyle(.iconOnly)
+                    }
+                    .help(ShortcutService.shared.help("Pin the finished image to the screen", for: .imagePin))
+                    Button(action: shareImage) {
+                        Label("Share with Apps", systemImage: "square.and.arrow.up").labelStyle(.iconOnly)
+                    }
+                    .background(AnnotationShareAnchor(view: shareAnchor))
+                    .help("Share the finished image with an app or a person")
+                }
+                .disabled(model.previewImage == nil || isBusy)
+
                 if CloudUploader.shared.canShare {
                     CloudUploadButton(
                         suggestedTitle: model.sourceURL?.deletingPathExtension().lastPathComponent ?? "",
@@ -419,6 +488,8 @@ struct AnnotationEditorWindow: View {
         }
         .help("Aspect ratio")
 
+        AnnotationCropFillMenu(model: model)
+
         Button {
             clearInspectorFocus()
             withAnimation(.snappy(duration: 0.18)) { model.resetCrop() }
@@ -433,10 +504,11 @@ struct AnnotationEditorWindow: View {
         .keyboardShortcut(.cancelAction)
 
         Button(action: applyCropAction) {
-            Text("Crop").padding(.horizontal, 8)
+            Text(model.cropGrowingSides.isEmpty ? "Crop" : "Expand").padding(.horizontal, 8)
         }
         .keyboardShortcut(.defaultAction)
         .buttonStyle(.bordered)
+        .disabled(model.isChangingImage)
     }
 
     private var aspectBinding: Binding<CropAspectRatio> {
@@ -472,7 +544,8 @@ struct AnnotationEditorWindow: View {
                 AnnotationCanvas(
                     model: model,
                     image: previewImage,
-                    onEditorInteraction: clearInspectorFocus
+                    onEditorInteraction: clearInspectorFocus,
+                    acceptsDrops: !isBusy
                 )
                     .padding(.horizontal, 34)
                     .padding(.vertical, 28)
@@ -504,6 +577,11 @@ struct AnnotationEditorWindow: View {
         }
         .background(TransferToast(status: transferStatus, onCancel: cancelUpload,
                                   onRetry: retryUpload, onDismiss: { uploadPhase = .idle }))
+        .sheet(isPresented: $isResizing) {
+            AnnotationResizeSheet(original: model.resizeOriginalSize, current: model.imageSize) {
+                model.resizeImage(to: $0)
+            }
+        }
     }
 
     private var transferStatus: TransferStatus? {
@@ -514,7 +592,7 @@ struct AnnotationEditorWindow: View {
             let progress = CloudUploader.shared.uploadProgress[itemID]
             return .working(stage: .uploading, progress: (progress ?? 0) > 0 ? progress : nil)
         case .finished(let url):
-            return .linkReady(url: url)
+            return .linkReady(url: url, password: lastUploadOptions?.password)
         case .failed(let message):
             return .failed(
                 headline: "Upload failed",
@@ -550,6 +628,7 @@ struct AnnotationEditorWindow: View {
                 let renderedURL = try await AnnotationRenderer.renderToTemporaryFileInBackground(
                     sourceURL: baseURL,
                     shapes: model.shapes,
+                    bindings: model.bindings,
                     backgroundSettings: model.backgroundSettings
                 )
                 // The clipboard helper keeps a private snapshot for terminals
@@ -576,9 +655,10 @@ struct AnnotationEditorWindow: View {
               !uploadPhase.isUploading else { return }
         let baseURL = model.baseImageURL ?? sourceURL
         let shapes = model.shapes
+        let bindings = model.bindings
         let backgroundSettings = model.backgroundSettings
         let contentType = ScreenshotFileActions.exportContentType
-        isExporting = true
+        isWritingFile = true
         model.errorMessage = nil
 
         let panel = NSSavePanel()
@@ -590,15 +670,16 @@ struct AnnotationEditorWindow: View {
 
         panel.begin { response in
             guard response == .OK, let destinationURL = panel.url else {
-                isExporting = false
+                isWritingFile = false
                 return
             }
             Task {
-                defer { isExporting = false }
+                defer { isWritingFile = false }
                 do {
                     try await AnnotationRenderer.renderInBackground(
                         sourceURL: baseURL,
                         shapes: shapes,
+                        bindings: bindings,
                         backgroundSettings: backgroundSettings,
                         destinationURL: destinationURL,
                         contentType: contentType
@@ -607,6 +688,82 @@ struct AnnotationEditorWindow: View {
                 } catch {
                     model.errorMessage = "Failed to export image: \(error.localizedDescription)"
                 }
+            }
+        }
+    }
+
+    /// Saves the edit with its original picture, so another BetterShot can go on with it.
+    private func saveProject() {
+        clearInspectorFocus()
+        guard let sourceURL = model.sourceURL, model.previewImage != nil, !isBusy else { return }
+        let document = model.editDocument
+        let original = model.resizeSourceURL ?? model.baseImageURL ?? sourceURL
+        isWritingFile = true
+        model.errorMessage = nil
+
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [AnnotationProjectFile.contentType]
+        panel.nameFieldStringValue = ScreenshotFileActions.captureName(for: sourceURL)
+        panel.canCreateDirectories = true
+        panel.title = "Save Project"
+        panel.message = "The project holds the original picture without your redactions. Whoever opens it can see what they hide."
+
+        panel.begin { response in
+            guard response == .OK, let destinationURL = panel.url else {
+                isWritingFile = false
+                return
+            }
+            Task {
+                defer { isWritingFile = false }
+                do {
+                    try await AnnotationProjectFile.write(document, original: original, to: destinationURL)
+                } catch {
+                    model.errorMessage = "Failed to save the project: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    private func addPicture() {
+        clearInspectorFocus()
+        guard model.previewImage != nil else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.title = "Add Image"
+        panel.message = "Choose an image to put on the canvas."
+
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                model.addPicture(try AnnoPicture(contentsOf: url))
+            } catch {
+                model.errorMessage = "Unable to add the image: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func shareImage() {
+        render { url in
+            guard shareAnchor.window != nil else { return }
+            NSSharingServicePicker(items: [url])
+                .show(relativeTo: shareAnchor.bounds, of: shareAnchor, preferredEdge: .maxY)
+        }
+    }
+
+    /// Renders the finished image and passes the file on.
+    private func render(asPNG: Bool = false, to use: @escaping @MainActor (URL) -> Void) {
+        clearInspectorFocus()
+        guard !isBusy, let rendition = model.rendition else { return }
+        isRendering = true
+        model.errorMessage = nil
+        Task {
+            defer { isRendering = false }
+            do {
+                let url = try await rendition.file(asPNG: asPNG)
+                // The print panel runs its own event loop. Inside this task it would hold up the main queue.
+                RunLoop.main.perform { MainActor.assumeIsolated { use(url) } }
+            } catch {
+                model.errorMessage = "Failed to prepare the image: \(error.localizedDescription)"
             }
         }
     }
@@ -636,14 +793,18 @@ struct AnnotationEditorWindow: View {
         let itemID = UUID()
         lastUploadOptions = options
         uploadPhase = .uploading(itemID)
-        Task {
+        uploadTask = Task {
+            // Cancel resets the phase itself, and another upload may have begun since.
+            func finish(_ phase: AnnotationUploadPhase) {
+                if uploadPhase == .uploading(itemID) { uploadPhase = phase }
+            }
             do {
                 // Persist the current annotations first so the uploaded file
                 // matches what's saved in history, then upload that file. An
                 // untouched screenshot has nothing to commit, so it uploads
                 // as-is. The editor stays open.
                 guard let sourceURL = model.sourceURL else {
-                    uploadPhase = .idle
+                    finish(.idle)
                     return
                 }
                 let resultURL = try await commitEdits() ?? sourceURL
@@ -653,32 +814,33 @@ struct AnnotationEditorWindow: View {
                     historyURL: resultURL
                 )
 
+                let isListed = try await UploadQuestion.mayReplace(
+                    ScreenshotHistoryStore.shared.cloudURL(for: resultURL), with: options)
                 let result = try await CloudUploader.shared.upload(
                     itemID: itemID,
                     fileURL: resultURL,
                     named: ScreenshotFileActions.captureName(for: sourceURL),
-                    title: options.trimmedTitleOrNil
+                    options: options
                 )
+                // It is online now, so Media Gallery has to list it even when Cancel came at the last moment.
+                if isListed { await ScreenshotHistoryStore.shared.setCloudURL(for: resultURL, cloudURL: result.url) }
+                try Task.checkCancellation()
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(result.url, forType: .string)
-                await ScreenshotHistoryStore.shared.setCloudURL(for: resultURL, cloudURL: result.url)
-                if let shareURL = URL(string: result.url) {
-                    uploadPhase = .finished(shareURL)
-                } else {
-                    uploadPhase = .idle
-                }
+                finish(URL(string: result.url).map { .finished($0) } ?? .idle)
             } catch is CancellationError {
-                uploadPhase = .idle
+                finish(.idle)
             } catch let error as URLError where error.code == .cancelled {
-                uploadPhase = .idle
+                finish(.idle)
             } catch {
-                uploadPhase = .failed(error.localizedDescription)
+                finish(.failed(error.localizedDescription))
             }
         }
     }
 
     private func cancelUpload() {
         if case .uploading(let itemID) = uploadPhase {
+            uploadTask?.cancel()
             CloudUploader.shared.cancelUpload(for: itemID)
             uploadPhase = .idle
         }
@@ -694,19 +856,24 @@ struct AnnotationEditorWindow: View {
     /// through it.
     @discardableResult
     private func commitEdits(updatingExport: Bool = false) async throws -> URL? {
+        // The close prompt can ask for this while a new picture for the image is still being made.
+        await model.imageChange?.value
         guard let sourceURL = model.sourceURL else { return nil }
         let exportURL = lastExportURL ?? HistoryStore.shared.annotationExportURL(for: sourceURL)
 
         let baseURL = model.baseImageURL ?? sourceURL
+        let resizeSource = model.resizeSourceURL
+        let snapshot = model.currentSnapshot()
+        let document = model.editDocument
         let shapes = model.shapes
         let bindings = model.bindings
         let backgroundSettings = model.backgroundSettings
-        let hasContent = !shapes.isEmpty || backgroundSettings.hasRenderableContent || model.hasImageEdits
+        let hasContent = model.hasContent
         let hadDocument = ScreenshotHistoryStore.shared.hasEditDocument(for: sourceURL)
 
         // Nothing drawn and nothing previously saved: there is no work to lose.
         guard hasContent || hadDocument || updatingExport else {
-            model.markSaved()
+            model.markSaved(snapshot)
             return nil
         }
 
@@ -715,35 +882,38 @@ struct AnnotationEditorWindow: View {
             let annotatedURL = try await AnnotationRenderer.renderToTemporaryFileInBackground(
                 sourceURL: baseURL,
                 shapes: shapes,
-                backgroundSettings: backgroundSettings
-            )
-            let document = AnnotationDocument(
-                shapes: shapes,
                 bindings: bindings,
-                background: backgroundSettings
+                backgroundSettings: backgroundSettings
             )
             resultURL = ScreenshotHistoryStore.shared.commitAnnotations(
                 displayURL: sourceURL,
-                baseURL: baseURL,
+                baseURL: resizeSource ?? baseURL,
                 renderedURL: annotatedURL,
                 document: document
             )
+            // The history hands the rendering back when it could not take the edit. Nothing is saved then.
+            guard resultURL != annotatedURL else { throw CocoaError(.fileWriteUnknown) }
+            // A resized image goes on with its own file, and so does one that was changed during the save.
+            if resizeSource == nil, model.baseImageURL ?? sourceURL == baseURL {
+                model.baseImageURL = ScreenshotHistoryStore.baseImageURL(for: resultURL)
+            }
             model.sourceURL = resultURL
-            model.baseImageURL = ScreenshotHistoryStore.baseImageURL(for: resultURL)
         } else if hadDocument {
             // All annotations were cleared on a previously-edited image:
             // restore the untouched original.
             resultURL = ScreenshotHistoryStore.shared.removeAnnotations(displayURL: sourceURL)
             model.baseImageURL = resultURL
+            model.sourceURL = resultURL
         } else {
             resultURL = sourceURL
         }
 
         if updatingExport {
-            lastExportURL = try ScreenshotFileActions.saveCapture(
+            lastExportURL = try await ScreenshotFileActions.saveCaptureInBackground(
                 from: resultURL, for: sourceURL, replacing: exportURL)
         }
-        model.markSaved()
+        model.markSaved(snapshot)
+        closeGuard.refreshDocumentEdited()
         return resultURL
     }
 

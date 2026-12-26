@@ -1,5 +1,7 @@
 import AppKit
 import CoreImage
+import ImageIO
+import VisionKit
 
 @main
 enum TextRecognitionCheck {
@@ -28,6 +30,18 @@ enum TextRecognitionCheck {
         return url
     }
 
+    /// The same picture as a camera stores it: turned by a quarter, with a note that says so.
+    static func turned(_ url: URL) throws -> URL {
+        let image = CIImage(contentsOf: url)!.oriented(.left)
+        let result = url.deletingPathExtension().appendingPathExtension("jpg")
+        let destination = CGImageDestinationCreateWithURL(result as CFURL, "public.jpeg" as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, CIContext().createCGImage(image, from: image.extent)!,
+                                   [kCGImagePropertyOrientation: CGImagePropertyOrientation.right.rawValue] as CFDictionary)
+        assert(CGImageDestinationFinalize(destination))
+        return result
+    }
+
+    @MainActor
     static func main() async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -38,16 +52,26 @@ enum TextRecognitionCheck {
         let cyrillicImage = try fixture(["Привет мир", "Grüße aus München"])
         let codeImage = try fixture(["Scan me please"], qr: "https://bettershot.app/qr")
         let blankImage = try fixture([])
+        let sidewaysImage = try turned(latinImage)
+        let paragraphLines = ["The quick brown fox jumps over the lazy dog", "and then it runs along the river until it is",
+                              "tired and sleeps."]
+        let paragraphImage = try fixture(paragraphLines)
+        let germanImage = try fixture(["Grüße aus München"])
 
         var longestMainActorStall: TimeInterval = 0
         let heartbeat = Task { @MainActor in
-            var last = Date()
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(20))
-                longestMainActorStall = max(longestMainActorStall, Date().timeIntervalSince(last))
-                last = Date()
+                // The clock ticks beside the main actor. A busy Mac makes it late, and only the way back counts as a stall.
+                let tick = await Task.detached { try? await Task.sleep(for: .milliseconds(20)); return Date() }.value
+                longestMainActorStall = max(longestMainActorStall, Date().timeIntervalSince(tick))
             }
         }
+
+        // A Mac that has just started loads macOS's own services first, which took 38 s on a slow one. That time does not
+        // count, but the main actor stays free during it.
+        let coldStart = Date()
+        _ = try? await ImageTextRecognizer.recognizeContent(at: latinImage)
+        let systemStart = Date().timeIntervalSince(coldStart)
 
         let start = Date()
         let latin = try await ImageTextRecognizer.recognizeContent(at: latinImage)
@@ -67,6 +91,15 @@ enum TextRecognitionCheck {
         let blank = try await ImageTextRecognizer.recognizeContent(at: blankImage)
         assert(blank.isEmpty, "a blank image yields no text, got \(blank.debugDescription)")
 
+        let sideways = try await ImageTextRecognizer.recognizeContent(at: sidewaysImage)
+        assert(sideways == latin, "a photo that is stored on its side reads like an upright one, got \(sideways.debugDescription)")
+
+        let paragraph = try await ImageTextRecognizer.recognizeContent(at: paragraphImage, options: .init(joinsLines: true))
+        assert(paragraph == paragraphLines.joined(separator: " "), "wrapped lines become one paragraph, got \(paragraph.debugDescription)")
+
+        let german = try await ImageTextRecognizer.recognizeContent(at: germanImage, options: .init(languages: ["de-DE", "en-US"]))
+        assert(german.contains("Grüße") && german.contains("München"), "chosen languages are used, got \(german.debugDescription)")
+
         let missing = directory.appendingPathComponent("missing.png")
         do {
             _ = try await ImageTextRecognizer.recognizeContent(at: missing)
@@ -75,6 +108,12 @@ enum TextRecognitionCheck {
 
         heartbeat.cancel()
         assert(longestMainActorStall < 0.5, "recognition must not block the main actor, stalled \(longestMainActorStall)s")
-        print("TextRecognitionCheck: Latin, CJK, Cyrillic, barcode, blank, and missing files; first scan \(String(format: "%.2f", firstScan))s, main actor stall \(String(format: "%.2f", longestMainActorStall))s")
+
+        // The lists of languages load on the main actor, so they come after the measurement.
+        let chosen = Array(ImageAnalyzer.supportedTextRecognitionLanguages.prefix(2))
+        assert(!chosen.isEmpty && ImageTextRecognizer.liveTextConfiguration(for: chosen)?.locales == chosen, "Live Text gets the languages \(chosen)")
+        assert(ImageTextRecognizer.liveTextConfiguration(for: chosen + ["tlh"]) == nil, "Live Text must not read a language it does not know")
+        assert(ImageTextRecognizer.supportedLanguages.contains("de-DE"), "got \(ImageTextRecognizer.supportedLanguages)")
+        print("TextRecognitionCheck: Latin, CJK, Cyrillic, barcode, blank, sideways, paragraph, chosen language, and missing files; macOS alone \(String(format: "%.2f", systemStart))s, first scan \(String(format: "%.2f", firstScan))s, main actor stall \(String(format: "%.2f", longestMainActorStall))s")
     }
 }

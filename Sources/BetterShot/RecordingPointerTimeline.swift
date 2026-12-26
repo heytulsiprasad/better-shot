@@ -26,6 +26,8 @@ nonisolated struct RecordingCursorOptions: Codable, Equatable, Sendable {
     var pressEffect = true
     var rippleEffect = true
     var hideWhenIdle = false
+    /// Nil draws the mark of earlier versions, whose projects have no such value.
+    var pressLook: PointerPressLook?
 }
 
 nonisolated struct PointerPressFrame: Sendable, Equatable {
@@ -35,6 +37,16 @@ nonisolated struct PointerPressFrame: Sendable, Equatable {
     var progress: Double
     var impactEnabled = true
     var rippleEnabled = true
+
+    /// `referenceHeight` is the unzoomed content height.
+    func shapes(
+        for look: PointerPressLook, referenceHeight: CGFloat, cursorScale: CGFloat
+    ) -> [PointerPressShape] {
+        PointerPressEffectStyle.shapes(
+            for: look, progress: progress, showsImpact: impactEnabled, showsMark: rippleEnabled,
+            referenceHeight: referenceHeight, cursorScale: cursorScale
+        )
+    }
 }
 
 nonisolated struct PointerFrame: Sendable, Equatable {

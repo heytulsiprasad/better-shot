@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// The shape store: shapes in z-order (back to front), arrow bindings, and the derived geometry
@@ -20,6 +21,11 @@ final class AnnoDocument {
     }
 
     func index(of id: AnnoShapeID) -> Int? { indexById[id] }
+
+    /// The shapes from back to front as they are drawn: counters lie above everything else.
+    var paintOrder: [AnnoShape] {
+        shapes.filter { $0.numberedProps == nil } + shapes.filter { $0.numberedProps != nil }
+    }
 
     func pageTransform(_ shape: AnnoShape) -> Mat { shape.pageTransform }
 
@@ -235,7 +241,14 @@ enum AnnoShapeGeometry {
         case let .highlight(props):
             return Rectangle2d(width: props.w, height: props.h, isFilled: true)
         case let .numbered(props):
+            if let tip = props.tailTip {
+                let radius = props.diameter / 2
+                let outline = CounterNumbering.pointer(radius: radius, tip: CGPoint(x: tip.x - radius, y: tip.y - radius))
+                return Polygon2d(points: outline.map { Vec.addXY(Vec($0), radius, radius) }, isFilled: true)
+            }
             return Ellipse2d(width: props.diameter, height: props.diameter, isFilled: true)
+        case let .image(props):
+            return Rectangle2d(width: props.w, height: props.h, isFilled: true)
         }
     }
 
@@ -247,6 +260,10 @@ enum AnnoShapeGeometry {
 
         guard !points.isEmpty else {
             return Circle2d(x: -sw, y: -sw, radius: sw, isFilled: true)
+        }
+
+        if props.marker == true {
+            return Polygon2d(points: AnnoShapeRenderer.markerOutline(props), isFilled: true)
         }
 
         // A dot: a stroke small enough that it's really just a blob.

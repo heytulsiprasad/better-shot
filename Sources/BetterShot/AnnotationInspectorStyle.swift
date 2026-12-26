@@ -413,6 +413,60 @@ struct InspectorSegmented<Option: Hashable, Label: View>: View {
     }
 }
 
+// MARK: - Menu
+
+/// A pop-up menu that looks like the other fields. With pictures, the closed menu shows the picture of
+/// the present choice.
+struct InspectorMenu<Option: Hashable>: View {
+    let title: String
+    let options: [Option]
+    @Binding var selection: Option
+    let name: (Option) -> String
+    var picture: ((Option) -> NSImage)?
+
+    var body: some View {
+        Menu {
+            Picker(title, selection: $selection) {
+                ForEach(options, id: \.self) { option in
+                    if let picture {
+                        Label { Text(name(option)) } icon: { Image(nsImage: picture(option)) }.tag(option)
+                    } else {
+                        Text(name(option)).tag(option)
+                    }
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            HStack(spacing: 6) {
+                Group {
+                    if let picture {
+                        Image(nsImage: picture(selection))
+                    } else {
+                        Text(name(selection))
+                            .font(.inspectorValue)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+                .foregroundStyle(.primary.opacity(0.85))
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 8)
+            .inspectorField()
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityValue(name(selection))
+    }
+}
+
 // MARK: - Selectable tile
 
 /// A square (or aspect-ratioed) tile with one consistent selection treatment:

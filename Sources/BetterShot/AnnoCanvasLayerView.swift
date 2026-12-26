@@ -142,20 +142,22 @@ final class AnnoCanvasNSView: NSView {
                     y: (rect.minY - self.imageFrame.minY) * sy,
                     width: rect.width * sx,
                     height: rect.height * sy
-                ).integral.intersection(
+                ).insetBy(dx: 0.01, dy: 0.01).integral.intersection( // rounding must not add a pixel
                     CGRect(x: 0, y: 0, width: sourceImage.width, height: sourceImage.height)
                 )
                 guard crop.width >= 1, crop.height >= 1 else { return nil }
                 return sourceImage.cropping(to: crop)
             },
+            sampleScale: CGFloat(sourceImage?.width ?? 0) / imageSize.width,
+            sampleLimit: CGRect(origin: .zero, size: imageSize),
             spotlightClip: spotlightClip,
-            isFlippedContext: true
+            isFlippedContext: true,
+            backdrop: sourceImage,
+            // The letters being typed are drawn by the text overlay instead, so the two don't double
+            // up while the caret is live.
+            editedText: editor.editingTextId
         )
-
-        // The shape being typed into is drawn by its text overlay instead, so the two don't double
-        // up while the caret is live.
-        let skipped: Set<AnnoShapeID> = editor.editingTextId.map { [$0] } ?? []
-        AnnoShapeDrawing.draw(editor.document, in: context, target: target, skipping: skipped)
+        AnnoShapeDrawing.draw(editor.document, in: context, target: target)
 
         drawOverlays(editor: editor, in: context)
     }
@@ -253,6 +255,8 @@ final class AnnoCanvasNSView: NSView {
         context.setStrokeColor(accent.cgColor)
         context.setLineWidth(lineWidth)
         context.strokePath()
+
+        if let tip = editor.pointerTip { drawRoundHandle(at: editor.pageToScreen(tip), in: context) }
     }
 
     private func drawRoundHandle(at point: Vec, in context: CGContext) {

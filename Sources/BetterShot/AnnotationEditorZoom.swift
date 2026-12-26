@@ -17,9 +17,24 @@ extension AnnotationEditorModel {
         displayScale > 0 ? 1 / displayScale : 1
     }
 
+    /// What the viewport shows, in image pixels with the canvas at the origin: the canvas, and while
+    /// cropping also the area that the crop frame adds around it.
+    private var visibleCanvasRect: CGRect {
+        let layout = AnnotationBackgroundLayout.make(contentSize: imageSize, settings: backgroundSettings)
+        let canvas = CGRect(origin: .zero, size: layout.canvasSize)
+        guard isCropping else { return canvas }
+        let image = layout.imageRect
+        return canvas.union(CGRect(
+            x: image.minX + cropExtent.minX * image.width,
+            y: image.minY + cropExtent.minY * image.height,
+            width: cropExtent.width * image.width,
+            height: cropExtent.height * image.height
+        ))
+    }
+
     /// Scale that fits the whole canvas inside the current viewport.
     var fitZoomScale: CGFloat {
-        let canvas = canvasPixelSize
+        let canvas = visibleCanvasRect
         guard canvas.width > 0, canvas.height > 0,
               viewportSize.width > 0, viewportSize.height > 0 else {
             return pixelToPointScale
@@ -59,7 +74,7 @@ extension AnnotationEditorModel {
     }
 
     private var scaledCanvasSize: CGSize {
-        let canvas = canvasPixelSize
+        let canvas = visibleCanvasRect
         return CGSize(width: canvas.width * resolvedZoomScale, height: canvas.height * resolvedZoomScale)
     }
 
@@ -73,16 +88,17 @@ extension AnnotationEditorModel {
         guard canvas.width > 0, canvas.height > 0,
               container.width > 0, container.height > 0 else { return .zero }
 
+        let visible = visibleCanvasRect
         let fitContainer = fitContainerSize(for: container)
-        let fit = min(fitContainer.width / canvas.width, fitContainer.height / canvas.height)
+        let fit = min(fitContainer.width / visible.width, fitContainer.height / visible.height)
         let scale = zoomToFit ? fit : manualZoomScale
-        let size = CGSize(width: canvas.width * scale, height: canvas.height * scale)
+        let size = CGSize(width: visible.width * scale, height: visible.height * scale)
         let pan = clampedPan(panOffset, scaledSize: size, container: container)
         return CGRect(
-            x: (container.width - size.width) / 2 + pan.width,
-            y: (container.height - size.height) / 2 + pan.height,
-            width: size.width,
-            height: size.height
+            x: (container.width - size.width) / 2 + pan.width - visible.minX * scale,
+            y: (container.height - size.height) / 2 + pan.height - visible.minY * scale,
+            width: canvas.width * scale,
+            height: canvas.height * scale
         )
     }
 

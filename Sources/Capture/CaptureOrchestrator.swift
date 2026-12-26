@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Coordinates the full capture pipeline: hide window -> capture -> sound -> preview/editor.
 @MainActor
@@ -9,60 +10,73 @@ final class CaptureOrchestrator {
 
     private(set) var lastCaptureURL: URL?
     private(set) var captureInProgress = false
-    private var pendingCaptures: [(ShortcutService.Action, NSScreen?)] = []
+    private var pendingCaptures: [CaptureRequest] = []
     private var captureScreen: NSScreen?
+    /// What was in front when the capture was taken. The file name can ask for it.
+    private var captureSubject = ScreenshotFileNaming.Subject()
+    /// Checks replace it, so that they leave nothing in the Trash.
+    var moveToTrash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
 
     private init() {}
 
     func performCapture(_ action: ShortcutService.Action, on screen: NSScreen? = nil) async {
-        if action == .scrollCapture, ScrollCaptureSessionPresenter.shared.isActive {
+        await performCapture(CaptureRequest(action: action, screen: screen))
+    }
+
+    func performCapture(_ request: CaptureRequest) async {
+        if request.action == .scrollCapture, ScrollCaptureSessionPresenter.shared.isActive {
             ScrollCaptureSessionPresenter.shared.stop()
             return
         }
-        guard action == .colorPicker || ScreenCapturePermission.isReadyToCapture() else { return }
-        if captureInProgress {
-            pendingCaptures.append((action, screen))
+        // The upload is all that this shortcut is for, so nobody picks an area in vain.
+        if request.action == .regionUpload, let problem = R2CredentialStore.shared.snapshot().shareBlocker {
+            ToastWindow.shared.show(isError: true, title: "No screenshot taken", message: problem, systemIcon: "icloud.slash",
+                duration: 5, on: request.screen)
+            return
+        }
+        guard request.action == .colorPicker || ScreenCapturePermission.isReadyToCapture() else { return }
+        pendingCaptures.append(request)
+        guard !captureInProgress else {
+            // The capture before this one may still wait for its name. It takes the one in the panel.
+            CaptureNamePanel.shared.save()
             return
         }
         captureInProgress = true
-        captureScreen = screen
-        await executeCapture(action)
-        await finishCaptures()
-    }
-
-    private func finishCaptures() async {
-        while let (next, nextScreen) = pendingCaptures.first {
-            pendingCaptures.removeFirst()
-            captureScreen = nextScreen
+        while !pendingCaptures.isEmpty {
+            let next = pendingCaptures.removeFirst()
+            captureScreen = next.screen
+            captureSubject = Self.subjectInFront()
             await executeCapture(next)
         }
         captureScreen = nil
+        captureSubject = .init()
         captureInProgress = false
     }
 
     func captureLastRegion(on screen: NSScreen? = nil) async {
-        guard !captureInProgress, AppPreferences.lastRegionRect != nil,
-              ScreenCapturePermission.isReadyToCapture() else { return }
-        captureInProgress = true
-        captureScreen = screen
-        await RecordingBarPresenter.shared.hidePickerForCapture()
-        await captureAndProcess { try await ScreenCapture.shared.captureLastRegion() }
-        await finishCaptures()
+        guard !captureInProgress || CaptureNamePanel.shared.isOpen, let area = AppPreferences.lastRegionRect else { return }
+        await performCapture(CaptureRequest(action: .previousRegion, screen: screen, area: area))
     }
 
-    private func performScrollCapture() async {
-        let outcome = await RegionSelectionOverlay().selectRegion(allowsWindowSelection: false)
-        guard case .region(let selection) = outcome,
-              let selectedScreen = ActiveDisplayResolver.screen(for: selection.displayID) else { return }
+    private func performScrollCapture(_ request: CaptureRequest) async {
+        let rect: CGRect, selectedScreen: NSScreen
+        if let area = request.area, let screen = request.screen {
+            (rect, selectedScreen) = (area, screen)
+        } else {
+            let outcome = await RegionSelectionOverlay().selectRegion(allowsWindowSelection: false)
+            guard case .region(let selection) = outcome,
+                  let screen = ActiveDisplayResolver.screen(for: selection.displayID) else { return }
+            rect = RegionGeometry.pointsRect(global: selection.pointsRect, primaryHeight: CGDisplayBounds(CGMainDisplayID()).height)
+            selectedScreen = screen
+        }
         captureScreen = selectedScreen
-        let rect = RegionGeometry.pointsRect(global: selection.pointsRect,
-            primaryHeight: CGDisplayBounds(CGMainDisplayID()).height)
-        switch await ScrollCaptureSessionPresenter.shared.capture(rect: rect, on: selectedScreen) {
+        guard await countDown(request.delay ?? 0) else { return }
+        switch await withoutDesktopIcons({ await ScrollCaptureSessionPresenter.shared.capture(rect: rect, on: selectedScreen, autoScrolls: request.autoScrolls) }) {
         case .completed(let image):
             do {
-                let url = try await Self.writeScrollImage(image)
+                let url = try await Self.writeScrollImage(image, dpi: 72 * selectedScreen.backingScaleFactor)
                 ScreenCapture.shared.playShutterSound()
-                await processCapturedImage(url, action: .scrollCapture)
+                await processCapturedImage(url, action: .scrollCapture, afterCapture: request.afterCapture, confirmsUpload: request.confirmsUpload)
             } catch {
                 ToastWindow.shared.show(isError: true, title: "Couldn’t finish scrolling capture",
                     message: "The image could not be prepared. Select the area and try again. \(error.localizedDescription)",
@@ -77,33 +91,38 @@ final class CaptureOrchestrator {
         }
     }
 
-    private nonisolated static func writeScrollImage(_ image: CGImage) async throws -> URL {
+    private nonisolated static func writeScrollImage(_ image: CGImage, dpi: Double) async throws -> URL {
         try await Task.detached(priority: .userInitiated) {
             let url = FileManager.default.temporaryDirectory
                 .appendingPathComponent("bettershot_scroll_\(UUID().uuidString).png")
-            guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
-                throw CocoaError(.fileWriteUnknown)
-            }
-            try data.write(to: url, options: .atomic)
+            try ImageFileWriter.write(image, to: url, as: .png, quality: 1, dpi: dpi)
             return url
         }.value
     }
 
-    private func executeCapture(_ action: ShortcutService.Action) async {
+    private func executeCapture(_ request: CaptureRequest) async {
+        let action = request.action
         if action != .recording {
             await RecordingBarPresenter.shared.hidePickerForCapture()
         }
         switch action {
-        case .region, .timedRegion, .regionCopy, .regionSave, .regionEdit, .regionPin:
-            await captureAndProcess(action: action) { try await ScreenCapture.shared.captureRegion() }
+        case .region, .previousRegion, .timedRegion, .regionCopy, .regionSave, .regionEdit, .regionPin, .regionUpload:
+            await captureAndProcess(request) {
+                if let area = request.area {
+                    return try await ScreenCapture.shared.captureArea(area, includesCursor: request.includesCursor ?? AppPreferences.includesPointer)
+                }
+                return try await ScreenCapture.shared.captureRegion(includesCursor: request.includesCursor ?? AppPreferences.includesPointer)
+            }
         case .fullscreen:
-            await captureAndProcess(action: action) { try await ScreenCapture.shared.captureFullscreen(on: captureScreen) }
+            await captureAndProcess(request) {
+                try await ScreenCapture.shared.captureFullscreen(on: captureScreen, includesCursor: request.includesCursor ?? AppPreferences.includesPointer)
+            }
         case .window:
-            await captureAndProcess(action: action) { try await ScreenCapture.shared.captureWindow() }
+            await captureAndProcess(request) { try await ScreenCapture.shared.captureWindow() }
         case .scrollCapture:
-            await performScrollCapture()
+            await performScrollCapture(request)
         case .ocr, .ocrSingleLine:
-            await performOCR(singleLine: action == .ocrSingleLine)
+            await performOCR(request)
         case .colorPicker:
             await performColorPick()
         default:
@@ -113,24 +132,51 @@ final class CaptureOrchestrator {
 
     // MARK: - Private
 
-    private func captureAndProcess(action: ShortcutService.Action = .region, _ capture: () async throws -> URL?) async {
-        let delay = action == .timedRegion ? max(3, AppPreferences.selfTimerDelay.rawValue) : AppPreferences.selfTimerDelay.rawValue
-        if delay > 0 {
-            await CountdownOverlay.shared.showCountdown(seconds: delay, on: captureScreen)
-        }
+    private func captureAndProcess(_ request: CaptureRequest, _ capture: () async throws -> URL?) async {
+        let delay = request.delay ?? max(request.action == .timedRegion ? 3 : 0, AppPreferences.selfTimerDelay.rawValue)
+        guard await countDown(delay) else { return }
+        if delay > 0 { captureSubject = Self.subjectInFront() }
 
         do {
-            guard let url = try await capture() else { return }
+            guard let url = try await withoutDesktopIcons(capture) else { return }
 
             ScreenCapture.shared.playShutterSound()
 
-            await processCapturedImage(url, action: action)
+            await processCapturedImage(url, action: request.action, afterCapture: request.afterCapture, confirmsUpload: request.confirmsUpload)
         } catch {
             ToastWindow.shared.show(isError: true, title: "Couldn’t capture screenshot", message: error.localizedDescription,
                 systemIcon: "exclamationmark.triangle", duration: 10, on: captureScreen)
         }
     }
 
+    /// False when the display of the capture went away meanwhile. macOS would then take the main one.
+    private func countDown(_ seconds: Int) async -> Bool {
+        guard seconds > 0 else { return true }
+        await CountdownOverlay.shared.showCountdown(seconds: seconds, on: captureScreen)
+        guard let captureScreen, !ActiveDisplayResolver.isConnected(captureScreen) else { return true }
+        ToastWindow.shared.show(isError: true, title: "Couldn’t capture screenshot", message: "The display is no longer connected.",
+            systemIcon: "exclamationmark.triangle", duration: 10)
+        return false
+    }
+
+    /// Runs `capture` with the desktop icons and widgets covered, when Settings asks for that.
+    private func withoutDesktopIcons<T>(_ capture: () async throws -> T) async rethrows -> T {
+        guard AppPreferences.hidesDesktopIconsWhileCapturing else { return try await capture() }
+        await DesktopCover.shared.show(for: .capture)
+        defer { DesktopCover.shared.hide(for: .capture) }
+        return try await capture()
+    }
+
+    /// The app in front and the title of its front window, which can be empty. BetterShot itself never counts:
+    /// when one of its windows is in front, the first window of another app does.
+    static func subjectInFront() -> ScreenshotFileNaming.Subject {
+        let windows = OnScreenWindow.all().filter { $0.layer == 0 && $0.ownerPID != getpid() }
+        let front = NSWorkspace.shared.frontmostApplication
+        let app = front?.processIdentifier == getpid()
+            ? windows.first.flatMap { NSRunningApplication(processIdentifier: $0.ownerPID) } : front
+        return .init(app: app?.localizedName ?? "",
+                     window: windows.first { $0.ownerPID == app?.processIdentifier }?.title ?? "")
+    }
 
     private func performColorPick() async {
         do {
@@ -143,11 +189,12 @@ final class CaptureOrchestrator {
         }
     }
 
-    private func performOCR(singleLine: Bool = false) async {
+    private func performOCR(_ request: CaptureRequest) async {
         var progress: Task<Void, Never>?
         defer { progress?.cancel() }
         do {
-            let text = try await ScreenCapture.shared.captureAndOCR {
+            let options = request.textRecognition ?? AppPreferences.textRecognition
+            let text = try await ScreenCapture.shared.captureAndOCR(in: request.area, options: options) {
                 progress = Task {
                     try? await Task.sleep(for: .milliseconds(400))
                     guard !Task.isCancelled else { return }
@@ -157,7 +204,7 @@ final class CaptureOrchestrator {
             }
             progress?.cancel()
             guard let text else { return }
-            completeTextCapture(text, action: singleLine ? .ocrSingleLine : .ocr)
+            completeTextCapture(text, action: request.action)
         } catch {
             ToastWindow.shared.show(isError: true, title: "Couldn’t recognize text", message: error.localizedDescription,
                 systemIcon: "doc.text.viewfinder", on: captureScreen)
@@ -165,19 +212,27 @@ final class CaptureOrchestrator {
     }
 
     /// Copy recognized text or a picked color without changing an empty clipboard result.
-    func completeTextCapture(_ text: String, action: ShortcutService.Action, pasteboard: NSPasteboard = .general) {
+    /// A link in the text or in a QR code is offered, never opened by itself.
+    func completeTextCapture(_ text: String, action: ShortcutService.Action, pasteboard: NSPasteboard = .general, on screen: NSScreen? = nil) {
+        let screen = screen ?? captureScreen
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             ToastWindow.shared.show(isError: true, title: "No text found", message: "Try selecting a clearer text area.",
-                systemIcon: "doc.text.viewfinder", on: captureScreen)
+                systemIcon: "doc.text.viewfinder", on: screen)
             return
         }
         let value = action == .ocrSingleLine ? text.split(whereSeparator: \.isNewline).joined(separator: " ") : text
         let isColor = action == .colorPicker
         let copied = Self.copyText(value, to: pasteboard)
+        let link = isColor ? nil : RecognizedText.link(in: text)
         ScreenCapture.shared.playShutterSound()
         ToastWindow.shared.show(isError: !copied, title: copied ? "Copied" : "Couldn’t copy",
             message: copied ? (isColor ? "\(value) copied to clipboard" : "Text copied to clipboard") : "Try Copy again.",
-            systemIcon: isColor ? "eyedropper" : "doc.text.viewfinder", on: captureScreen)
+            systemIcon: isColor ? "eyedropper" : "doc.text.viewfinder", duration: link == nil ? 2.5 : 10, on: screen,
+            action: link.flatMap { link in
+                RecognizedText.linkLabel(for: link).map { label in
+                    ToastAction(title: "Open Link", detail: label) { NSWorkspace.shared.open(link) }
+                }
+            })
     }
 
     @discardableResult
@@ -186,17 +241,34 @@ final class CaptureOrchestrator {
         return pasteboard.setString(text, forType: .string)
     }
 
-    /// Every screenshot starts privately; normal captures follow the automatic saving setting.
-    func processCapturedImage(_ url: URL, action: ShortcutService.Action = .region) async {
-        let (stagedURL, thumbnail) = await stageCapture(url)
+    /// Every screenshot starts privately. What happens next is the caller's list, or else what the action stands for.
+    func processCapturedImage(_ url: URL, action: ShortcutService.Action = .region,
+                              afterCapture: Set<AfterCaptureAction>? = nil, confirmsUpload: Bool = false) async {
+        let next = afterCapture ?? AfterCaptureActions.screenshotActions(for: action)
+        let window = ScreenCapture.shared.takeWindowDetails()
+        // The capture is named once, here. Its raw source, library copy, and
+        // every later Copy or Save keep this name.
+        let suffix = Self.retinaSuffix(for: url)
+        var fileName = ScreenshotFileNaming.currentFileName(
+            extension: AppPreferences.exportFormat.fileExtension,
+            subject: window?.subject ?? captureSubject, suffix: suffix)
+        // A capture that waits already would answer the panel at once, so the panel does not open for it.
+        if afterCapture == nil, AppPreferences.asksForName, pendingCaptures.isEmpty {
+            switch await CaptureNamePanel.shared.ask(for: url, suggesting: fileName, suffix: suffix, on: captureScreen) {
+            case .name(let name): fileName = name
+            case .discard:
+                guard let kept = discard(url, named: fileName) else { return }
+                // The Trash did not take it. Its card is the way to it, and nothing else happens to it.
+                ScreenCapture.shared.windowDetails = window
+                await processCapturedImage(kept, action: action, afterCapture: [.showOverlay])
+                return
+            }
+        }
+        let (stagedURL, thumbnail) = await stageCapture(url, named: fileName, look: window?.look)
         var displayURL = AppPreferences.keepInDeckUntilSaved ? stagedURL : DeckStaging.retain(stagedURL)
         if displayURL != stagedURL { DeckStaging.discard(stagedURL) }
-        let allowsAutomaticSave: Bool = switch action {
-        case .region, .fullscreen, .window, .previousRegion, .timedRegion, .scrollCapture: true
-        default: false
-        }
         var saveFailed = false
-        if allowsAutomaticSave && AfterCaptureActions.isEnabled(.save, for: .screenshot) {
+        if next.contains(.save) {
             do {
                 // A staging failure leaves only the original; keep it available for retry.
                 guard DeckStaging.isStaged(stagedURL) else { throw CocoaError(.fileWriteUnknown) }
@@ -209,7 +281,7 @@ final class CaptureOrchestrator {
         }
         lastCaptureURL = displayURL
 
-        if action == .regionCopy || (action != .regionSave && AppPreferences.copyAfterSave) {
+        if next.contains(.copy) {
             do {
                 try ScreenshotFileActions.copyImageToClipboard(from: displayURL)
             } catch {
@@ -218,35 +290,72 @@ final class CaptureOrchestrator {
             }
         }
 
-        PreviewOverlay.shared.show(url: displayURL, on: captureScreen, thumbnail: thumbnail)
+        let overlay = PreviewOverlay.shared
+        // A capture gets a card only when it keeps one. A full deck gives up its oldest card for it, and a hidden one comes back.
+        func showCard() { overlay.show(url: displayURL, on: captureScreen, thumbnail: thumbnail) }
         if saveFailed {
-            PreviewOverlay.shared.showSaveFailure(for: displayURL)
+            showCard()
+            overlay.showSaveFailure(for: displayURL)
             return
         }
-        if action == .regionSave {
-            PreviewOverlay.shared.save(displayURL)
-        } else if action == .regionPin {
+        var keepsCard = next.contains(.showOverlay) && !next.contains(.annotate)
+        var uploadURL = displayURL
+        if next.contains(.pin) || !keepsCard {
+            // Whatever has no card needs its own copy. Without one it gets a card after all, so nothing is lost.
             let retainedURL = DeckStaging.retain(displayURL)
-            guard !DeckStaging.isStaged(retainedURL) else { return }
-            PinnedScreenshotController.shared.pin(url: retainedURL, on: captureScreen)
-            PreviewOverlay.shared.remove(displayURL)
-        } else if action == .regionEdit || (AppPreferences.openEditorAfterCapture && action != .regionCopy) {
-            PreviewOverlay.shared.openAnnotateEditor(for: displayURL)
+            guard !DeckStaging.isStaged(retainedURL) else { return showCard() }
+            if next.contains(.pin) { PinnedScreenshotController.shared.pin(url: retainedURL, on: captureScreen) }
+            // An original that could not be prepared is not in History. Its card is the only way to it.
+            if !next.contains(.annotate), HistoryStore.shared.record(matching: retainedURL) == nil { keepsCard = true }
+            if !keepsCard {
+                uploadURL = retainedURL
+                DeckStaging.discard(displayURL)
+            }
+        }
+        if keepsCard {
+            showCard()
+        } else if next.contains(.annotate) {
+            PreviewPanelPresenter.shared.openEditor(for: uploadURL)
+        } else if next.contains(.save), !next.contains(.upload) {
+            // The toast of an upload takes the same place.
+            ToastWindow.shared.show(message: "Screenshot saved!", on: captureScreen)
+        }
+        if next.contains(.upload), !confirmsUpload || LinkCommands.allowsUpload(of: uploadURL, on: captureScreen) {
+            overlay.share(uploadURL)
         }
     }
 
-    private func stageCapture(_ url: URL) async -> (URL, NSImage?) {
-        let config = AppPreferences.defaultBeautifierConfig
+    /// Puts a capture in the Trash under its name. When that fails, this is where the picture still is.
+    private func discard(_ url: URL, named fileName: String) -> URL? {
+        let named = Self.unstagedCapture(url, named: fileName)
+        do {
+            try moveToTrash(named)
+            return nil
+        } catch {
+            ToastWindow.shared.show(isError: true, title: "Couldn’t move the screenshot to the Trash",
+                message: error.localizedDescription, systemIcon: "exclamationmark.triangle", on: captureScreen)
+            return named
+        }
+    }
+
+    /// `@2x` on a capture of a Retina display that keeps all its pixels, when Settings asks for it.
+    private static func retinaSuffix(for url: URL) -> String {
+        guard AppPreferences.addsRetinaSuffix, AppPreferences.captureFinish(for: url).reduction == 1 else { return "" }
+        let scale = CaptureFinish.pixelsPerPoint(ofFileAt: url)
+        return scale > 1 ? "@\(scale)x" : ""
+    }
+
+    /// `look` is the background of this one capture. Without it the look for new captures applies.
+    private func stageCapture(_ url: URL, named fileName: String, look: BeautifierConfig?) async -> (URL, NSImage?) {
+        let config = look ?? AppPreferences.defaultBeautifierConfig
+        let finish = AppPreferences.captureFinish(for: url)
         let thumbnailEdge = OverlayCardSize.large.thumbnailSize.width * 2
-        // The capture is named once, here. Its raw source, library copy, and
-        // every later Copy or Save keep this name.
-        let fileName = ScreenshotFileNaming.currentFileName(extension: AppPreferences.exportFormat.fileExtension)
         let staging = await Task.detached { () -> (URL, CGImage)? in
             guard let folder = try? DeckStaging.makeCaptureDirectory() else { return nil }
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
                   let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil),
-                  let rendered = BeautifierRenderer.render(image: cgImage, config: config),
-                  let staged = Self.saveImage(rendered, named: fileName, in: folder.path) else {
+                  let rendered = BeautifierRenderer.render(image: cgImage, config: config).flatMap(finish.apply(to:)),
+                  let staged = Self.saveImage(rendered, named: fileName, in: folder.path, dpi: finish.dpi) else {
                 try? FileManager.default.removeItem(at: folder)
                 return nil
             }
@@ -264,6 +373,7 @@ final class CaptureOrchestrator {
         }
         do {
             try FileManager.default.moveItem(at: url, to: DeckStaging.rawURL(for: stagedURL))
+            DeckStaging.setLook(look, for: stagedURL)
             return (stagedURL, NSImage(cgImage: thumbnail, size: .zero))
         } catch {
             DeckStaging.discard(stagedURL)
@@ -291,27 +401,17 @@ final class CaptureOrchestrator {
     /// Writes `cgImage` as `fileName` (numbered if taken) in `dir`. Captures
     /// taken in the same second render the same name, so the hidden staging
     /// file is unique per call and the final rename retries on a taken name.
-    nonisolated static func saveImage(_ cgImage: CGImage, named fileName: String, in dir: String) -> URL? {
-        let format = AppPreferences.exportFormat
+    nonisolated static func saveImage(_ cgImage: CGImage, named fileName: String, in dir: String, dpi: Double? = nil) -> URL? {
         let directory = URL(fileURLWithPath: dir, isDirectory: true)
-        let fileName = ScreenshotFileNaming.fileName(of: URL(fileURLWithPath: fileName), extension: format.fileExtension)
-        let stagingURL = directory.appendingPathComponent(".\(UUID().uuidString).\(format.fileExtension)")
+        let stagingURL = directory.appendingPathComponent(".\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: stagingURL) }
 
-        guard let destination = CGImageDestinationCreateWithURL(
-            stagingURL as CFURL,
-            format.utType as CFString,
-            1, nil
-        ) else { return nil }
-
-        var options: [CFString: Any] = [:]
-        if format == .jpeg {
-            options[kCGImageDestinationLossyCompressionQuality] = AppPreferences.exportQuality
-        }
-
-        CGImageDestinationAddImage(destination, cgImage, options as CFDictionary)
-
-        guard CGImageDestinationFinalize(destination) else { return nil }
+        // Some formats have a size limit, and a long scrolling capture can exceed it. PNG takes every picture.
+        guard let format = [AppPreferences.exportFormat, .png].first(where: { format in
+            (try? ImageFileWriter.write(cgImage, to: stagingURL, as: format.contentType,
+                                        quality: AppPreferences.exportQuality, dpi: dpi)) != nil
+        }) else { return nil }
+        let fileName = ScreenshotFileNaming.fileName(of: URL(fileURLWithPath: fileName), extension: format.fileExtension)
         // Rename only a complete image. `RENAME_EXCL` fails atomically when the
         // name exists (moveItem checks, then overwrites), so a name taken since
         // `uniqueURL` looked is retried with the next number.
@@ -323,14 +423,10 @@ final class CaptureOrchestrator {
         return nil
     }
 
-    /// Legacy home of duplicated raw copies. Nothing writes here any more; kept so old captures still resolve.
-    static var baseStorageDir: URL {
-        ScreenshotHistoryStore.applicationSupportDirectory.appendingPathComponent("bases", isDirectory: true)
-    }
-
-    static func baseImageURL(for url: URL) -> URL {
+    /// Where early builds duplicated the raw image of a saved file. Nothing writes here any more; kept so old captures still resolve.
+    nonisolated static func baseImageURL(for url: URL, in library: URL = ScreenshotHistoryStore.applicationSupportDirectory) -> URL {
         let name = url.deletingPathExtension().lastPathComponent
-        return baseStorageDir.appendingPathComponent("\(name).base.png")
+        return library.appendingPathComponent("bases/\(name).base.png", isDirectory: false)
     }
 
     /// Maps a saved/beautified image back to the untouched capture the editor should load.

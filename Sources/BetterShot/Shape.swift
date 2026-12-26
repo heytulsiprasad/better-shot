@@ -23,7 +23,7 @@ enum DashStyle: String, CaseIterable, Codable {
     case dashed
     case dotted
 
-    var label: String { rawValue.capitalized }
+    var label: String { self == .draw ? "Hand-Drawn" : rawValue.capitalized }
 }
 
 /// How a geo shape's interior is painted.
@@ -64,6 +64,8 @@ struct DrawProps: Codable, Equatable {
     var isClosed = false
     var swatch: AnnotationSwatch = .red
     var strokeWidth: Double = 8
+    /// Set for a highlighter stroke, which multiplies with the picture. Nil in older documents.
+    var marker: Bool?
 }
 
 enum Arrowhead: String, CaseIterable, Codable {
@@ -89,6 +91,9 @@ struct ArrowProps: Codable, Equatable {
     var swatch: AnnotationSwatch = .red
     var strokeWidth: Double = 8
     var dash: DashStyle = .solid
+    /// Set for an arrow that is one filled outline, thin at the tail. It has no dashes and no other
+    /// heads. Nil in older documents.
+    var tapered: Bool?
 }
 
 enum TextAlign: String, CaseIterable, Codable {
@@ -113,6 +118,32 @@ enum TextAlign: String, CaseIterable, Codable {
     }
 }
 
+enum AnnoTextStyle: String, CaseIterable, Codable, Identifiable {
+    case plain
+    case outline
+    case box
+    case roundedBox
+    case outlinedBox
+    case shadow
+    case typewriter
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .plain: "Plain"
+        case .outline: "Bold Outline"
+        case .box: "Box"
+        case .roundedBox: "Rounded Box"
+        case .outlinedBox: "Outlined Box"
+        case .shadow: "Soft Shadow"
+        case .typewriter: "Typewriter"
+        }
+    }
+
+    var hasBox: Bool { self == .box || self == .roundedBox || self == .outlinedBox }
+}
+
 struct TextProps: Codable, Equatable, Hashable {
     var text: String = ""
     var swatch: AnnotationSwatch = .red
@@ -128,19 +159,35 @@ struct TextProps: Codable, Equatable, Hashable {
     /// While true the box is exactly as wide as its text. Dragging a side handle turns it off,
     /// which is how text switches from growing to wrapping.
     var autoSize = true
+    /// Nil in older documents, which only had plain text.
+    var style: AnnoTextStyle?
+
+    /// The color of the letters. A box takes the swatch, so its text needs a color that contrasts with it.
+    var textColor: NSColor {
+        style == .box || style == .roundedBox ? swatch.contrastNSColor : swatch.nsColor
+    }
 }
 
 enum RedactionKind: String, CaseIterable, Codable {
     case blur
     case pixelate
+    case blackout
 }
 
 struct RedactionProps: Codable, Equatable {
     var kind: RedactionKind = .blur
     var w: Double = 100
     var h: Double = 100
+    /// How much larger the picture below is than when this was drawn; nil means 1. Radius and blocks grow
+    /// with it, or they would show again what they hid.
+    var scale: Double?
     /// 0...1; drives blur radius and pixel block size.
     var density: Double = 0.55
+    /// Fixes the random change of the blocks, so that every draw of this object looks the same.
+    /// Nil means none: a smooth blur, plain pixels, and every redaction of older documents.
+    var seed: UUID?
+    /// What a blackout covers the picture with; nil is black.
+    var swatch: AnnotationSwatch?
 }
 
 struct HighlightProps: Codable, Equatable {
@@ -148,10 +195,40 @@ struct HighlightProps: Codable, Equatable {
     var h: Double = 100
 }
 
+enum CounterStyle: String, CaseIterable, Codable {
+    case filled
+    case outline
+    case pointer
+
+    var title: String { rawValue.capitalized }
+}
+
 struct NumberedProps: Codable, Equatable {
     var value: Int = 1
     var diameter: Double = 64
     var swatch: AnnotationSwatch = .red
+    /// Nil in older documents, which only had filled counters with numbers.
+    var style: CounterStyle?
+    var usesLetters: Bool?
+    /// Where the pointer of a `.pointer` counter ends, from the disc's centre and in diameters.
+    var tail: Vec?
+
+    static let defaultTail = Vec(0, 0.95)
+
+    var label: String { CounterNumbering.label(value, usesLetters: usesLetters == true) }
+
+    /// The end of the pointer in the shape's local space, for the one style that has a pointer.
+    var tailTip: Vec? {
+        guard style == .pointer else { return nil }
+        let end = tail ?? Self.defaultTail
+        return Vec((0.5 + end.x) * diameter, (0.5 + end.y) * diameter)
+    }
+}
+
+struct ImageProps: Codable, Equatable {
+    var w: Double
+    var h: Double
+    var picture: AnnoPicture
 }
 
 // MARK: - Shape
@@ -164,6 +241,7 @@ enum AnnoShapeKind: Codable, Equatable {
     case redaction(RedactionProps)
     case highlight(HighlightProps)
     case numbered(NumberedProps)
+    case image(ImageProps)
 }
 
 struct AnnoShape: Codable, Equatable, Identifiable {
@@ -178,6 +256,8 @@ struct AnnoShape: Codable, Equatable, Identifiable {
     /// 0...1, applied to the whole shape when drawn.
     var opacity: Double = 1
     var kind: AnnoShapeKind
+    /// Whether the object throws a shadow. Nil in older documents.
+    var shadow: Bool?
 
     init(
         id: AnnoShapeID = AnnoShapeID(),
@@ -204,7 +284,7 @@ struct AnnoShape: Codable, Equatable, Identifiable {
         case let .geo(p): p.strokeWidth
         case let .draw(p): p.strokeWidth
         case let .arrow(p): p.strokeWidth
-        case .text, .redaction, .highlight, .numbered: 0
+        case .text, .redaction, .highlight, .numbered, .image: 0
         }
     }
 
@@ -217,13 +297,20 @@ struct AnnoShape: Codable, Equatable, Identifiable {
             case (.rectangle, .solid): .filledRectangle
             case (.ellipse, _): .ellipse
             }
-        case .draw: .freehand
+        case let .draw(p): p.marker == true ? .highlighter : .freehand
         case let .arrow(p):
             p.arrowheadStart == .none && p.arrowheadEnd == .none ? .line : .arrow
         case .text: .text
-        case let .redaction(p): p.kind == .blur ? .blur : .pixelate
+        case let .redaction(p):
+            switch p.kind {
+            case .blur: .blur
+            case .pixelate: .pixelate
+            case .blackout: .blackout
+            }
         case .highlight: .highlight
         case .numbered: .numberedCircle
+        // No tool draws a picture; it is added from a file and then moved like everything else.
+        case .image: .select
         }
     }
 
@@ -234,7 +321,7 @@ struct AnnoShape: Codable, Equatable, Identifiable {
         case let .arrow(p): p.swatch
         case let .text(p): p.swatch
         case let .numbered(p): p.swatch
-        case .redaction, .highlight: nil
+        case .redaction, .highlight, .image: nil
         }
     }
 
@@ -242,12 +329,15 @@ struct AnnoShape: Codable, Equatable, Identifiable {
     var isFilled: Bool {
         switch kind {
         case let .geo(p): p.fill != .none
-        case let .draw(p): p.isClosed
+        case let .draw(p): p.isClosed || p.marker == true
         case .arrow: false
-        // Text, redactions, the highlight and numbered callouts are solid objects.
-        case .text, .redaction, .highlight, .numbered: true
+        // Text, redactions, the highlight, numbered callouts and pictures are solid objects.
+        case .text, .redaction, .highlight, .numbered, .image: true
         }
     }
+
+    /// A highlighter stroke, which multiplies with what is under it.
+    var isMarker: Bool { drawProps?.marker == true }
 
     var isArrow: Bool {
         if case .arrow = kind { return true }
@@ -297,6 +387,61 @@ struct AnnoShape: Codable, Equatable, Identifiable {
     var numberedProps: NumberedProps? {
         if case let .numbered(p) = kind { return p }
         return nil
+    }
+
+    var imageProps: ImageProps? {
+        if case let .image(p) = kind { return p }
+        return nil
+    }
+}
+
+extension [AnnoShape] {
+    /// These shapes in the words of the versions before pictures. Those give up a whole document for one
+    /// kind that they don't know, and then show its picture without any redaction.
+    var forEarlierVersions: [AnnoShape] {
+        compactMap { shape -> AnnoShape? in
+            switch shape.kind {
+            case .geo, .draw, .arrow, .text, .highlight, .numbered:
+                return shape
+            case var .redaction(props):
+                var shape = shape
+                if props.kind == .blackout {
+                    // They have no such redaction, but a filled rectangle hides just as much.
+                    shape.opacity = 1
+                    shape.kind = .geo(GeoProps(w: props.w, h: props.h, swatch: props.swatch ?? .black, fill: .solid))
+                    return shape
+                }
+                // They pass over the scale, so what needs one gets all the strength they have.
+                if let scale = props.scale, scale > 1.01 { props.density = 1 }
+                shape.kind = .redaction(props)
+                return shape
+            case .image:
+                return nil
+            }
+        }
+    }
+
+    /// The files of the pictures among these shapes, once each, by hash.
+    var pictureFiles: [String: Data]? {
+        let pictures = compactMap(\.imageProps?.picture)
+        return pictures.isEmpty ? nil : Dictionary(pictures.map { ($0.hash, $0.data) }) { first, _ in first }
+    }
+
+    /// Gives pictures that were read as a hash their files back. The hash is made from the bytes again,
+    /// so damaged data is never drawn; a picture without its file is left out.
+    func withPictures(from files: [String: Data]?) -> [AnnoShape] {
+        let pictures = Dictionary((files ?? [:]).values.map { data -> (String, AnnoPicture) in
+            let picture = AnnoPicture(data: data)
+            return (picture.hash, picture)
+        }) { first, _ in first }
+        return compactMap { shape -> AnnoShape? in
+            guard case var .image(props) = shape.kind else { return shape }
+            guard let picture = pictures[props.picture.hash] else { return nil }
+            props.picture = picture
+            var shape = shape
+            shape.kind = .image(props)
+            return shape
+        }
     }
 }
 

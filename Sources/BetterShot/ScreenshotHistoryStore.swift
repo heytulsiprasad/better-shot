@@ -109,17 +109,15 @@ final class ScreenshotHistoryStore {
 
     /// The root of everything BetterShot stores. A build with its own bundle id, such as a
     /// development copy, gets its own folder, so it can never touch the installed app's library.
-    nonisolated static var applicationSupportDirectory: URL {
+    nonisolated static let applicationSupportDirectory: URL = {
         if ProcessInfo.processInfo.environment["BETTERSHOT_TESTING"] == "1" { return testingDirectory }
         let baseURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         let bundleID = Bundle.main.bundleIdentifier ?? "com.bettershot.app"
         return baseURL.appendingPathComponent(bundleID == "com.bettershot.app" ? "BetterShot" : "BetterShot-\(bundleID)", isDirectory: true)
-    }
+    }()
 
-    static var historyDirectory: URL {
-        applicationSupportDirectory.appendingPathComponent("History", isDirectory: true)
-    }
+    nonisolated static let historyDirectory = applicationSupportDirectory.appendingPathComponent("History", isDirectory: true)
 
     private static var metadataURL: URL {
         applicationSupportDirectory.appendingPathComponent("editorHistory.json")
@@ -131,18 +129,18 @@ final class ScreenshotHistoryStore {
 
     /// Location of the editable annotation sidecar document for a display image,
     /// e.g. `BetterShot_2026.png` -> `BetterShot_2026.png.bettershot`.
-    static func editDocumentURL(for displayURL: URL) -> URL {
+    nonisolated static func editDocumentURL(for displayURL: URL) -> URL {
         displayURL.appendingPathExtension("bettershot")
     }
 
     /// Location of the untouched base image for a display image,
     /// e.g. `BetterShot_2026.png` -> `BetterShot_2026.base.png`.
-    static func baseImageURL(for displayURL: URL) -> URL {
+    nonisolated static func baseImageURL(for displayURL: URL) -> URL {
         let ext = displayURL.pathExtension
         let stem = displayURL.deletingPathExtension().lastPathComponent
         let directory = displayURL.deletingLastPathComponent()
         let fileName = ext.isEmpty ? "\(stem).base" : "\(stem).base.\(ext)"
-        return directory.appendingPathComponent(fileName)
+        return directory.appendingPathComponent(fileName, isDirectory: false)
     }
 
     /// Loads the editable annotation document for a screenshot, if one exists.
@@ -238,8 +236,10 @@ final class ScreenshotHistoryStore {
     /// Adds a Studio recording to history without copying its potentially huge
     /// screen master. History owns the package and reopens the complete project
     /// (camera, event sidecar, and project edits), not a detached movie.
+    /// A movie from elsewhere is no capture: it would push the oldest one out
+    /// of a limited history.
     @discardableResult
-    func importRecordingSession(_ session: RecordingSession) async -> URL {
+    func importRecordingSession(_ session: RecordingSession, isCapture: Bool = true) async -> URL {
         let standardizedPath = session.directoryURL.standardizedFileURL.path
         if let existing = items.first(where: { $0.recordingSessionPath == standardizedPath }) {
             return existing.url
@@ -282,14 +282,16 @@ final class ScreenshotHistoryStore {
         )
         items.insert(item, at: 0)
         saveMetadata()
-        HistoryStore.shared.referenceCapture(at: session.screenURL, kind: .recording, filename: displayName)
+        if isCapture {
+            HistoryStore.shared.referenceCapture(at: session.screenURL, kind: .recording, filename: displayName)
+        }
         return session.deliverableURL
     }
 
     /// Non-destructive annotation commit.
     ///
-    /// - Preserves the untouched base image (lazily, on first edit) so future
-    ///   edits always re-render from the original pixels.
+    /// - Preserves the image the annotations were drawn on as the base, so future
+    ///   edits always re-render from those pixels.
     /// - Overwrites the display image with the freshly rendered composite.
     /// - Writes the editable `.bettershot` sidecar document so the annotations
     ///   can be re-opened and edited later.
@@ -310,38 +312,22 @@ final class ScreenshotHistoryStore {
 
         do {
             let baseDestination = Self.baseImageURL(for: displayURL)
-
-            // Keep the canonical base image (`<stem>.base.<ext>`) in sync with
-            // the image the annotations actually render on top of.
-            if baseURL.standardizedFileURL != baseDestination.standardizedFileURL {
-                if baseURL.standardizedFileURL == displayURL.standardizedFileURL {
-                    // First edit: snapshot the current (untouched) display image
-                    // as the base, lazily.
-                    if !FileManager.default.fileExists(atPath: baseDestination.path),
-                       FileManager.default.fileExists(atPath: displayURL.path) {
-                        try FileManager.default.copyItem(at: displayURL, to: baseDestination)
-                    }
-                } else {
-                    // The base was replaced this session (e.g. by a crop). Persist
-                    // the new base so re-opened edits render from the cropped pixels.
-                    if FileManager.default.fileExists(atPath: baseDestination.path) {
-                        try FileManager.default.removeItem(at: baseDestination)
-                    }
-                    try FileManager.default.copyItem(at: baseURL, to: baseDestination)
-                }
-            }
-
-            // Overwrite the display image with the rendered composite.
-            if FileManager.default.fileExists(atPath: displayURL.path) {
-                try FileManager.default.removeItem(at: displayURL)
-            }
-            try FileManager.default.copyItem(at: renderedURL, to: displayURL)
-
-            // Persist the editable sidecar document.
             var document = document
             document.baseImageFileName = baseDestination.lastPathComponent
-            let data = try JSONEncoder().encode(document)
-            try data.write(to: Self.editDocumentURL(for: displayURL), options: .atomic)
+            let sidecar = ScreenshotFileNaming.scratchURL("Edit", extension: "bettershot")
+            defer { try? FileManager.default.removeItem(at: sidecar) }
+            try JSONEncoder().encode(document).write(to: sidecar)
+
+            var files: [(destination: URL, source: URL)] = [
+                (displayURL, renderedURL), (Self.editDocumentURL(for: displayURL), sidecar)
+            ]
+            // The canonical base image (`<stem>.base.<ext>`) is always the one the annotations render on
+            // top of. That can be the display image although there is a base already: when the edit it
+            // belongs to can't be read, only the display image still shows what was covered.
+            if baseURL.standardizedFileURL != baseDestination.standardizedFileURL {
+                files.insert((baseDestination, baseURL), at: 0)
+            }
+            try Self.replace(files)
 
             if let index = items.firstIndex(where: { $0.fileName == displayURL.lastPathComponent }) {
                 let imageSize = ScreenshotImageLoader.imageSize(at: displayURL) ?? .zero
@@ -359,21 +345,46 @@ final class ScreenshotHistoryStore {
         }
     }
 
+    /// Puts copies of files into their places. All of them are written beside those places first, so a full
+    /// disk can't cost a file that is there now, or leave files that don't belong together.
+    private static func replace(_ files: [(destination: URL, source: URL)]) throws {
+        let copies = files.map { file in
+            file.destination.deletingLastPathComponent()
+                .appendingPathComponent(".BetterShot-\(UUID().uuidString).\(file.destination.pathExtension)")
+        }
+        defer { for copy in copies { try? FileManager.default.removeItem(at: copy) } }
+        for (file, copy) in zip(files, copies) { try FileManager.default.copyItem(at: file.source, to: copy) }
+        for (file, copy) in zip(files, copies) {
+            if FileManager.default.fileExists(atPath: file.destination.path) {
+                _ = try FileManager.default.replaceItemAt(file.destination, withItemAt: copy)
+            } else {
+                try FileManager.default.moveItem(at: copy, to: file.destination)
+            }
+        }
+    }
+
     /// Restores the untouched base image into the display slot and removes the
     /// editable sidecar. Used when every annotation has been cleared.
     @discardableResult
     func removeAnnotations(displayURL: URL) -> URL {
-        guard isHistoryURL(displayURL) else { return displayURL }
+        // Annotations that can't be read were never shown, so nobody cleared them. The display image
+        // goes on hiding what they hid.
+        guard loadEditDocument(for: displayURL) != nil else { return displayURL }
 
         let baseDestination = Self.baseImageURL(for: displayURL)
         let documentURL = Self.editDocumentURL(for: displayURL)
 
+        // An opened project is not in the history yet. Its display image has the annotations in it.
+        guard isHistoryURL(displayURL) else {
+            return importScreenshot(
+                from: baseDestination,
+                named: ScreenshotFileActions.captureFileName(for: displayURL, extension: baseDestination.pathExtension),
+                sourceCapturePath: displayURL.standardizedFileURL.path)
+        }
+
         do {
             if FileManager.default.fileExists(atPath: baseDestination.path) {
-                if FileManager.default.fileExists(atPath: displayURL.path) {
-                    try FileManager.default.removeItem(at: displayURL)
-                }
-                try FileManager.default.copyItem(at: baseDestination, to: displayURL)
+                try Self.replace([(displayURL, baseDestination)])
                 try FileManager.default.removeItem(at: baseDestination)
             }
 
@@ -476,6 +487,14 @@ final class ScreenshotHistoryStore {
         return true
     }
 
+    /// The link that a capture already has. `url` is its file, the picture it was made from, or its recording package.
+    func cloudURL(for url: URL) -> String? {
+        let path = url.standardizedFileURL.path
+        return items.first {
+            $0.cloudURL != nil && [$0.url.standardizedFileURL.path, $0.sourceCapturePath, $0.recordingSessionPath].contains(path)
+        }?.cloudURL
+    }
+
     func setCloudURL(for fileURL: URL, cloudURL: String) async {
         var standardized = fileURL.standardizedFileURL
         if !items.contains(where: { $0.url.standardizedFileURL == standardized }) {
@@ -542,7 +561,8 @@ final class ScreenshotHistoryStore {
 
     func annotationEditorURL(for url: URL) -> URL {
         if hasEditDocument(for: url) { return url }
-        let rawURL = CaptureOrchestrator.resolveRawSource(for: url)
+        // A copy that was only shared has its background in the pixels. Its capture has it apart, and is whole.
+        let rawURL = capture(behind: url) ?? CaptureOrchestrator.resolveRawSource(for: url)
         let candidatePaths = [rawURL.standardizedFileURL.path, url.standardizedFileURL.path]
         if let item = items.first(where: { item in
             guard let sourceCapturePath = item.sourceCapturePath else { return false }
@@ -551,6 +571,14 @@ final class ScreenshotHistoryStore {
             return item.url
         }
         return rawURL
+    }
+
+    /// The untouched capture that the item at `url` was made from, while it is still there.
+    func capture(behind url: URL) -> URL? {
+        let url = url.standardizedFileURL
+        guard let path = items.first(where: { $0.url.standardizedFileURL == url })?.sourceCapturePath else { return nil }
+        let rawURL = CaptureOrchestrator.resolveRawSource(for: URL(fileURLWithPath: path))
+        return FileManager.default.fileExists(atPath: rawURL.path) ? rawURL : nil
     }
 
     func editedHistoryURL(forCapturePaths capturePaths: [String]) -> URL? {
@@ -612,7 +640,11 @@ final class ScreenshotHistoryStore {
             extension: pathExtension,
             kind: isVideo ? .recording : .screenshot
         )
-        return ScreenshotFileNaming.uniqueURL(for: fileName, in: Self.historyDirectory, separator: "-")
+        // An entry that stays for its cloud link still owns its name when its file is gone.
+        let names = Set(items.map { $0.fileName.lowercased() })
+        return ScreenshotFileNaming.uniqueURL(for: fileName, in: Self.historyDirectory, separator: "-") { url in
+            names.contains(url.lastPathComponent.lowercased()) || FileManager.default.fileExists(atPath: url.path)
+        }
     }
 
     private func videoMetadata(at url: URL) async -> (width: Int, height: Int, duration: Double?) {

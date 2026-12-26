@@ -28,18 +28,22 @@ struct BetterShotApp: App {
                     .keyboardShortcut(",")
             }
         }
+        // The delegate opens links and files. SwiftUI would add an empty window to each of them.
+        .handlesExternalEvents(matching: [])
 
         WindowGroup("BetterShot Annotate", id: "ANNOTATION_EDITOR", for: URL.self) { value in
             AnnotationEditorWindow(url: value)
         }
         .windowResizability(.contentMinSize)
         .defaultSize(width: 1100, height: 760)
+        .handlesExternalEvents(matching: [])
 
         WindowGroup("BetterShot Recording Editor", id: "VIDEO_EDITOR", for: URL.self) { value in
             RecordingStudioWindow(url: value)
         }
         .windowResizability(.contentMinSize)
         .defaultSize(width: 1360, height: 860)
+        .handlesExternalEvents(matching: [])
     }
 
     /// The menu bar popover, preview card, and settings history are
@@ -56,28 +60,20 @@ struct BetterShotApp: App {
             openWindow(id: "VIDEO_EDITOR", value: directoryURL)
         }
 
-        ScreenRecordingManager.shared.onFinishRecording = { session, displayID in
-            let saveToFolder = AfterCaptureActions.isEnabled(.save, for: .recording)
+        ScreenRecordingManager.shared.onFinishRecording = { session, displayID, output in
+            let actions = AfterCaptureActions.enabledActions(for: .recording)
             Task { @MainActor in
-                let historyURL = await ScreenshotHistoryStore.shared.importRecordingSession(session)
-                RecordingProjectStore.shared.reload()
-                if AppPreferences.openEditorAfterRecording {
-                    PreviewPanelPresenter.shared.onEditVideo?(historyURL)
-                } else {
-                    PreviewOverlay.shared.show(url: historyURL)
+                guard output == .gif else {
+                    return await AfterCaptureActions.finishRecording(session, actions: actions, displayID: displayID)
                 }
-                if saveToFolder {
-                    do {
-                        _ = try await RecordingDeliverable.saveToDefaultLocation(for: historyURL)
-                        ToastWindow.shared.show(message: "Recording saved!", on: ActiveDisplayResolver.screen(for: displayID))
-                    } catch {
-                        ToastWindow.shared.show(
-                            isError: true, title: "Couldn't save recording",
-                            message: error.localizedDescription,
-                            systemIcon: "exclamationmark.triangle",
-                            on: ActiveDisplayResolver.screen(for: displayID)
-                        )
-                    }
+                // The footage is in History, and in the editor when that is on, before its GIF is made.
+                await AfterCaptureActions.finishRecording(session, actions: actions.intersection([.openVideoEditor]), displayID: displayID)
+                let video = session.deliverableURL
+                RecordingGIFConversion.start(session, on: ActiveDisplayResolver.screen(for: displayID)) { gif in
+                    // A second try can succeed while the card of the video is still there.
+                    if gif != nil { PreviewOverlay.shared.remove(video) }
+                    let rest = AfterCaptureActions.actions(onceMade: gif, from: actions)
+                    Task { await AfterCaptureActions.finishRecording(session, actions: rest, displayID: displayID, media: gif) }
                 }
             }
         }

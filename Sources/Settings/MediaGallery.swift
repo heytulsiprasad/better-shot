@@ -23,7 +23,7 @@ struct MediaGalleryItem: Identifiable {
 
     var hasLocalFile: Bool { FileManager.default.fileExists(atPath: previewURL.path) }
 
-    static func cloudLink(_ value: String?) -> URL? {
+    nonisolated static func cloudLink(_ value: String?) -> URL? {
         guard let value, let url = URL(string: value),
               ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
               url.host != nil else { return nil }
@@ -34,74 +34,52 @@ struct MediaGalleryItem: Identifiable {
     @MainActor
     static func collect(history: HistoryStore, records: [CaptureRecord]? = nil, edits: [ScreenshotHistoryItem],
                         projects: [RecordingProjectSummary]) -> [Self] {
-        var result: [Self] = []
-        var representedPaths: [String: Int] = [:]
-        // A stored original is a capture of its own, even when it was saved under a file name that another one had before.
-        var withOriginal: Set<Int> = []
-        for item in edits {
-            let session = item.recordingSession
-                ?? RecordingSession.sessionDirectory(containing: item.url).map { RecordingSession(directoryURL: $0) }
-            let local = session?.deliverableURL ?? (FileManager.default.fileExists(atPath: item.url.path)
-                ? item.url : item.sourceCapturePath.map { URL(fileURLWithPath: $0) } ?? item.url)
-            result.append(Self(id: item.id.uuidString,
-                title: session?.displayName ?? item.fileName, createdAt: item.createdAt,
-                kind: item.isVideo ? .recording : .screenshot, localURL: local,
-                editorURL: session?.directoryURL ?? (local == item.url ? item.editorURL : local),
-                cloudURL: cloudLink(item.cloudURL), historyID: item.id,
-                deletionURLs: localFiles(for: item.url, kind: item.isVideo ? .recording : .screenshot),
-                modifiedAt: item.updatedAt))
-            representedPaths[item.url.standardizedFileURL.path] = result.count - 1
-            if let source = item.sourceCapturePath {
-                representedPaths[URL(fileURLWithPath: source).standardizedFileURL.path] = result.count - 1
-                result[result.count - 1].deletionURLs += localFiles(for: URL(fileURLWithPath: source), kind: item.isVideo ? .recording : .screenshot)
-            }
-            if let session {
-                for url in [session.screenURL] + VideoExportContainer.allCases.map({ session.finalURL(for: $0) }) {
-                    representedPaths[url.standardizedFileURL.path] = result.count - 1
-                }
-            }
-        }
-        for record in records ?? history.records {
-            let raw = history.urlForRecord(record)
-            let session = RecordingSession.sessionDirectory(containing: raw).map { RecordingSession(directoryURL: $0) }
-            let display = session?.deliverableURL ?? history.displayURLForRecord(record)
-            let paths = [raw.path, display.path] + [record.beautifiedPath].compactMap { $0 }
-            let files = paths.flatMap { localFiles(for: URL(fileURLWithPath: $0), kind: record.kind) }
-            if let index = paths.compactMap({ representedPaths[URL(fileURLWithPath: $0).standardizedFileURL.path] })
-                .first(where: { !record.isManaged || !withOriginal.contains($0) }) {
-                if record.isManaged { withOriginal.insert(index) }
-                result[index].captureIDs.append(record.id)
-                result[index].deletionURLs += files
-                if result[index].cloudURL == nil { result[index].cloudURL = cloudLink(record.shareURL) }
-                continue
-            }
-            for path in paths { representedPaths[URL(fileURLWithPath: path).standardizedFileURL.path] = result.count }
-            if record.isManaged { withOriginal.insert(result.count) }
-            if let session { representedPaths[session.screenURL.standardizedFileURL.path] = result.count }
-            result.append(Self(id: record.id.uuidString, title: record.displayName,
-                createdAt: record.createdAt, kind: record.kind, localURL: display,
-                editorURL: record.kind == .recording
-                    ? ScreenshotHistoryStore.shared.editorURL(for: display)
-                    : ScreenshotHistoryStore.shared.annotationEditorURL(for: display),
-                cloudURL: cloudLink(record.shareURL), captureIDs: [record.id], deletionURLs: files,
-                modifiedAt: try? display.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate))
-        }
-        for project in projects where representedPaths[project.session.screenURL.standardizedFileURL.path] == nil {
-            result.append(Self(id: project.id.path, title: project.displayName,
+        let library = history.storageDir
+        let captures = CaptureParts.group(records ?? history.records, with: edits, in: library)
+        let packages = Set(captures.compactMap { $0.package(in: library)?.standardizedFileURL.path })
+        let others = projects.filter { !packages.contains($0.session.directoryURL.standardizedFileURL.path) }.map { project in
+            Self(id: project.id.path, title: project.displayName,
                 createdAt: project.createdAt, kind: .recording,
                 localURL: project.session.deliverableURL, editorURL: project.session.directoryURL,
                 cloudURL: nil, deletionURLs: [project.session.directoryURL],
-                modifiedAt: try? project.session.deliverableURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate))
+                modifiedAt: try? project.session.deliverableURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
         }
-        return result.sorted { $0.createdAt > $1.createdAt }
+        return (captures.map { item(for: $0, in: library) } + others).sorted { $0.createdAt > $1.createdAt }
     }
 
-    static func localFiles(for url: URL, kind: CaptureKind) -> [URL] {
-        if kind == .recording {
-            return [RecordingSession.sessionDirectory(containing: url) ?? url]
+    /// The editors look for the raw source or the edited copy of a picture themselves, so `editorURL` is only what the gallery shows.
+    private static func item(for capture: CaptureParts, in library: URL) -> Self {
+        let session = capture.package(in: library).flatMap {
+            RecordingSession.isSessionDirectory($0) ? RecordingSession(directoryURL: $0) : nil
         }
+        let existing = { (url: URL) in FileManager.default.fileExists(atPath: url.path) ? url : nil }
+        var item: Self
+        if let edit = capture.edit {
+            let local = session?.deliverableURL ?? existing(edit.url)
+                ?? edit.sourceCapturePath.map { URL(fileURLWithPath: $0) } ?? edit.url
+            item = Self(id: edit.id.uuidString, title: session?.displayName ?? edit.fileName, createdAt: edit.createdAt,
+                kind: edit.isVideo ? .recording : .screenshot, localURL: local, editorURL: session?.directoryURL ?? local,
+                historyID: edit.id, modifiedAt: edit.updatedAt)
+        } else {
+            let record = capture.records[0]
+            let local = session?.deliverableURL ?? record.beautifiedPath.flatMap { existing(URL(fileURLWithPath: $0)) }
+                ?? record.url(in: library)
+            item = Self(id: record.id.uuidString, title: record.displayName, createdAt: record.createdAt,
+                kind: record.kind, localURL: local, editorURL: session?.directoryURL ?? local,
+                modifiedAt: try? local.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+        }
+        item.cloudURL = capture.cloudURL
+        item.captureIDs = capture.records.map(\.id)
+        item.deletionURLs = capture.files(in: library)
+        return item
+    }
+
+    /// A recording is one package or movie. A picture can have its edits and its untouched original beside it or in `library`.
+    nonisolated static func localFiles(for url: URL, kind: CaptureKind, in library: URL = ScreenshotHistoryStore.applicationSupportDirectory) -> [URL] {
+        if let package = CaptureParts.package(around: url) { return [package] }
+        if case .recording = kind { return [url] }
         return [url, ScreenshotHistoryStore.editDocumentURL(for: url),
-                ScreenshotHistoryStore.baseImageURL(for: url), CaptureOrchestrator.baseImageURL(for: url)]
+                ScreenshotHistoryStore.baseImageURL(for: url), CaptureOrchestrator.baseImageURL(for: url, in: library)]
     }
 
     static func filtered(_ items: [Self], kind: CaptureKind?, cloud: Bool, search: String) -> [Self] {
@@ -345,6 +323,10 @@ struct MediaGalleryContent: View {
                     .help("Sort media")
                 }
                 ToolbarItem {
+                    Button("Open Video…", systemImage: "video.badge.plus", action: RecordingImport.chooseMovie)
+                        .help("Open a video file in the recording editor")
+                }
+                ToolbarItem {
                     Button("Refresh", systemImage: "arrow.clockwise", action: refresh)
                         .help("Refresh media")
                 }
@@ -501,12 +483,15 @@ struct MediaGalleryCard: View {
         }
         if let url = item.cloudURL {
             Divider()
+            if let end = item.linkEnd {
+                Text("Link \(end < .now ? "ended" : "works until") \(end.formatted(date: .abbreviated, time: .shortened))")
+            }
             Button(copied ? "Link Copied" : "Copy Link", systemImage: "link") {
                 NSPasteboard.general.clearContents()
                 copied = NSPasteboard.general.setString(url.absoluteString, forType: .string)
                 error = copied ? nil : "Couldn’t copy the link. Try again."
             }
-            Button("Open Cloud", systemImage: "icloud") { openCloud(url) }
+            Button("Open Cloud", systemImage: "icloud") { error = item.open(cloud: true) }
         }
         Divider()
         Button(cloud ? "Delete Cloud Share…" : "Move to Trash…", systemImage: "trash", role: .destructive) {
@@ -538,10 +523,6 @@ struct MediaGalleryCard: View {
     private func available() -> Bool {
         error = item.hasLocalFile ? nil : "This file was moved or deleted. Refresh the gallery."
         return error == nil
-    }
-
-    private func openCloud(_ url: URL) {
-        error = NSWorkspace.shared.open(url) ? nil : "Couldn’t open the link. Try again or copy it."
     }
 
     private func open() {

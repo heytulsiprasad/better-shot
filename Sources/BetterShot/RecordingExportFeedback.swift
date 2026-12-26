@@ -56,6 +56,8 @@ enum RecordingExportNotifier {
     private static let fileURLKey = "fileURL"
 
     static func notifySuccess(fileURL: URL) {
+        // The notification center stops a program that is not an app, such as the integration checks.
+        guard Bundle.main.bundleIdentifier != nil else { return }
         let center = UNUserNotificationCenter.current()
         center.getNotificationSettings { settings in
             switch settings.authorizationStatus {

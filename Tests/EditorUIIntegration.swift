@@ -430,7 +430,7 @@ func checkEditorUI(imageURL: URL, movieURL: URL) async throws {
     for scheme in [ColorScheme.light, .dark] {
         let name = scheme == .light ? "light" : "dark"
         try snapshot(PreferencesView(selection: .general), scheme: scheme, width: 780,
-            to: output.appendingPathComponent("general-background-\(name).png"), height: 2600)
+            to: output.appendingPathComponent("general-background-\(name).png"), height: 3000)
         do {
             let key = AfterCaptureAction.save.storageKey(for: .screenshot)
             let stored = UserDefaults.standard.object(forKey: key)
@@ -438,7 +438,7 @@ func checkEditorUI(imageURL: URL, movieURL: URL) async throws {
             for enabled in [false, true] {
                 UserDefaults.standard.set(enabled, forKey: key)
                 try snapshot(GeneralSettingsTab(), scheme: scheme, width: 580,
-                    to: output.appendingPathComponent("general-saving-\(enabled)-\(name).png"), height: 2600)
+                    to: output.appendingPathComponent("general-saving-\(enabled)-\(name).png"), height: 3000)
             }
         }
         try snapshot(PreferencesView(selection: .sharing), scheme: scheme, width: 780,
@@ -472,7 +472,7 @@ func checkEditorUI(imageURL: URL, movieURL: URL) async throws {
                          to: output.appendingPathComponent("shortcuts-\(group.rawValue)-\(name).png"), height: 1400)
         }
         try snapshot(GeneralSettingsTab(), scheme: scheme, width: 580,
-                     to: output.appendingPathComponent("general-settings-\(name).png"), height: 1300)
+                     to: output.appendingPathComponent("general-settings-\(name).png"), height: 3000)
         try snapshot(CaptureSettingsTab(), scheme: scheme, width: 580,
                      to: output.appendingPathComponent("capture-settings-\(name).png"), height: 720)
         try snapshot(MenuBarContentView(dismissPopover: {}), scheme: scheme, width: 296,
@@ -1028,15 +1028,10 @@ private func checkScrollCaptureStitching() throws {
             shouldInterpolate: false, intent: .defaultIntent)!
     }
     let padded = paddedFrame(changed: false, littleEndian: true)
-    precondition(ScrollFrameAnalyzer.frozenTopRows(current: paddedFrame(changed: false, littleEndian: false),
-        previous: padded, rightMarginPx: 0) == 60)
-    precondition(ScrollFrameAnalyzer.frozenTopRows(current: paddedFrame(changed: true, littleEndian: false),
-        previous: padded, rightMarginPx: 6) == 18)
+    precondition([padded, paddedFrame(changed: false, littleEndian: false)].allSatisfy {
+        ScrollFrameAnalyzer.frame(for: $0)!.brightness(x: 79, y: 59) == 40 + 2 * 80 + 120 })
     precondition(ScrollFrameAnalyzer.scrollbarWidth(current: paddedFrame(changed: true,
         littleEndian: false, scrollbarOnly: true), previous: padded) == 6)
-    for shift: CGFloat in [.nan, .infinity, -.infinity, 60, -60] {
-        precondition(ScrollFrameAnalyzer.validatedVerticalShift(shift, frameHeight: 60) == nil)
-    }
     let screenFrame = CGRect(x: -1512, y: -200, width: 1512, height: 982)
     let visibleFrame = screenFrame.insetBy(dx: 0, dy: 40)
     let panel = ScrollCaptureSessionPresenter.panelFrame(size: ScrollCaptureSessionView.size,
@@ -1164,11 +1159,9 @@ private func checkScrollCaptureStitching() throws {
     }
     let darkFirst = darkFrame(at: 0)
     let darkSecond = darkFrame(at: 42)
-    precondition(ScrollCaptureController.visionScrollOffset(previous: darkFirst,
-        current: darkSecond, excludedTop: darkHeader, excludedRight: 0) == 42,
-        "MacShot's Vision registration must align sparse dark content")
-    precondition(ScrollCaptureController.visionScrollOffset(previous: darkSecond,
-        current: darkFirst, excludedTop: darkHeader, excludedRight: 0) == -42,
+    precondition(ScrollFrameAnalyzer.rowShift(current: darkSecond, previous: darkFirst) == 42,
+        "Sparse dark content must align under a stationary top bar")
+    precondition(ScrollFrameAnalyzer.rowShift(current: darkFirst, previous: darkSecond) == -42,
         "Scrolling back must report a negative shift so it is never appended")
 
     func plainFrame(at row: Int) -> CGImage {
@@ -1700,6 +1693,7 @@ private func checkShortcutCustomization(defaults: UserDefaults) {
     let handler = EditorShortcutHandlerView()
     handler.service = service
     window.contentView = handler
+    precondition(service.scope(for: window) == .image, "Attaching the editor registers its shortcut scope")
     var fired: [ShortcutService.Action] = []
     handler.perform = { fired.append($0); return true }
     func key(_ code: Int, _ modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
@@ -1722,6 +1716,12 @@ private func checkShortcutCustomization(defaults: UserDefaults) {
     window.simulatesKeyWindow = false
     precondition(!handler.handle(key(kVK_ANSI_R)), "Inactive editor windows must ignore shortcuts")
     window.close()
+    window.contentView = nil
+    precondition(handler.window == nil && !handler.handle(key(kVK_ANSI_R)))
+    handler.scope = .video
+    window.contentView = handler
+    precondition(service.scope(for: window) == .video, "Reattaching registers the current editor scope")
+    window.contentView = nil
     for dock in [false, true] {
         for menuBar in [false, true] {
             defaults.set(dock, forKey: AppPreferences.showInDockKey)
@@ -1775,7 +1775,8 @@ private func checkPreviewOverlay(imageURL: URL) async throws {
     AppPreferences.overlayCardSize = .medium
     overlay.show(url: imageURL)
     let panel = NSApp.windows.first { $0.identifier?.rawValue == "BetterShot.CaptureOverlay" }!
-    precondition(panel.canBecomeKey && !panel.canBecomeMain, "Overlay actions must support native keyboard focus")
+    precondition(panel.canBecomeKey == KeyboardLoan.isInFront && !panel.canBecomeMain,
+                 "The deck must leave the keyboard with another app in front until something asks for it")
     let originalWidth = panel.frame.width
     AppPreferences.overlayCardSize = .large
     overlay.refreshSettings()
@@ -1871,7 +1872,7 @@ private func checkPreviewOverlay(imageURL: URL) async throws {
         let bundle = Bundle(url: URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
             .appendingPathComponent("\(ProcessInfo.processInfo.environment["BETTERSHOT_DERIVED_DATA"] ?? ".build/tests")/Build/Products/\(ProcessInfo.processInfo.environment["BETTERSHOT_BUILD_CONFIGURATION"] ?? "Debug")/BetterShot.app"))!
         try snapshot(OverlaySettingsTab(resourceBundle: bundle), scheme: scheme,
-                     width: 540, to: output.appendingPathComponent("overlay-settings-\(name).png"), height: 1050)
+                     width: 540, to: output.appendingPathComponent("overlay-settings-\(name).png"), height: 1640)
         try snapshot(PreferencesView(selection: .overlay), scheme: scheme, width: 780,
                      to: output.appendingPathComponent("overlay-settings-compact-\(name).png"), height: 620)
         for preset in [OverlayLayoutPreset.standard, .sharing, .minimal] {

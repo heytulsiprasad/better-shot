@@ -5,13 +5,14 @@ import TipKit
 @MainActor
 final class BetterShotDelegate: NSObject, NSApplicationDelegate {
     private var didFinishLaunching = false
-    private var pendingURLActions: [CaptureURLAction] = []
+    private var pendingURLs: [URL] = []
 
     /// The notification delegate has to be in place before launch finishes,
     /// or the system handles clicks on export notifications itself and never
     /// calls back to reveal the file.
     func applicationWillFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = RecordingExportNotificationDelegate.shared
+        KeyboardLoan.watchFront()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -26,19 +27,23 @@ final class BetterShotDelegate: NSObject, NSApplicationDelegate {
         } catch {
             print("BetterShot: Contextual tips unavailable: \(error.localizedDescription)")
         }
+        let opensFiles = pendingURLs.contains(where: \.isFileURL)
         // Present after launch setup; never put permission prompts in the launch path.
         DispatchQueue.main.async {
             if OnboardingState.shouldPresent() {
                 OnboardingWindowController.shared.show()
             } else if ReleaseNotesWindowController.shared.show(onlyIfNew: true) {
                 // Keep the update notes in focus instead of also opening the capture bar.
-            } else if UserDefaults.standard.object(forKey: AppPreferences.showCaptureBarAtLaunchKey) as? Bool ?? true {
+            } else if !opensFiles, UserDefaults.standard.object(forKey: AppPreferences.showCaptureBarAtLaunchKey) as? Bool ?? true {
                 RecordingBarPresenter.shared.showPicker(activate: false)
             }
         }
 
         Task {
             await AppUpdater.shared.checkForUpdatesQuietly()
+        }
+        Task {
+            await HistoryStore.keepRemovingExpired()
         }
 
         if ShortcutService.hasAccessibilityPermission {
@@ -48,46 +53,64 @@ final class BetterShotDelegate: NSObject, NSApplicationDelegate {
                 Self.promptRestart()
             }
         }
+        NSApp.servicesProvider = ServicesProvider.shared
         didFinishLaunching = true
-        performPendingURLActions()
+        openPendingURLs()
     }
 
+    /// Files from Finder and links from any app.
     func application(_ application: NSApplication, open urls: [URL]) {
-        pendingURLActions.append(contentsOf: urls.compactMap(CaptureURLAction.init(url:)))
-        if didFinishLaunching { performPendingURLActions() }
+        pendingURLs.append(contentsOf: urls)
+        if didFinishLaunching { openPendingURLs() }
     }
 
-    private func performPendingURLActions() {
-        let actions = pendingURLActions
-        pendingURLActions.removeAll()
-        guard !actions.isEmpty else { return }
+    private func openPendingURLs() {
+        let urls = pendingURLs
+        pendingURLs.removeAll()
+        guard !urls.isEmpty else { return }
         let screen = ActiveDisplayResolver.activeScreen(preferPointer: true)
-        Task {
-            for action in actions {
-                switch action {
-                case .region:
-                    await CaptureOrchestrator.shared.performCapture(.region, on: screen)
-                case .fullscreen:
-                    await CaptureOrchestrator.shared.performCapture(.fullscreen, on: screen)
-                case .window:
-                    await CaptureOrchestrator.shared.performCapture(.window, on: screen)
-                case .scrollCapture:
-                    await CaptureOrchestrator.shared.performCapture(.scrollCapture, on: screen)
-                case .ocr:
-                    await CaptureOrchestrator.shared.performCapture(.ocr, on: screen)
-                case .colorPicker:
-                    await CaptureOrchestrator.shared.performCapture(.colorPicker, on: screen)
-                case .recording:
-                    guard !ScreenRecordingManager.shared.isActive else { continue }
-                    RecordingBarPresenter.shared.showPicker(on: screen.flatMap { ActiveDisplayResolver.displayID(for: $0) })
-                case .settings:
-                    SettingsWindowController.shared.open(on: screen)
-                }
+        Task { await Self.open(urls, on: screen) }
+    }
+
+    static func open(_ urls: [URL], on screen: NSScreen?) async {
+        for url in urls {
+            if url.isFileURL {
+                await OpenedFile.open(url)
+                continue
+            }
+            await KeyboardLoan.endAfterLink()
+            if let action = CaptureURLAction(url: url) {
+                await perform(action, on: screen)
+            } else {
+                await LinkCommands.run(url, on: screen)
             }
         }
     }
 
+    private static func perform(_ action: CaptureURLAction, on screen: NSScreen?) async {
+        switch action {
+        case .region:
+            await CaptureOrchestrator.shared.performCapture(.region, on: screen)
+        case .fullscreen:
+            await CaptureOrchestrator.shared.performCapture(.fullscreen, on: screen)
+        case .window:
+            await CaptureOrchestrator.shared.performCapture(.window, on: screen)
+        case .scrollCapture:
+            await CaptureOrchestrator.shared.performCapture(.scrollCapture, on: screen)
+        case .ocr:
+            await CaptureOrchestrator.shared.performCapture(.ocr, on: screen)
+        case .colorPicker:
+            await CaptureOrchestrator.shared.performCapture(.colorPicker, on: screen)
+        case .recording:
+            guard !ScreenRecordingManager.shared.isActive else { return }
+            RecordingBarPresenter.shared.showPicker(on: screen.flatMap { ActiveDisplayResolver.displayID(for: $0) })
+        case .settings:
+            SettingsWindowController.shared.open(on: screen)
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        CaptureNamePanel.shared.keepOnQuit()
         ShortcutService.shared.unregisterAll()
     }
 

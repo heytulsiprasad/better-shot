@@ -48,6 +48,7 @@ extension ShortcutService {
         case regionSave = 23
         case regionEdit = 24
         case regionPin = 25
+        case regionUpload = 27
         case scrollCapture = 26
         case ocr = 4
         case ocrSingleLine = 30
@@ -58,6 +59,8 @@ extension ShortcutService {
         case pauseRecording = 42
         case restartRecording = 43
         case discardRecording = 44
+        case recordGIF = 45
+        case openVideo = 46
         case togglePreviews = 50
         case savePreviews = 51
         case closePreviews = 52
@@ -113,6 +116,28 @@ extension ShortcutService {
         case videoPixelate = 216
         case videoInspector = 217
         case videoAddZoom = 218
+        case ocrFile = 31
+        case toggleDesktopIcons = 65
+        // Objects, canvas, and files of the image editor. They come last, so a key that someone gave to
+        // another image action before still goes there.
+        case imageDuplicate = 148
+        case imageCopyObjects = 149
+        case imageCut = 150
+        case imagePaste = 151
+        case imageAddPicture = 152
+        case imageResize = 153
+        case imageBalance = 154
+        case imageSaveProject = 155
+        case imagePrint = 156
+        case imagePin = 157
+        case imageBringToFront = 158
+        case imageSendToBack = 159
+        case unlockPins = 53
+        case togglePins = 54
+        // At the end, so that a key which the user gave to another tool before still goes there.
+        case imageHighlighter = 114
+        case imageBlackout = 115
+        case imageRenumberCounters = 138
 
         var title: String {
             switch self {
@@ -120,10 +145,10 @@ extension ShortcutService {
             case .mediaGallery: "Open Media Gallery"
             case .restoreLastCapture: "Restore Last Capture"
             case .pinLastCapture: "Pin Last Capture"
-            case .openImage: "Open Image from File"
+            case .openImage: "Open Image or Project from File"
             case .openSettings: "Open Settings"
             case .unpinAll: "Unpin All Captures"
-            case .editClipboard: "Edit Clipboard Image or Last Capture"
+            case .editClipboard: "Edit Clipboard or Last Capture"
             case .region: "Capture Region"
             case .fullscreen: "Capture Fullscreen"
             case .window: "Capture Window"
@@ -133,6 +158,7 @@ extension ShortcutService {
             case .regionSave: "Capture Region & Save"
             case .regionEdit: "Capture Region & Annotate"
             case .regionPin: "Capture Region & Pin"
+            case .regionUpload: "Capture Region & Upload"
             case .scrollCapture: "Scrolling Capture"
             case .ocr: "Capture Text"
             case .ocrSingleLine: "Capture Text without Line Breaks"
@@ -143,6 +169,8 @@ extension ShortcutService {
             case .pauseRecording: "Pause / Resume Recording"
             case .restartRecording: "Restart Recording"
             case .discardRecording: "Discard Recording"
+            case .recordGIF: "Record Area as GIF"
+            case .openVideo: "Open Video from File"
             case .togglePreviews: "Hide / Show Capture Deck"
             case .savePreviews: "Save All Captures in Deck"
             case .closePreviews: "Close All Captures in Deck"
@@ -198,19 +226,45 @@ extension ShortcutService {
             case .videoPixelate: "Pixelate Mask"
             case .videoInspector: "Show / Hide Inspector"
             case .videoAddZoom: "Add Zoom at Playhead"
+            case .ocrFile: "Recognize Text in Image File"
+            case .toggleDesktopIcons: "Hide / Show Desktop Icons"
+            case .imageDuplicate: "Duplicate Selected Objects"
+            case .imageCopyObjects: "Copy Selected Objects or Image"
+            case .imageCut: "Cut Selected Objects"
+            case .imagePaste: "Paste Objects or Image"
+            case .imageAddPicture: "Add Image as Object"
+            case .imageResize: "Resize Image"
+            case .imageBalance: "Auto Balance"
+            case .imageSaveProject: "Save Project As"
+            case .imagePrint: "Print Image"
+            case .imagePin: "Pin Edited Image"
+            case .imageBringToFront: "Bring to Front"
+            case .imageSendToBack: "Send to Back"
+            case .unlockPins: "Unlock Pins"
+            case .togglePins: "Hide / Show All Pins"
+            case .imageHighlighter: "Highlighter Tool"
+            case .imageBlackout: "Black Out Tool"
+            case .imageRenumberCounters: "Renumber Counters"
             }
         }
 
         var group: Group {
             switch self {
             case .recording, .history, .mediaGallery, .restoreLastCapture, .pinLastCapture, .openImage, .openSettings, .unpinAll, .editClipboard: .general
-            case .region, .fullscreen, .window, .previousRegion, .timedRegion, .regionCopy, .regionSave, .regionEdit, .regionPin, .scrollCapture: .screenshots
-            case .ocr, .ocrSingleLine, .colorPicker: .ocr
+            case .region, .fullscreen, .window, .previousRegion, .timedRegion, .regionCopy, .regionSave, .regionEdit, .regionPin, .regionUpload, .scrollCapture: .screenshots
+            case .ocr, .ocrSingleLine, .colorPicker, .ocrFile: .ocr
             case .recordingOptions, .recordArea, .stopRecording, .pauseRecording, .restartRecording, .discardRecording: .recording
+            case .recordGIF: .recording
+            case .openVideo: .general
             case .togglePreviews, .savePreviews, .closePreviews: .preview
             case .imageBackground, .imageSelect, .imageCrop, .imageRectangle, .imageFilledRectangle, .imageEllipse, .imageLine, .imageArrow, .imageFreehand, .imageCounter, .imageText, .imageHighlight, .imagePixelate, .imageBlur: .imageTools
             case .imageSave, .imageExport, .imageCopy, .imageShare, .imageUndo, .imageRedo, .imageSelectAll, .imageDelete, .imageZoomIn, .imageZoomOut, .imageFit, .imageActualSize, .imageIncreaseSize, .imageDecreaseSize, .imageRotateLeft, .imageRotateRight, .imageFlipHorizontal, .imageFlipVertical: .imageEditing
             case .videoSave, .videoExport, .videoShare, .videoPlay, .videoStart, .videoEnd, .videoSplitTool, .videoCut, .videoDelete, .videoUndo, .videoRedo, .videoZoomIn, .videoZoomOut, .videoFit, .videoCrop, .videoBlur, .videoPixelate, .videoInspector, .videoAddZoom: .videoEditing
+            case .toggleDesktopIcons: .general
+            case .imageDuplicate, .imageCopyObjects, .imageCut, .imagePaste, .imageAddPicture, .imageResize, .imageBalance, .imageSaveProject, .imagePrint, .imagePin, .imageBringToFront, .imageSendToBack: .imageEditing
+            case .unlockPins, .togglePins: .general
+            case .imageHighlighter, .imageBlackout: .imageTools
+            case .imageRenumberCounters: .imageEditing
             }
         }
 
@@ -242,6 +296,7 @@ extension ShortcutService {
             case .imageText: Shortcut(keyCode: UInt32(kVK_ANSI_T), modifiers: UInt32(0), enabled: true)
             case .imagePixelate: Shortcut(keyCode: UInt32(kVK_ANSI_P), modifiers: UInt32(0), enabled: true)
             case .imageBlur: Shortcut(keyCode: UInt32(kVK_ANSI_B), modifiers: UInt32(0), enabled: true)
+            case .imageHighlighter: Shortcut(keyCode: UInt32(kVK_ANSI_M), modifiers: UInt32(0), enabled: true)
             case .imageSave: Shortcut(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(cmdKey), enabled: true)
             case .imageCopy: Shortcut(keyCode: UInt32(kVK_ANSI_C), modifiers: UInt32(cmdKey | shiftKey), enabled: true)
             case .imageUndo: Shortcut(keyCode: UInt32(kVK_ANSI_Z), modifiers: UInt32(cmdKey), enabled: true)
@@ -262,6 +317,12 @@ extension ShortcutService {
             case .videoZoomIn: Shortcut(keyCode: UInt32(kVK_ANSI_Equal), modifiers: UInt32(cmdKey), enabled: true)
             case .videoZoomOut: Shortcut(keyCode: UInt32(kVK_ANSI_Minus), modifiers: UInt32(cmdKey), enabled: true)
             case .videoFit: Shortcut(keyCode: UInt32(kVK_ANSI_0), modifiers: UInt32(cmdKey), enabled: true)
+            case .imageDuplicate: Shortcut(keyCode: UInt32(kVK_ANSI_D), modifiers: UInt32(cmdKey), enabled: true)
+            case .imageCopyObjects: Shortcut(keyCode: UInt32(kVK_ANSI_C), modifiers: UInt32(cmdKey), enabled: true)
+            case .imageCut: Shortcut(keyCode: UInt32(kVK_ANSI_X), modifiers: UInt32(cmdKey), enabled: true)
+            case .imagePaste: Shortcut(keyCode: UInt32(kVK_ANSI_V), modifiers: UInt32(cmdKey), enabled: true)
+            case .imageSaveProject: Shortcut(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(cmdKey | shiftKey), enabled: true)
+            case .imagePrint: Shortcut(keyCode: UInt32(kVK_ANSI_P), modifiers: UInt32(cmdKey), enabled: true)
             default: nil
             }
         }
@@ -280,6 +341,8 @@ extension ShortcutService {
             case .imageHighlight: .highlight
             case .imagePixelate: .pixelate
             case .imageBlur: .blur
+            case .imageHighlighter: .highlighter
+            case .imageBlackout: .blackout
             default: nil
             }
         }

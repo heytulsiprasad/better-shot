@@ -5,6 +5,57 @@ All notable changes to Better Shot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.90] - 2026-12-25
+
+The features of CleanShot X that BetterShot did not have. This version belongs to this fork; its number leaves room for upstream's next one. On from the start: the magnifier while you hold `⌘`, the size bar beside an area, the keys of preview cards, random blocks for new pixelations, and the time of a recording in the menu bar. Every other choice is off, or keeps the look of 0.5.9, until you turn it on.
+
+### Added
+
+- **Select an area to the pixel.** Hold `⌘` for a magnifier with the pixel grid, the color, and the position. Arrow keys move the area by 1 point, or by 10 with `⇧`, and change its size with `⌘`. During a drag, Space moves the area, `⇧` keeps to one axis, and `⌥` grows it from where you began. The bar beside the area takes an exact width and height in pixels and remembers a ratio. **Settings > Capture > Region** has the magnifier, crosshair lines that are easier to see, and Snap to windows.
+- **Scrolling capture goes sideways too.** The first clear movement, down or to the right, sets the direction. Auto Scroll and the live preview follow it.
+- **Choose what a screenshot contains.** **Settings > Capture** can include the pointer, leave out the menu bar, and hide desktop icons and widgets during the shot. A window can keep its shadow and get your wallpaper, or no background at all; hold `⇧` while you click to leave the background out once.
+- **HEIC, AVIF, and WebP**, next to PNG and JPEG. **Settings > General > File Format** can also deliver Retina screenshots at 1x size, convert colors to sRGB, and add a 1-pixel border.
+- **Name each screenshot.** Turn on Ask for a name in **Settings > General > Saving**. File names can hold `{app}` and `{window}`, and end in `@2x` for Retina screenshots. The shutter sound can be any sound of macOS.
+- **After Capture is one table for screenshots and recordings** in **Settings > General**: show the preview card, copy, save, upload, open the editor, and pin.
+- **Preview cards answer keys and a right-click.** With the pointer on a card, and the Accessibility permission: `⌘C` copy, `⌘S` save, `⌘E` edit, `⌘U` upload, `⌘P` pin, `⌘W` close, Space for Quick Look, and `⌘⌫` for the Trash. The right-click menu adds Open With, Recognize Text, Share, Print, Rotate, and more. Swipe with two fingers to close a card or to hide the deck. An upload goes on after its card is closed.
+- **Pins can fade and let clicks through.** Scroll with `⌥` to change the opacity, lock a pin to click through it, move it with the arrow keys, and hide or show all pins at once. A right-click has Save, Annotate, and Recognize Text.
+- **New drawing tools.** A highlighter pen (`M`) that follows lines of text. Black Out for secrets, and random blocks for Blur and Pixelate, which make guessing the covered text harder. Curved, double, and tapered arrows with eight kinds of ends. Seven text styles. Counters with letters, an outline, or a pointer. Opacity and shadow for objects, an eyedropper, and saved colors.
+- **Pictures are objects.** Paste, drop, or add a picture and move, resize, or rotate it. Drop one at an edge to put it beside the capture. Expand the canvas beyond the picture, resize the image, or let Auto Balance center its content. Duplicate (`⌘D`), copy, cut, and paste objects, also between two windows.
+- **Save the edit as a project** (`⌘⇧S`) and go on with it on any Mac. A `.bettershotproj` project holds the original picture without its redactions. Print, share with other apps, pin the edited picture, or drag it out of the editor.
+- **Record a GIF.** Choose Video or GIF in the recording bar. The video is kept, so you can still edit it, and the video editor exports GIFs too.
+- **More control over a recording.** Hide notifications and desktop icons, darken the screen around an area, and see the time and the commands in the menu bar. The display stays awake, and a silent microphone warns you. In the editor: click effects, shortcut captions in several looks, volume, mute, and mono for the sound, and exports in 1440p and 4K.
+- **Open any movie** in the video editor, with Open Video… in the menu or Open With in Finder. BetterShot works on a copy.
+- **Recognize text in files.** Choose images or PDF documents, set the languages, and join wrapped lines into paragraphs in **Settings > Capture > Text Recognition**. A link in the text is offered, never opened by itself.
+- **Control BetterShot from other apps.** `bettershot://` links take areas, delays, files, and actions after you allow it in **Settings > General > Automation**. They also open a page of Settings, show or hide the desktop icons, and start a scrolling capture that scrolls by itself. Finder has Open With > BetterShot, and Services have Recognize Text, Annotate, and Pin with BetterShot.
+- **Capture Region & Upload** is a new action in **Settings > Shortcuts**. It has no key until you give it one.
+- **Limit the library by age** in **Settings > General > Recent Captures**. Old captures move to the Trash. The default is Never.
+- **Share links that end, or that ask for a password.** Click Share in an editor. BetterShot encrypts a password page on your Mac before the upload.
+
+### Changed
+
+- Deleting a capture and turning one from a preview card work on one capture at a time and never touch a file that another capture uses.
+- The options of a drawing tool are in the side panel of the image editor, where there is room for all of them. While the panel is hidden, Tool Options in the toolbar has them.
+- **Settings > About** can turn off the check for a new version when BetterShot opens.
+
+### Fixed
+
+- A recording lasts until you stop it, also when nothing on the screen changes. Before, it ended at the last change, and a recording of a still screen was lost together with its sound. A pause leaves no trace in the film.
+- When the disk gets full, what was recorded until then stays, also the sound of a still screen and the film of the camera.
+- The film of the camera goes on after a pause. Before, a pause could end it, and the recording had no camera.
+- What you type while you record an area, or after a question about Start Over or Discard, goes to the app in front. Before, BetterShot kept the keyboard until you clicked in that app.
+- After a `bettershot://` link, the app that was in front is there again. Before, its windows looked inactive in the capture, and a recording did not show what you typed.
+- A screenshot from the capture bar shows the app in front as it was, and what you type next goes to that app.
+- A click on a preview card leaves the keyboard with the app in front. While another card was up, everything you typed next went nowhere.
+- A new preview card shows your capture. Its buttons come with the pointer. While VoiceOver is on, the card and its buttons stay.
+- Save, Copy, and Share on a preview card keep the crop and the replaced soundtrack of an edited recording. The file could show and say what you had cut away.
+- The messages at the top of the screen show their last word on Retina displays too.
+- With a mouse connected, the side panel of the image editor shows its whole width. A scroll bar cut off its right edge.
+- Closing the window of an editor no longer crashes BetterShot. This was rare.
+- An arrow that is attached to an object ends in the same place in the saved picture as in the editor.
+- A `bettershot://` link or a file from Finder no longer opens an empty image editor beside the window it asks for.
+- Scrolling Capture joins pages whose header or first row stays in place, also when the page shines through that header, pages with a bar that floats over the text, a film, a banner, or photos that load late, pages that load more at their end, sheets and lists whose rows look alike, and pages with much blank space. When a page has moved too far, it asks you to scroll back a little. Auto Scroll goes back by itself, and it tells you when it cannot find its place. Before, the parts were joined in a wrong place.
+- `Escape` closes the region selector while the keys of its shortcut are still down.
+
 ## [0.5.9] - 2026-10-11
 
 ### Added

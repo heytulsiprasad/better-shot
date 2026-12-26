@@ -42,12 +42,15 @@ struct AnnotationEditorInspector: View {
     let focusedField: FocusState<AnnotationEditorFocusedField?>.Binding
     let onEditorAction: () -> Void
     let onPickWallpaper: () -> Void
+    let onBalance: () -> Void
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @State private var expandedAdvancedSections: Set<AnnotationInspectorAdvancedSection> = AnnotationInspectorSectionState.loadExpandedSections()
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
+        ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {
+                AnnotationToolInspector(model: model, onEditorAction: onEditorAction)
+
                 InspectorDisclosureSection(
                     title: "Background",
                     isExpanded: expansionBinding(for: .background),
@@ -67,7 +70,9 @@ struct AnnotationEditorInspector: View {
                         ),
                         wallpaperStore: wallpaperStore,
                         onEditorAction: onEditorAction,
-                        onPickWallpaper: onPickWallpaper
+                        onPickWallpaper: onPickWallpaper,
+                        onBalance: onBalance,
+                        balanceMessage: model.balanceMessage
                     )
                 }
 
@@ -229,6 +234,7 @@ struct AnnotationEditorInspector: View {
             }
             .background(.regularMaterial)
         }
+        .scrollIndicators(.never)  // With a mouse, macOS would show a bar that cuts off the right edge.
         .scrollContentBackground(.hidden)
         .scrollEdgeEffectSoftIfAvailable()
         .background(.regularMaterial)
@@ -286,6 +292,15 @@ struct AnnotationSmartRedactionControls: View {
                 ) {
                     onEditorAction()
                     model.smartRedact(using: .blur)
+                }
+
+                SmartRedactionButton(
+                    title: "Black Out",
+                    systemImage: "text.redaction",
+                    isRunning: model.isSmartRedacting
+                ) {
+                    onEditorAction()
+                    model.smartRedact(using: .blackout)
                 }
             }
 

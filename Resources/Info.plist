@@ -33,6 +33,122 @@
             </array>
         </dict>
     </array>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>BetterShot Project</string>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Owner</string>
+            <key>LSTypeIsPackage</key>
+            <true/>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>com.bettershot.project</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Image</string>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.image</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Movie</string>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.movie</string>
+            </array>
+        </dict>
+    </array>
+    <key>NSServices</key>
+    <array>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict>
+                <key>default</key>
+                <string>Recognize Text with BetterShot</string>
+            </dict>
+            <key>NSMessage</key>
+            <string>recognizeText</string>
+            <key>NSPortName</key>
+            <string>BetterShot</string>
+            <key>NSRequiredContext</key>
+            <dict/>
+            <key>NSRestricted</key>
+            <true/>
+            <key>NSSendFileTypes</key>
+            <array>
+                <string>public.image</string>
+                <string>com.adobe.pdf</string>
+            </array>
+            <key>NSSendTypes</key>
+            <array>
+                <string>public.png</string>
+                <string>public.tiff</string>
+                <string>public.jpeg</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict>
+                <key>default</key>
+                <string>Annotate with BetterShot</string>
+            </dict>
+            <key>NSMessage</key>
+            <string>annotate</string>
+            <key>NSPortName</key>
+            <string>BetterShot</string>
+            <key>NSRequiredContext</key>
+            <dict/>
+            <key>NSSendFileTypes</key>
+            <array>
+                <string>public.image</string>
+            </array>
+            <key>NSSendTypes</key>
+            <array>
+                <string>public.png</string>
+                <string>public.tiff</string>
+                <string>public.jpeg</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict>
+                <key>default</key>
+                <string>Pin with BetterShot</string>
+            </dict>
+            <key>NSMessage</key>
+            <string>pin</string>
+            <key>NSPortName</key>
+            <string>BetterShot</string>
+            <key>NSRequiredContext</key>
+            <dict/>
+            <key>NSSendFileTypes</key>
+            <array>
+                <string>public.image</string>
+            </array>
+            <key>NSSendTypes</key>
+            <array>
+                <string>public.png</string>
+                <string>public.tiff</string>
+                <string>public.jpeg</string>
+            </array>
+        </dict>
+    </array>
     <key>NSInputMonitoringUsageDescription</key>
     <string>BetterShot uses input monitoring for precise pointer motion during recordings and, when enabled, shortcut and special-key overlays. Plain typing is never recorded.</string>
     <key>NSCameraUsageDescription</key>
@@ -41,7 +157,29 @@
     <string>BetterShot uses your microphone when you start a voice screenshot or enable recording narration.</string>
     <key>NSScreenCaptureUsageDescription</key>
     <string>BetterShot needs screen recording access to capture screenshots and record your screen.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>BetterShot looks for printers on your network when you print, and reaches your upload server if it is there.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>BetterShot transcribes voice screenshots and recording captions on your Mac.</string>
+    <key>UTExportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>com.bettershot.project</string>
+            <key>UTTypeDescription</key>
+            <string>BetterShot Project</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.package</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>bettershotproj</string>
+                </array>
+            </dict>
+        </dict>
+    </array>
 </dict>
 </plist>

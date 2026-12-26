@@ -43,25 +43,31 @@ final class CloudUploader {
         itemID: UUID,
         fileURL: URL,
         named name: String,
-        title: String? = nil
+        options: CloudUploadOptions = CloudUploadOptions()
     ) async throws -> CloudUploadResult {
         try Task.checkCancellation()
+        // Of its own for each attempt. The item stays the same for a recording, and a canceled share may still write.
         let stagingDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("BetterShotShare-\(itemID.uuidString)")
+            .appendingPathComponent("BetterShotShare-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: stagingDir) }
 
-        let uploadFile = await Self.prepareUpload(of: fileURL, named: name, into: stagingDir)
+        var uploadFile = await Self.prepareUpload(of: fileURL, named: name, into: stagingDir)
+        try Task.checkCancellation()
+        if let password = options.password {
+            uploadFile = try await Self.protectedPage(for: uploadFile, title: options.trimmedTitleOrNil, password: password, in: stagingDir)
+        }
 
         try Task.checkCancellation()
         let pageURL = try await R2Uploader.shared.uploadShare(
             itemID: itemID,
             fileURL: uploadFile,
-            title: title
+            title: options.trimmedTitleOrNil,
+            delivery: options.delivery
         )
 
         return CloudUploadResult(
-            id: ShareBundle.slug(for: itemID),
+            id: R2Uploader.slug(fromShareLink: pageURL.absoluteString) ?? "",
             url: pageURL.absoluteString,
             filename: uploadFile.lastPathComponent,
             size: Self.fileSize(of: uploadFile)
@@ -70,6 +76,15 @@ final class CloudUploader {
 
     func cancelUpload(for itemID: UUID) {
         R2Uploader.shared.cancel(itemID: itemID)
+    }
+
+    /// Encrypts `file` into a page of its own. The page's name says nothing about the capture.
+    @concurrent
+    nonisolated private static func protectedPage(for file: URL, title: String?, password: String, in directory: URL) async throws -> URL {
+        let page = directory.appendingPathComponent(ProtectedPage.fileName)
+        let header = ProtectedPage.Header(name: file.lastPathComponent, type: ShareBundle.mimeType(for: file), title: title)
+        try ProtectedPage.write(file, header: header, password: password, to: page)
+        return page
     }
 
     // MARK: - Local compression
@@ -100,7 +115,8 @@ final class CloudUploader {
     /// Downscales and re-encodes the render before a single byte is uploaded;
     /// the original file always wins when it is already the smaller one.
     nonisolated private static func compressedImage(at url: URL, named name: String, into directory: URL) -> URL {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+        // A smaller copy of an animation would show only its first picture.
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(source) == 1,
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             return url
         }
@@ -114,6 +130,8 @@ final class CloudUploader {
             return url
         }
 
+        // Most browsers cannot show HEIC, so there the copy goes up even when it is larger.
+        if UTType(filenameExtension: url.pathExtension)?.conforms(to: .heic) == true { return compressed }
         return ShareImageCompressor.smaller(compressed, orOriginal: url)
     }
 
