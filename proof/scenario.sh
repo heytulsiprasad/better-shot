@@ -141,10 +141,11 @@ osascript -e "set the clipboard to (POSIX file \"$FILES/Walkthrough.mp4\")"; ui 
 note "studio after $(ui wait BetterShot 700 500 15000) ms"; sleep 2.5; shot 04-movie-from-the-clipboard; close 700 500
 ui click 1300 660; link "record?$area"; sleep 5; ui type "Hi"; check "during a recording by link, letters go to the app that was in front" typed Hi; shot 04-recording-by-link; link record/pause; sleep 1; link record/pause; sleep 1; link record/stop; sleep 4; shot 04-recording-stopped
 # Escape, and the link that stops a recording, call off a recording by link that still counts down.
-pref recordingStartDelaySeconds -int 3; idle() { ! ui item BetterShot | grep -q recording; }
+pref recordingStartDelaySeconds -int 9; made() { ls "$LIBRARY/Recordings" | wc -l; }; had=$(made)
+idle() { ! ui item BetterShot | grep -q recording && [ "$(made)" = "$had" ]; }
 for way in Escape record/stop; do
   ui click 1300 660; link "record?$area"; sleep 1.5; shot "04-countdown-${way##*/}"; if [ "$way" = Escape ]; then ui key 53; else link "$way"; fi
-  sleep 4; check "$way calls off a recording by link that counts down" idle; shot "04-countdown-after-${way##*/}"
+  sleep 10; check "$way calls off a recording by link that counts down" idle; shot "04-countdown-after-${way##*/}"
 done
 pref recordingStartDelaySeconds -int 0
 # Two more ways in which a link could keep the front: an editor that is open behind the other app, and an icon in the Dock.
