@@ -51,16 +51,15 @@ final class RegionSelectionOverlay {
         self.allowsWindowSelection = allowsWindowSelection
         self.frozenFrames = frozenFrames
         defer { self.frozenFrames = [:] }
-        previousApp = NSWorkspace.shared.frontmostApplication.flatMap {
-            $0.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : $0
-        }
+        previousApp = KeyboardLoan.appBefore()
+        KeyboardLoan.log("the selector opens over \(previousApp?.localizedName ?? "nobody")")
         let outcome = await withCheckedContinuation { cont in
             self.continuation = cont
             showOverlays()
         }
         if let app = previousApp {
             previousApp = nil
-            app.activate()
+            KeyboardLoan.giveFront(to: app)
             await KeyboardLoan.waitFor(app)
         }
         return outcome

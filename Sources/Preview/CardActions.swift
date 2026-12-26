@@ -39,6 +39,11 @@ struct KeyboardLoan {
     /// Not `NSApp.isActive`: that is true also while a pin or the bar of a recording has the keyboard and another app is in front.
     static var isInFront: Bool { NSWorkspace.shared.frontmostApplication == .current }
 
+    static let repaired = ProcessInfo.processInfo.environment["LOAN"] == "1"
+    static func log(_ text: String) {
+        fputs("LOAN \(Int(ProcessInfo.processInfo.systemUptime * 1000)) \(text); front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "none") active=\(NSApp.isActive) main=\(NSApp.mainWindow != nil) key=\(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "none")\n", stderr)
+    }
+
     /// The last other app that owned the menu bar, whether BetterShot was in front after it, and since when. A launcher owns no
     /// menu bar, and it goes away by itself.
     private static var before = NSWorkspace.shared.menuBarOwningApplication.flatMap { $0 == .current ? nil : $0 }
@@ -51,6 +56,7 @@ struct KeyboardLoan {
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
             MainActor.assumeIsolated {
+                log("now in front: \(app.localizedName ?? "?")")
                 if app != .current {
                     guard app.activationPolicy == .regular else { return }
                     before = app
@@ -75,7 +81,9 @@ struct KeyboardLoan {
     /// macOS lets another app come to the front only when the active one makes way for it.
     private static func give(to app: NSRunningApplication) -> NSRunningApplication? {
         NSApp.yieldActivation(to: app)
-        return app.activate(from: .current) ? app : nil
+        let did = app.activate(from: .current)
+        log("give to \(app.localizedName ?? "?"): \(did)")
+        return did ? app : nil
     }
 
     /// Returns once the app before is in front again, so that a capture shows it as it was. macOS brings BetterShot to the
@@ -87,12 +95,33 @@ struct KeyboardLoan {
     }
 
     static func waitFor(_ app: NSRunningApplication?) async {
-        for _ in 0..<25 where app?.isActive == false { try? await Task.sleep(for: .milliseconds(20)) }
+        let start = ProcessInfo.processInfo.systemUptime
+        if repaired {
+            for i in 1...100 where app?.isActive == false {
+                try? await Task.sleep(for: .milliseconds(20))
+                if i % 10 == 0, isInFront, let app { _ = give(to: app) }
+            }
+        } else {
+            for _ in 0..<25 where app?.isActive == false { try? await Task.sleep(for: .milliseconds(20)) }
+        }
+        log("waited \(Int((ProcessInfo.processInfo.systemUptime - start) * 1000)) ms for \(app?.localizedName ?? "nobody"), active: \(app?.isActive ?? false)")
     }
 
     private let owner = isInFront ? nil : NSWorkspace.shared.frontmostApplication
 
-    init() { NSApp.activate(ignoringOtherApps: true) }
+    init() {
+        Self.log("loan from \(owner?.localizedName ?? "nobody")")
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// For the area selector.
+    static func appBefore() -> NSRunningApplication? {
+        if !isInFront { return NSWorkspace.shared.frontmostApplication }
+        return repaired && NSApp.mainWindow == nil ? before : nil
+    }
+    static func giveFront(to app: NSRunningApplication) {
+        if repaired { _ = give(to: app) } else { log("activate \(app.localizedName ?? "?"): \(app.activate())") }
+    }
 
     /// Whoever went to a third app meanwhile stays there.
     @discardableResult
